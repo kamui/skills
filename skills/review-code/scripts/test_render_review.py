@@ -977,19 +977,23 @@ class Derive(unittest.TestCase):
                 self.refused(result, stage, needle, private)
 
     def test_example_finalizes(self):
-        """--example, with only its placeholders pointed at this run, finalizes as written."""
-        private = self.directory()
-        shown = run([RENDER, "--example"])
-        text = shown.stdout.replace("/tmp/review-code-XXXXXX", str(private))
-        text = text.replace(fixtures.HEAD, self.head).replace(fixtures.BASE, self.base)
-        example = json.loads(text)
-        bundle(private, example["record"]["verification"]["tasks"])
-        path = self.forge_packet(private)
-        value = json.loads(path.read_text(encoding="utf-8"))
-        path.write_text(json.dumps(dict(value, threads=packet({"PRRT_kwDOABCD12": [1001]})["threads"])), encoding="utf-8")
-        result = self.finalize(private, "pull-request", "--packet", path, composition=example)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((private / "report.md").is_file())
+        """--example, with only its placeholders pointed at this run, finalizes as written for each target."""
+        for kind in ("pull-request", "range", "worktree"):
+            with self.subTest(kind=kind):
+                private = self.directory()
+                shown = run([RENDER, "--example", *([] if kind == "pull-request" else [kind])])
+                text = shown.stdout.replace(fixtures.HEAD, self.context(kind)["head"]).replace(fixtures.BASE, self.base)
+                example, _ = json.JSONDecoder().raw_decode(text)
+                extra = []
+                if kind == "pull-request":
+                    path = self.forge_packet(private)
+                    value = json.loads(path.read_text(encoding="utf-8"))
+                    path.write_text(json.dumps(dict(value, threads=packet({"PRRT_kwDOABCD12": [1001]})["threads"])), encoding="utf-8")
+                    extra = ["--packet", path]
+                result = self.finalize(private, kind, *extra, composition=example)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                report = (private / "report.md").read_text(encoding="utf-8")
+                self.assertIn("batch none: demonstrated. Evidence: `node probe.js`", report)
 
     def test_omitted_judgments_are_never_approval(self):
         cases = [
@@ -1083,7 +1087,7 @@ class PriorRecord(unittest.TestCase):
                 "anchor": {"type": "line", "path": "src/ledger.py", "start_line": 2, "end_line": 2, "side": "RIGHT"}}
 
     def composition(self, status="Changes Requested", findings=None, tasks=None, batches=None, prior_items=None,
-                    outstanding=None, routed=None, coverage="complete", gaps=None, files="complete"):
+                    outstanding=None, routed=None, coverage="complete", gaps=None, files="complete", independent=False):
         summary = {"status": status, "intent": "Freeze accounts.", "issue_fit": "The spec's freeze rule, checked row by row.",
                    "coverage": "Complete merge-base diff reviewed."}
         if gaps:
@@ -1098,7 +1102,8 @@ class PriorRecord(unittest.TestCase):
             "record": {"repository": str(self.repo), "requirements": [],
                        "files": [{"path": "src/ledger.py", "state": "reviewed" if files == "complete" else "unreviewed"}],
                        "check_evidence": [],
-                       "verification": {"tasks": tasks or [], "batches": batches or [], "outstanding": outstanding or []},
+                       "verification": {"tasks": tasks or [], "batches": batches or [], "outstanding": outstanding or [],
+                                        **({"independent": True} if independent else {})},
                        "routed": routed or {"unresolved": [], "disputed": [], "unrecoverable_inputs": []}},
         }
 
@@ -1138,6 +1143,48 @@ class PriorRecord(unittest.TestCase):
                 {"id": CONSIDER_ID, "classification": consider, "action": "consider", "note": "Documented."}]
 
     # --- success paths ----------------------------------------------------------------
+
+    def test_a_demonstrated_blocker_is_demonstrated_again_at_the_new_head(self):
+        proof = {"id": FINDING_ID, "type": "candidate", "trigger": "must-fix", "ruling": "demonstrated",
+                 "evidence": "`python3 probe.py` at the head moved 5 into the frozen account."}
+        premise = {k: v for k, v in fixtures.premise_task(batch=None).items() if k != "batch"}
+        r1 = self.accepted(self.directory(), 0, self.composition(findings=[self.must_fix(), self.consider()], tasks=[proof, premise]))
+        private = self.directory()
+        self.refused(self.finalize(private, 1, self.composition(findings=[self.must_fix()], tasks=[self.carried(r1)],
+                                                                prior_items=self.open_items()), r1),
+                     "holds no confirmed candidate task")
+        private = self.directory()
+        self.refused(self.finalize(private, 1, self.composition(findings=[self.must_fix()], prior_items=self.open_items()), r1),
+                     "a claim with neither stays unpublished")
+        private = self.directory()
+        r2 = self.accepted(private, 1, self.composition(findings=[self.must_fix()], tasks=[proof], prior_items=self.open_items()), r1)
+        record = json.loads(r2.read_text(encoding="utf-8"))
+        self.assertEqual(record["record"]["verification"]["allowance"], {"initial_spent": False, "follow_up_spent": False})
+        # A later round may still turn independent verification on with the whole allowance.
+        private = self.directory()
+        task = fixtures.candidate_task(FINDING_ID)
+        self.accepted(private, 2, self.composition(findings=[self.must_fix()], tasks=[task], batches=[bundle(private, [task])],
+                                                   prior_items=self.open_items()[:1]), r2)
+
+    def test_independent_verification_holds_across_a_continuation(self):
+        """A record made with independent verification on keeps the run that continues it to a verifier's confirmation."""
+        private = self.directory()
+        task = fixtures.candidate_task(FINDING_ID)
+        r1 = self.accepted(private, 0, self.composition(findings=[self.must_fix(), self.consider()], tasks=[task],
+                                                        batches=[bundle(private, [task])], independent=True))
+        self.assertIs(json.loads(r1.read_text(encoding="utf-8"))["record"]["verification"]["independent"], True)
+        self.assertIn("Independent verification: on", (r1.parent / "report.md").read_text(encoding="utf-8"))
+        proof = {"id": FINDING_ID, "type": "candidate", "trigger": "must-fix", "ruling": "demonstrated",
+                 "evidence": "`python3 probe.py` at the head moved 5 into the frozen account."}
+        self.refused(self.finalize(self.directory(), 1, self.composition(findings=[self.must_fix()], tasks=[proof],
+                                                                         prior_items=self.open_items()), r1),
+                     "because independent verification is on")
+        r2 = self.accepted(self.directory(), 1, self.composition(findings=[self.must_fix()], tasks=[self.carried(r1)],
+                                                                 prior_items=self.open_items()), r1)
+        self.assertIs(json.loads(r2.read_text(encoding="utf-8"))["record"]["verification"]["independent"], True)
+        plain = self.first()
+        self.assertNotIn("independent", json.loads(plain.read_text(encoding="utf-8"))["record"]["verification"])
+        self.assertNotIn("Independent verification", (plain.parent / "report.md").read_text(encoding="utf-8"))
 
     def test_two_hop_lineage_carries_a_confirmation_and_the_allowance(self):
         r1 = self.first()

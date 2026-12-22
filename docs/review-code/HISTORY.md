@@ -1514,3 +1514,32 @@ The removal subtracts 153 bytes and 22 words from every measured path except the
 The Changed tests section gains one bullet: an existing test that could catch its defect at the merge-base but no longer can at head is a correctness `must-fix` gap until the change or an authorized person explicitly accepts losing that protection. The maintainer chose the coverage-inclusive policy the k-graphql-js-1582 register allowed, because the baseline reviewers found the fixture that bypasses stack creation and still approved under the `consider` cap for ineffective tests. The bullet overrides that cap and the test-hygiene clause in Priority and action only for demonstrated lost protection. Missing extra assertions, pre-existing ineffective tests and optional additional cases stay `consider`. An accepted loss resolves through prior-state's existing `accepted` state. The workflow identity moves from `v5b-28` to `v5b-28-x382`, as #380 requires of skill changes, so the duplicate-review shortcut cannot reuse a review made under the old cap and the experiment stays identifiable.
 
 **Budget.** The bullet adds 221 bytes and 37 words to the always-loaded set, and the identity in `output.md` 5 bytes more, so the set rises from 29,990 to 30,216, a first review from 48,711 to 48,937, the required-verifier path from 60,888 to 61,114, a re-review from 57,904 to 58,130 and the runtime total from 73,494 to 73,720. The verifier example brief, which embeds Changed tests, rises from 20,978 to 21,199. The always-loaded, required-verifier, re-review and example-brief limits rise to the next thousand; the runtime total stays inside 74,000. The bytes buy the experiment [#382](https://github.com/kamui/skills/issues/382) preregisters under [#389](https://github.com/kamui/skills/issues/389)'s protocol: GT-k1 must-fix with a sufficient remedy in 3/3 GraphQL replicates, GraphQL approvals falling from 2/2 to 0/3, and no new false findings or recall loss on the other targets. If it fails, revert the bullet, those four limits and the identity.
+
+## Proof replaces mandatory verification, 2026-12-22
+
+The [ablation analysis of 2026-09-28](../research/review-code-large-part-ablation-2026-09-28/README.md) found that independent verification was the largest part with evidence against it, and left adoption to a wider screen. The code-review-bench runs filed since then widen the evidence without a new paid run. They cover seven `review-code` setups, 205 admitted reviews of ten pull requests, and five models. The figures below count those ten pull requests. Over all 48 reviews of the newest Opus 5.5 setup, which include other pull requests, the verifier refuted 9 of 87 candidates, and nobody has checked those refutations against the answer key. "Almost never" is therefore established for Fable 5.2, where the verifier confirmed all 89 candidates in 48 reviews, and is weaker for Opus 5.5.
+
+| Measure | Result |
+| --- | --- |
+| Candidate tasks | 220 confirmed, 8 unresolved, 5 refuted, 1 never dispatched |
+| What the 5 refutations removed | 1 registered serious defect, which the review then missed; 1 variant of a serious defect the review still caught; 2 candidates that a failed premise had itself raised; 1 unclassified candidate |
+| Safety premises | 167 held, 29 failed, 8 unresolved |
+| Refuted or unproven claims the graders found | 12: 7 observations and 3 questions, which no verifier rules on, and 2 findings |
+| Verification's share of cost, Fable 5.2 | $3.43 of $7.68 per review, against $2.22 for inspecting the change |
+
+The transcripts of the Fable 5.2 run also show what the effort displaced. Reviews proved one blocker and stopped. They filed other real defects as observations without a consequence, or left them out under the cap. They named a failure in a premise's condition, sent the narrowed premise, and reported that it held.
+
+**Replaced rules.** These governed until workflow `v5b-36`:
+
+- "Verify every surviving `must-fix`, every candidate involving security, data integrity, destructive migration, or released compatibility, and every prior PR `must-fix` whose fate the code decides. [...] Mandatory findings publish only when `confirmed`." The triggers now apply when a caller turns independent verification on. The finalizer accepts `demonstrated`, the reviewer's own recorded proof, beside `confirmed`. With independent verification on, the record sets `verification.independent`, the finalizer accepts only `confirmed`, and a run that continues that record keeps the rule.
+- "Before concluding with no blocker on a change involving those risk areas, concurrency, or failover, identify the concrete safety premises the conclusion depends on and have the verifier challenge them." The reviewer now challenges them, and a condition added to keep a premise true is a candidate.
+- "The contract defines what the review must establish; it does not prescribe a search sequence or a fixed checklist of bug patterns." Discovery now fixes one order, list before proving, and five questions. `What this skill adds` is gone, because the sections after it state the same commitments.
+- "An observation is an evidenced, non-actionable fact. Publish at most three [...]; keep others privately as `observation (unpublished, cap)`." A fact with a consequence is now a finding.
+- The `compliance` disposition and the `preserved`, `supported-break`, `violated` and `unresolved` compatibility classes. No script read them, and reviewers searched the finalizer's source to learn where to write them. Compatibility now also covers what an ordinary caller could observe at the base.
+- `Survivor record` in the rubric, which repeated the keys that `--example` prints.
+
+**Finalizer.** `--example` takes the target kind and prints each vocabulary after the composition. The Fable 5.2 reviews read about 42 KB of script source each to find the local-target fields and the allowed values.
+
+**Not measured.** No paid run has tested this workflow. Its effect on detection, on refuted claims and on a reader's load is a prediction until one does. If it fails, restore the first two rules before the others: they carry the only independent check on a false `must-fix`.
+
+**Budget.** No limit changes. The always-loaded set falls from 21,208 to 20,359 bytes, a first review from 39,969 to 39,595, the runtime total from 56,964 to 56,766 and a re-review from 49,382 to 49,263. The path with independent verification on rises from 47,836 to 47,963.

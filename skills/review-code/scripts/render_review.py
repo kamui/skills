@@ -5,11 +5,11 @@ Usage:
     python3 scripts/render_review.py --store STORE [--packet PACKET] [--prior-record RECORD] PRIVATE_DIR
     python3 scripts/render_review.py --check [--head SHA] [--lineage RECORD ...] PRIVATE_DIR
     python3 scripts/render_review.py --emit-batch [--event COMMENT|REQUEST_CHANGES|APPROVE] [PAYLOAD] < payload.json
-    python3 scripts/render_review.py --example
+    python3 scripts/render_review.py --example [pull-request|range|worktree]
     python3 scripts/render_review.py --self-test
 
 Finalization reads PRIVATE_DIR/composition.json: the judgments and prose the
-reviewer authored (`--example` prints a pull request's) with the private
+reviewer authored (`--example` prints one, with each vocabulary) with the private
 `record` accounting: `repository`, `requirements`, `files`, `check_evidence`,
 `verification` (`tasks`, `batches`, `outstanding`, and optionally
 `carried_premises`) and `routed`
@@ -94,8 +94,14 @@ trailer (`workflow`, `packet_context`, `supplied_inputs`, `files`,
 fields, checks every contradiction it can decide (run identity, anchors
 against the pinned manifest, priority and action, stable ids, status against
 blockers and coverage, requirement, file, check-evidence, verification and
-routed accounting) and validates the payload it composed. Rulings are checked
-against the accounting reports their batches name. It decides no judgment.
+routed accounting) and validates the payload it composed. A `must-fix`,
+security or compatibility finding needs a candidate task ruled `demonstrated`,
+the reviewer's own proof with its `evidence` and no batch, or `confirmed`.
+`record.verification.independent`, true when the caller turned independent
+verification on, leaves `confirmed` as the only ruling that publishes one,
+and a run from a prior record that set it keeps the rule. A verifier's
+rulings are checked against the accounting reports their batches name; a
+premise the reviewer settled itself names no batch. It decides no judgment.
 
 Stages, in order: `prior-record`, `derive`, `accounting`, `compose`, then
 `record.json`, `payload.json`, `batch.json` and `report.md`, each staged as
@@ -150,7 +156,7 @@ from build_verifier_prompt import MANIFEST_FORMAT
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-36"
+WORKFLOW = "v5b-37"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -935,8 +941,10 @@ MANDATORY_KINDS = ("security", "compatibility")
 MANDATORY_AREAS = ("security", "data-integrity", "destructive-migration", "compatibility")
 TRIGGERS = ("must-fix", "security", "data-integrity", "destructive-migration", "compatibility", "prior-must-fix", "optional")
 PREMISE_AREAS = ("security", "data-integrity", "destructive-migration", "compatibility", "concurrency")
-CANDIDATE_RULINGS = ("confirmed", "refuted", "unresolved", "withheld", "pending")
+CANDIDATE_RULINGS = ("demonstrated", "confirmed", "refuted", "unresolved", "withheld", "pending")
 PREMISE_RULINGS = ("holds", "fails", "unresolved", "withheld", "pending")
+REVIEWER_RULINGS = {"candidate": "demonstrated", "safety-premise": "holds"}  # what a reviewer settles itself, with no batch
+PROVEN = ("demonstrated", "confirmed")
 PHASES = ("initial", "follow-up")
 FILE_STATES = ("reviewed", "ignored", "unreviewed")
 OUTSTANDING_KEYS = ("id", "claim", "settled_by")
@@ -1799,6 +1807,7 @@ def load_prior(path: str) -> tuple[dict[str, Any] | None, list[str]]:
                  else "complete",
         "repository": record.get("repository"), "lineage": list(lineage), "items": items,
         "allowance": {flag: allowance.get(flag) is True for flag in ("initial_spent", "follow_up_spent")},
+        "independent": verification.get("independent") is True,
         # A record finalized before workflow v5b-34 wrote each outstanding entry as `<id>: <reason>`.
         "outstanding": [task_id(e) if isinstance(e, str) else e.get("id") for e in verification["outstanding"]
                         if isinstance(e, str) or isinstance(e, dict) and isinstance(e.get("id"), str)],
@@ -1995,6 +2004,10 @@ def read_verification(
         report.add(where, "schema", "`verification` must be an object with `tasks`, `batches`, `allowance`, and `outstanding`")
         verification = {}
     state = run.get("verification")
+    independent = verification.get("independent", False)
+    if not isinstance(independent, bool):
+        report.add(f"{where}.independent", "schema", "`independent` must be a boolean when present")
+    independent = independent is True or prior is not None and prior["independent"]
     items = read_outstanding(report, f"{where}.outstanding", verification.get("outstanding", []))
     outstanding = [item["id"] for item in items]
     carried_premises = read_carried_premises(report, f"{where}.carried_premises", verification.get("carried_premises", []), run, prior)
@@ -2051,6 +2064,11 @@ def read_verification(
                            f"delta touches, named in `area`: one of {list(DELTA_AREAS)}")
             if task["ruling"] not in CANDIDATE_RULINGS:
                 report.add(location, "verification", f"a candidate task's `ruling` must be one of {list(CANDIDATE_RULINGS)}")
+            if task["ruling"] == "demonstrated":
+                read_line(report, location, task, "evidence")
+                if task.get("batch") is not None or "confirmed_in" in task:
+                    report.add(location, "verification", "`demonstrated` is the reviewer's own proof at this head, so it names no "
+                               "`batch` or `confirmed_in`; a verifier's ruling is `confirmed`")
             if (task["ruling"] == "unresolved" and task.get("trigger") != "optional"
                     and identity not in {q["id"] for q in questions} and identity not in outstanding):
                 report.add(location, "verification", f"required candidate `{identity}` is unresolved, so it renders as a question with its id or stays in `outstanding`")
@@ -2095,10 +2113,11 @@ def read_verification(
         if isinstance(batch, str) and batch.startswith("carried:"):
             report.add(location, "verification", "`carried:` batch references are retired; a carried confirmation names its record in `confirmed_in` and its batch in `batch`")
             continue
-        if task["ruling"] == "pending" and batch is None:
+        if batch is None and task["ruling"] in ("pending", REVIEWER_RULINGS[task["type"]]):
             pass
         elif batch not in names:
-            report.add(location, "verification", f"task `{identity}` names batch {json.dumps(batch)}, which is not recorded; only a `pending` task has none")
+            report.add(location, "verification", f"task `{identity}` names batch {json.dumps(batch)}, which is not recorded; only a "
+                       f"`pending` task or the reviewer's own `{REVIEWER_RULINGS[task['type']]}` has none")
         else:
             accounting = names[batch]
         if task["ruling"] in ("pending", "withheld"):
@@ -2116,8 +2135,12 @@ def read_verification(
         mandatory = "must-fix" if finding["action"] == "must-fix" else finding["kind"] if finding["kind"] in MANDATORY_KINDS else None
         task = by_id.get(finding["id"], {})
         if mandatory is not None and not (task.get("type") == "candidate" and task.get("trigger") not in (None, "optional")
-                                          and task.get("ruling") == "confirmed"):
-            report.add(f"{where}.tasks", "verification", f"rendered finding `{finding['id']}` is {mandatory}, which requires a candidate task with its id, a mandatory `trigger`, and `ruling: confirmed`; a candidate still needing mandatory confirmation stays unpublished")
+                                          and task.get("ruling") in (("confirmed",) if independent else PROVEN)):
+            report.add(f"{where}.tasks", "verification", f"rendered finding `{finding['id']}` is {mandatory}, which requires a "
+                       "candidate task with its id, a mandatory `trigger`, and "
+                       + ("`ruling: confirmed` by a verifier, because independent verification is on; an unconfirmed claim stays unpublished"
+                          if independent else
+                          "`ruling: demonstrated` with its `evidence`, or `confirmed` by a verifier; a claim with neither stays unpublished"))
 
     carried = prior["allowance"] if prior is not None else {"initial_spent": False, "follow_up_spent": False}
     spent = {"initial": allowance["initial_spent"], "follow-up": allowance["follow_up_spent"]}
@@ -2139,6 +2162,8 @@ def read_verification(
               "allowance": {"initial_spent": spent["initial"], "follow_up_spent": spent["follow-up"]}, "outstanding": items}
     if "carried_premises" in verification:
         fields["carried_premises"] = carried_premises
+    if independent:
+        fields["independent"] = True
     return fields
 
 
@@ -2282,8 +2307,8 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
         report.add(
             "observations",
             "observation-cap",
-            f"{len(raw_observations)} observations exceed the cap of {MAX_OBSERVATIONS}; the reviewer publishes the three with the most "
-            "decisive evidence and records each of the rest as `observation (unpublished, cap)` — the composer never selects or drops one",
+            f"{len(raw_observations)} observations exceed the cap of {MAX_OBSERVATIONS}; a fact with a consequence is a finding, and "
+            "the reviewer keeps the three a reader most needs — the composer never selects or drops one",
         )
     for index, raw in enumerate(raw_observations):
         item = compose_observation(report, f"observations[{index}]", raw)
@@ -2349,12 +2374,20 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
                      "prior_items": [p for _l, p in priors]}, []
 
 
-def example_composition() -> dict[str, Any]:
-    """What the reviewer writes for a pull request; the finalizer fills the rest, and ``--example`` prints it.
+def allowed_values() -> str:
+    """Each vocabulary a composition draws on, printed after ``--example`` so no reviewer reads it from this source."""
+    rows = {"finding kind": KINDS, "requirement class": REQUIREMENT_CLASSES, "requirement disposition": REQUIREMENT_DISPOSITIONS,
+            "file state": FILE_STATES, "check outcome": EVIDENCE_OUTCOMES, "candidate trigger": TRIGGERS,
+            "candidate ruling": CANDIDATE_RULINGS, "premise area": PREMISE_AREAS, "premise ruling": PREMISE_RULINGS}
+    return "Allowed values:\n" + "\n".join(f"- {name}: {', '.join(values)}" for name, values in rows.items())
+
+
+def example_composition(target: str = "pull-request") -> dict[str, Any]:
+    """What the reviewer writes for ``target``; the finalizer fills the rest, and ``--example`` prints it.
 
     The finalizer fills run identity from the store and packet, ``supplied_inputs`` from ``specs``, the record's own
-    paths, the spent allowance, and each batch's name, phase and raw return from its bundle and accounting report, so
-    the example omits them. Every judgment field is shown, with a prior item's drafted thread reply.
+    paths, and the spent allowance, so the example omits them. Every judgment field is shown, with a pull request's
+    prior item carrying its drafted thread reply. A verifier's batches are described in ``references/verification.md``.
     """
     head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
     finding = {
@@ -2383,7 +2416,6 @@ def example_composition() -> dict[str, Any]:
         "observations": [{"fact": "The first configuration sentence covers same-shard re-points more broadly than the implementation does.",
                           "evidence": "`redis.conf:1903`, `src/replication.c:2701`."}],
     }
-    private = "/tmp/review-code-XXXXXX"
     composition["prior_items"] = [{"id": "queue/drop-on-full", "classification": "fixed", "action": "must-fix",
                                    "note": "The queue now blocks when full.", "reply": "Fixed: a full queue now blocks instead of dropping the charge.",
                                    "thread_id": "PRRT_kwDOABCD12", "comment_id": 1001}]
@@ -2396,15 +2428,20 @@ def example_composition() -> dict[str, Any]:
         "check_evidence": [{"check": "pnpm test payments", "head": head, "outcome": "accepted",
                             "reason": "same command, clean tree at the reviewed head, full output read"}],
         "verification": {
-            "tasks": [{"id": "payments/retry-idempotency", "type": "candidate", "trigger": "must-fix", "batch": "initial", "ruling": "confirmed"},
+            "tasks": [{"id": "payments/retry-idempotency", "type": "candidate", "trigger": "must-fix", "ruling": "demonstrated",
+                       "evidence": "`node probe.js` at the head sent two charges with keys `k1` and `k2`; the base sent `k1` twice."},
                       {"id": "premise-1", "type": "safety-premise", "area": "data-integrity",
                        "premise": "The charge lookup always succeeds before `submitCharge()` records the charge.",
-                       "evidence": "src/charges.ts:31", "batch": "initial", "ruling": "holds"}],
-            "batches": [{"bundle": f"{private}/initial", "accounting": f"{private}/initial/accounting.json",
-                         "operation": "Agent run_in_background=false"}],
+                       "evidence": "src/charges.ts:31", "ruling": "holds"}],
+            "batches": [],
             "outstanding": []},
         "routed": {"unresolved": ["queue/retry-order"], "disputed": [], "unrecoverable_inputs": []},
     }
+    if target in LOCAL:
+        composition["run"].update(target_kind=target, **({"target": "main...HEAD"} if target == "range" else {}), base_ref="main",
+                                  base_sha="b2c3d4e5f60718293a4b5c6d7e8f90123456789a", issues=["acme/payments#123"],
+                                  change_description="Add charge retries\n")
+        composition["prior_items"] = []
     return composition
 
 
@@ -2777,6 +2814,8 @@ def ledger_sections(record: dict[str, Any], prior_record: str | None) -> list[st
     lines = [f"- Allowance: initial batch {'spent' if allowance['initial_spent'] else 'unspent'}, follow-up "
              f"{'spent' if allowance['follow_up_spent'] else 'unspent'}"
              + (f", counting what the prior record {code(prior_record)} spent." if prior_record else ".")]
+    if verification.get("independent"):
+        lines.append("- Independent verification: on, so every must-fix, security, and compatibility finding is confirmed by a verifier.")
     for batch in verification["batches"]:
         lines.append(f"- Batch {code(batch['name'])} ({batch['phase']}), {code(batch['operation'])}: bundle "
                      f"{code(batch['bundle'])}, raw return {code(batch['raw_return'])}, accounting {code(batch['accounting'])}.")
@@ -2785,7 +2824,8 @@ def ledger_sections(record: dict[str, Any], prior_record: str | None) -> list[st
         if task.get("confirmed_in"):
             batch += f" of {code(task['confirmed_in'])}"
         if task["type"] == "candidate":
-            lines.append(f"- Candidate {code(task['id'])}, trigger `{task['trigger']}`, batch {batch}: {task['ruling']}.")
+            lines.append(f"- Candidate {code(task['id'])}, trigger `{task['trigger']}`, batch {batch}: {task['ruling']}."
+                         + (f" Evidence: {task['evidence']}" if task["ruling"] == "demonstrated" else ""))
         else:
             line = (f"- Safety premise {code(task['id'])}, area `{task['area']}`"
                     + (", optional" if task.get("trigger") == "optional" else "")
@@ -3827,13 +3867,14 @@ def main() -> int:
                         help="print the forge-native one-call review body for a valid payload (stdin by default)")
     parser.add_argument("--event", default="COMMENT", choices=("COMMENT", "REQUEST_CHANGES", "APPROVE"),
                         help="with --emit-batch: review event; gating checks status and removes the advisory suffix")
-    parser.add_argument("--example", action="store_true", help="print what the reviewer writes for a pull request, then exit")
+    parser.add_argument("--example", nargs="?", const="pull-request", choices=("pull-request", *LOCAL), metavar="TARGET",
+                        help="print what the reviewer writes for a pull-request (default), range or worktree target, then exit")
     parser.add_argument("--self-test", action="store_true", help="run the embedded payload fixtures and exit")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
     if args.example:
-        print(json.dumps(example_composition(), indent=2))
+        print(json.dumps(example_composition(args.example), indent=2) + "\n\n" + allowed_values())
         return 0
     if args.emit_batch is not None:
         try:

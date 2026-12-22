@@ -1,6 +1,10 @@
 # Verification
 
-Read when your own pass is complete and you have tasks for the verifier. A candidate task comes back `confirmed` or `refuted`. A safety-premise task comes back `holds`, `fails`, or `unresolved`. You still own admission, and the verifier's answer is evidence you weigh, not a verdict you copy.
+Read when the caller turned independent verification `on` and your own pass is complete. Set `record.verification.independent` to `true`, which makes the finalizer hold these rules. A candidate task comes back `confirmed` or `refuted`. A safety-premise task comes back `holds`, `fails`, or `unresolved`. You still own admission: weigh the answer as evidence.
+
+Send every surviving `must-fix`, every candidate involving security, data integrity, destructive migration, or released compatibility, every prior PR `must-fix` whose fate the code decides, and the premises behind a conclusion that a risk area is safe. These need the verifier's ruling; a `demonstrated` task does not replace it.
+
+Allow one initial batch and at most one follow-up, shared with runs continuing a local `prior_record`.
 
 ## Hand off
 

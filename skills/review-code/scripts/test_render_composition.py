@@ -457,6 +457,35 @@ def record_accounting() -> None:
     record, _ = gate(outcome("Approved", [], []), "clean outcome with no verification")
     assert record["status"] == "Approved" and record["summary"]["body"].startswith("**Approved (advisory)** — no findings.")
     assert record["record"]["verification"]["allowance"] == {"initial_spent": False, "follow_up_spent": False}
+    # A blocker publishes on the reviewer's own recorded proof, and a premise the reviewer settled needs no batch.
+    proven = {**candidate_task(ruling="demonstrated"), "evidence": "`node probe.js` at the head sent two charges."}
+    del proven["batch"]
+    record, _ = gate(outcome("Changes Requested", [proven, premise_task(batch=None)], [], findings=copy.deepcopy(composition["findings"])),
+                     "must-fix demonstrated with no verifier batch")
+    assert record["record"]["verification"]["allowance"] == {"initial_spent": False, "follow_up_spent": False}
+    for name, change, rule, needle in (
+        ("without evidence", {"evidence": None}, "schema", "`evidence` is required"),
+        ("naming a batch", {"batch": "initial"}, "verification", "reviewer's own proof"),
+        ("carried from a prior record", {"confirmed_in": "/tmp/x/record.json"}, "verification", "reviewer's own proof"),
+        ("under an optional trigger", {"trigger": "optional"}, "verification", "a claim with neither stays unpublished"),
+    ):
+        refused(outcome("Changes Requested", [{**proven, **change}], [batch_paths("initial")] if "batch" in change else [],
+                        findings=copy.deepcopy(composition["findings"])), rule, f"demonstrated finding {name}", needle=needle)
+    refused(outcome("Changes Requested", [candidate_task(batch=None)], [], findings=copy.deepcopy(composition["findings"])),
+            "verification", "a verifier's confirmation with no batch", needle="names batch null")
+    refused(outcome("Approved", [premise_task(ruling="fails", batch=None, reopened_as="payments/retry-idempotency")], []),
+            "verification", "a failed premise with no batch", needle="names batch null")
+    assert "independent" not in record["record"]["verification"]
+    # With independent verification on, only a verifier's confirmation publishes a blocker, and the record says it is on.
+    strict = outcome("Changes Requested", [proven], [], findings=copy.deepcopy(composition["findings"]))
+    strict["record"]["verification"]["independent"] = True
+    refused(strict, "verification", "demonstrated blocker under independent verification", needle="because independent verification is on")
+    strict["record"]["verification"]["independent"] = "yes"
+    refused(strict, "schema", "a non-boolean `independent`", needle="must be a boolean")
+    strict = outcome("Changes Requested", [candidate_task()], [batch_paths("initial")], findings=copy.deepcopy(composition["findings"]))
+    strict["record"]["verification"]["independent"] = True
+    record, _ = gate(strict, "confirmed blocker under independent verification")
+    assert record["record"]["verification"]["independent"] is True
     # A refuted candidate is dropped; an unresolved one is dropped only when optional.
     gate(outcome("Approved", [candidate_task(ruling="refuted"), candidate_task("queue/empty-pop", "optional", ruling="unresolved")],
                  [batch_paths("initial")]), "refuted and optional unresolved candidates publish nothing")
@@ -845,7 +874,7 @@ def main() -> int:
     refused(bad, "question-form", "question with priority")
     print("ok questions: line anchor is a comment, whole-change question is body-carried, malformed forms refused")
 
-    # Observations: three publish; a fourth is refused with the private-record disposition named, never dropped.
+    # Observations: three publish; a fourth is refused, never dropped.
     observations = base_composition()
     observations["observations"] = [
         {"fact": f"Fact number {n} stands on its own.", "evidence": f"`src/file{n}.ts:{n}`."} for n in range(1, 4)
@@ -853,7 +882,7 @@ def main() -> int:
     payload, _, _ = composed(observations, "three observations")
     assert payload["summary"]["body"].count("\n- Fact number ") == 3
     observations["observations"].append({"fact": "A fourth fact.", "evidence": "`src/file4.ts:4`."})
-    refused(observations, "observation-cap", "four observations", needle="observation (unpublished, cap)")
+    refused(observations, "observation-cap", "four observations", needle="a fact with a consequence is a finding")
     bad = base_composition()
     bad["observations"][0]["fact"] = "The configuration covers same-shard re-points. The implementation narrows it."
     refused(bad, "observation-form", "two-sentence observation", needle="observations[0]")
@@ -1307,12 +1336,14 @@ def main() -> int:
     record_accounting()
     shown = subprocess.run([sys.executable, str(SCRIPT), "--example"], capture_output=True, encoding="utf-8", check=False)
     assert shown.returncode == 0 and shown.stderr == "", ("example", shown.stderr)
-    value = json.loads(shown.stdout)
+    value, end = json.JSONDecoder().raw_decode(shown.stdout)
     # The example is what the reviewer writes; the finalizer fills the rest, and test_render_review.py finalizes it.
     assert not {"head", "context", "packet_context", "supplied_inputs"} & set(value["run"]), "derived run fields are omitted"
-    assert all(set(b) == {"bundle", "accounting", "operation"} for b in value["record"]["verification"]["batches"])
     assert "allowance" not in value["record"]["verification"], "the finalizer derives the spent allowance"
-    assert run(COMPOSER, shown.stdout).returncode == 1, "run alone, the composer requires every field"
+    assert run(COMPOSER, json.dumps(value)).returncode == 1, "run alone, the composer requires every field"
+    vocabularies = shown.stdout[end:]
+    for values in (vr.KINDS, vr.TRIGGERS, vr.CANDIDATE_RULINGS, vr.PREMISE_AREAS, vr.EVIDENCE_OUTCOMES, vr.REQUIREMENT_CLASSES):
+        assert f": {', '.join(values)}\n" in vocabularies, ("example vocabulary", values)
     print("ok example: --example prints the authored composition, which the composer alone refuses")
     return 0
 

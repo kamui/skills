@@ -16,7 +16,9 @@ Specific user instructions and applicable base-branch repository rules override 
 
 ## Admission
 
-Report actionable defects with an established trigger, meaningful consequence, grounded intent, and a proportionate remedy. Challenge each suspicion with the strongest available counterevidence. Choose the investigation that can settle it; verify citations and the actual repair site. Deduplicate by defect and requested outcome. Drop contradicted candidates without recording the investigation history.
+Report every distinct defect with an established trigger, a consequence for someone who runs, calls, or maintains the code, grounded intent, and a proportionate remedy. A rare trigger or a small consequence lowers priority and action; it does not drop the finding. Verify citations and the actual repair site. Drop contradicted candidates without recording the investigation history.
+
+State the consequence, not only what the code now does: who gets which wrong result. Failures that reach different users or inputs are different defects, even when one fix covers them; give each its own finding, or its own trigger and impact within one. Claim only the trigger and consequence you established.
 
 A code defect must be introduced or materially worsened here. Compare base and head guarantees, including guarantees removed from unchanged callers. An explicit requirement makes its outcome this change's responsibility even when the omission predates the diff. Agent-facing instructions can be defective when their contradiction has a concrete execution or reader consequence.
 
@@ -34,11 +36,9 @@ When conformance to a versioned artifact is required, derive obligations from th
 
 ## Released compatibility
 
-For a promise changing a released observable contract, assess implementation and compatibility separately. Give its ledger row a `compliance` disposition (`met`, `partial`, or `not-verifiable`) and a linked `kind=compatibility` candidate, even when the promise is implemented.
+A change can deliver its promise and still break a released contract, so judge the two separately. Establish the contract from versioned documentation, tests, callers, applicable release decisions, and what an ordinary caller could observe at the base. When ordinary use of a public interface now gets a different value, type, or error, the missing documentation lowers the action to `consider`; it does not dismiss the finding.
 
-Establish the contract from versioned documentation, tests, callers, and applicable release decisions. Intent, approval, or a benchmark alone does not establish compatibility. Record inspected versions and scope, then classify `compatibility` as `preserved`, `supported-break`, `violated`, or `unresolved`. A supported break needs an applicable release decision and migration or compatibility handling. A violation needs a demonstrated introduced consequence and ordinary finding admission.
-
-For unresolved compatibility, name what could settle it and whether that fact could change the merge decision. Missing required sources leave coverage incomplete. Inability to enumerate every downstream consumer alone warrants neither a question nor a claim of global safety.
+Intent, approval, or a benchmark alone does not establish compatibility. A supported break needs an applicable release decision and migration or compatibility handling. Missing required sources leave coverage incomplete. Inability to enumerate every downstream consumer alone warrants neither a question nor a claim of global safety.
 
 ## Changed tests
 
@@ -46,7 +46,7 @@ Assess whether changed tests can detect the behavior they claim to protect. Foll
 
 An exact-head CI job that runs the changed test settles it under Supplied checks. Otherwise, when the repository provides a cheap focused command and a safe disposable environment, run the changed test or the smallest affected group once at the pinned head. Keep the reviewed tree intact and build output disposable. Follow caller or repository run limits; otherwise allow five minutes per command and ten for provisioning. Use no production services, credentials, or destructive external effects. Run at most one suite and never a suite to reproduce a focused failure. Record the command, head, exit status, and decisive output, or why execution was unavailable.
 
-A reproducible introduced assertion failure is a bug candidate; decide whether the product or expectation is wrong from the evidence. A CI test failure is ordinarily `must-fix` and needs independent confirmation. Environment failure is unavailable evidence. A code trace can settle a case without execution; unavailability alone is never a pass.
+A reproducible introduced assertion failure is a bug candidate; decide whether the product or expectation is wrong from the evidence. A CI test failure is ordinarily `must-fix` once you establish its cause. Environment failure is unavailable evidence. A code trace can settle a case without execution; unavailability alone is never a pass.
 
 A weak new test is at most a maintainability `consider` finding under ordinary admission. Removing existing regression protection is a correctness `must-fix` unless explicitly accepted. A passing test establishes only what its assertions cover.
 
@@ -58,24 +58,20 @@ Reuse evidence when its identity, inputs, environment, scope, and successful com
 
 A CI job at the reviewed head settles the checks it runs; do not rerun them locally, even when a caller asks, and record that CI answered such a request. Cite a passed job as `accepted`. For a failed job, read its log and rerun only the failing test; the failure is a `must-fix` candidate. Record a running job as `pending` without waiting; alone it does not block approval, because the forge's merge rules gate required checks. A skipped job, or one in another environment or of narrower scope, settles nothing. Run a check locally only when no CI job at the head covers it and the new commits could break it.
 
-Supplied results do not replace changed-test inspection, independent verification, or safety-premise challenges. Missing metadata alone is neither a defect nor a coverage gap; judge what obligation remains unsettled. Keep test failures, environment failures, and missing checks distinct.
+Supplied results do not replace changed-test inspection, your own proof, or safety-premise challenges. Missing metadata alone is neither a defect nor a coverage gap; judge what obligation remains unsettled. Keep test failures, environment failures, and missing checks distinct.
 
-In `summary.check_details`, account for each supplied check as `accepted`, `historical`, `reviewer-executed`, `pending`, `failed`, or `unavailable`, with its identity, original head, and a reason for the last five. Group shared context and reference supporting artifacts. Execute within Changed tests' bounds.
+In `summary.check_details`, account for each supplied check with its outcome, identity, original head, and a reason for any outcome but `accepted`. Group shared context and reference supporting artifacts. Execute within Changed tests' bounds.
 
 ## Questions, observations, and gaps
 
 A material question identifies an unavailable fact or decision, who or what can settle it, and how the answer changes the review. Finish available investigation first. Keep the candidate's stable id when routing it to a question.
 
-An observation is an evidenced, non-actionable fact. Publish at most three, with one sentence and an evidence pointer each; keep others privately as `observation (unpublished, cap)`. Observations never hide unfinished candidates or safety assertions and do not affect status.
+An observation is a proven fact that harms no one and that a reader needs; most reviews have none, and at most three publish, each one sentence with an evidence pointer. A fact with a consequence is a finding, at `consider` when it is small.
 
-Record consequential competing readings as ambiguities, including the reading applied. Missing required evidence leaves a coverage gap naming its effect, affected ids, and recovery input. Required unresolved verification becomes a qualifying question or outstanding work.
+Record consequential competing readings as ambiguities, including the reading applied. Missing required evidence leaves a coverage gap naming its effect, affected ids, and recovery input. A required claim left unsettled becomes a qualifying question or outstanding work.
 
 ## Priority and action
 
-Priority follows demonstrated impact, urgency, and reach: `P0` critical or universally blocking, `P1` serious and urgent, `P2` ordinarily material, `P3` low-impact but worthwhile. Confirmation does not raise priority.
+Priority follows demonstrated impact, urgency, and reach: `P0` critical or universally blocking, `P1` serious and urgent, `P2` ordinarily material, `P3` low-impact but worthwhile. Proof does not raise priority.
 
 Action is independent. A proven correctness, security, or explicit-requirement gap on an authoritative execution path is `must-fix`, even at P2 or P3. Maintainability, test hygiene, and optional consistency are `consider` when canonical behavior remains intact. P0 is always `must-fix`. A repository-rule finding cites the base rule and the repository-specific obligation it adds.
-
-## Survivor record
-
-Keep each survivor's stable id, kind, priority, action, claim, trigger, impact, change, anchor, optional distinct fix site, and decisive evidence and sources. Kinds are `bug`, `compatibility`, `concurrency`, `invariant`, `security`, `performance`, `maintainability`, and `requirement`. Keep private reasoning separate from the falsifiable claim sent to a verifier. Render only admitted findings, confirmed when required; lowering priority or action does not erase a confirmation.

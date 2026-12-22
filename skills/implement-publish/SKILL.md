@@ -27,7 +27,7 @@ Keep a compact evidence summary under the Supplied checks section of `review-cod
 
 Everything stays local until the gate passes.
 
-Use a fresh-context reviewer that has not seen the implementation conversation and can dispatch `review-code`'s verifiers. Honor a reviewer tier the caller names, and keep the selected tier for every continuation.
+Use a fresh-context reviewer that has not seen the implementation conversation. When the user asks for independent verification, it must also be able to dispatch `review-code`'s verifiers. Honor a reviewer tier the caller names, and keep the selected tier for every continuation.
 
 Before dispatching or continuing a review, choose a route that returns the completed result while you stay active: a foreground result, or a dispatch followed by a supported wait. An acknowledgment or agent identifier is not completion. With no such route, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to obtain one.
 
@@ -37,7 +37,7 @@ Read `report.md` and validate the record under the gate before accepting it. Kee
 
 After fixes or new information, even without a code change, continue the review by resuming the completed reviewer or using another isolated one. Supply the latest accepted record as `prior_record`, the unchanged base and specification sources, the previously reviewed and final commit SHAs, fixed finding ids, and updated evidence with retention or invalidation reasons.
 
-`review-code` owns review scope, finding classification, carried confirmations, unresolved questions, and verifier accounting. Its verification allowance is shared across continuations: a changed worker, failed work, or a repair grants no fresh one, and a replacement reviewer cannot bypass pending work. A record from before `review-code-record/1` cannot be a prior record; brief a full base-to-head review without `prior_record` instead, and have its coverage name the earlier record.
+`review-code` owns review scope, finding classification, proof of open findings, unresolved questions, and verifier accounting. Any verification allowance is shared across continuations: a changed worker, failed work, or a repair grants no fresh one, and a replacement reviewer cannot bypass pending work. A record from before `review-code-record/1` cannot be a prior record; brief a full base-to-head review without `prior_record` instead, and have its coverage name the earlier record.
 
 ## Gate
 
