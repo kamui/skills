@@ -1,75 +1,124 @@
 # Review-code design
 
-`review-code` inspects a pull request, a committed range, or a working tree, and it returns a validated review record. It does not publish. This file explains the current design for maintainers. [`SKILL.md`](SKILL.md) and its references define runtime behavior. The [design history](../../docs/review-code/HISTORY.md) lives outside the installed skill. It keeps earlier rules, experiments, issue evidence, dated design notes, and release notes. Rules there may have been superseded.
-
-## Review and verification
-
-One reviewer reads the pinned change in the current session without spawning subagents and checks its stated requirements. For an explicit local range, `SKILL.md` is self-contained and `review_context.py --base <base> --head <head> --store <store>` pins SHAs, commit messages, manifest, and greedy-packed diff in one call. The reviewer lists both blocking and smaller concrete defects across every changed file before proving or prioritizing, guided by five lenses (inputs/lossy transforms, lifecycle/interleaving/version transitions, contracts/guard challenges, paired operations/sibling branches, and intent/changed-test counterexamples). In its second look, it mentally grants each proposed fix to trace backward from the first observable wrong state for remaining failures, and opens the full file and key callers for any changed file with zero candidates.
-
-Before deriving coverage, the reviewer accounts for every changed file, every risk check, and every required input.
-
-The core rubric sets evidence standards and leaves the proof strategy to the model. Every distinct defect with a proven trigger and consequence is a finding, however small. Size lowers priority and action, never admission. Each finding explains the faulty step and pairs each proven case with its first observable consequence. The reviewer checks that the repair covers those cases and preserves valid behavior. The finalizer still accepts an `observations` list so that older records stay readable, but no instruction asks for one.
-
-A defect older than the change belongs to the review when it sits in code the change touches or in a place that must follow the rule the change sets. The author has that code open, and reviews that proved such a defect left it out only because the base failed the same way. It is `consider`, so it never blocks the merge, unless an explicit requirement covers it. An older defect anywhere else stays out. A reviewer who showed the behavior and could not check whether a platform lets a caller reach it publishes a finding that states the condition, because a question about reach alone hides a defect that the review has already shown.
-
-A conclusion still needs decisive evidence. Versioned-artifact conformance derives obligations from the pinned artifact, compatibility stays separate from compliance and includes behavior an ordinary caller could observe at the base, and a changed test needs meaningful assertions. Removing an existing test's protection against a regression is a correctness `must-fix` until the change or an authorized person explicitly accepts the loss. This rule overrides the `consider` cap on ineffective tests, because reviewers found such a lost protection and still approved the change under that cap. A missing extra assertion, a test that was already ineffective, or an optional extra case stays `consider`.
-
-The reviewer proves its own findings with code-trace-first evidence: a complete trace through opened code is full proof, base-vs-head comparison reads the diff or `git show` rather than running scripts at `merge-base`, and a custom probe at `head` runs only when a trace leaves competing outcomes open. A `must-fix`, security or compatibility finding publishes only with a `demonstrated` candidate task whose `evidence` is the run or complete trace (authored either inline as `finding.proof` or explicitly in `record.verification.tasks`). The finalizer enforces that rule. A candidate the reviewer disproved can be recorded as `refuted`, which settles outstanding work a prior record left under its id. Before a safe conclusion about a risk area, the reviewer names the premises behind it, tries to break them, and records each one that holds. A condition added to keep a premise true is a candidate of its own, because reviews scoped a known failure out of a premise and then reported that the premise held. A premise that the reviewer broke is recorded only as its finding, and the finalizer refuses it as a task.
-
-No second reviewer rules on a finding. A fresh-context verifier did until [2026-12-22](../../docs/review-code/HISTORY.md#smaller-runtime-text-and-no-verifier-2026-12-22). It was removed because the filed reviews showed that it almost never removed a false finding, and once removed a real one, and because it was the largest part of the runtime text. A caller that wants a second opinion can give the finished record to another reviewer: each blocking finding carries its proof. A clean review's risk of a missed defect stays open for the [bounded comparison](../../docs/research/review-code-rewrite-2026-09-22/README.md).
-
-The reviewer judges evidence, admission, priority, and whether a safety area applies. Scripts do the mechanical work. They fetch a pull request's forge inputs, build the pinned context, hash the packet's intent, and reject contradictory records. Finalization renders syntax and links from authoritative fields, so the reviewer doesn't assemble publication artifacts by hand. `review-code-publish` owns forge writes and their authorization, including the decision whether a merged target publishes.
-
-The review contract in `SKILL.md` keeps the review going when the harness refuses a command. The reviewer records the command and refusal as unavailable evidence and continues to the report without trying another way to run it.
+One reviewer checks whether a change meets its requirements and is safe to merge. The reviewer decides what the evidence proves. Three scripts collect the inputs, pin the code and validate the review record. [`review-code-publish`](../review-code-publish/SKILL.md) owns authorization and all writes to the forge.
 
 ## Rule ownership
 
-| Concern | Current owner |
-| --- | --- |
-| Target resolution and pinned context | [`SKILL.md`](SKILL.md) owns Inputs, Modes, Execution discipline, and explicit-range bootstrap. [`pull-request.md`](references/pull-request.md) covers a pull request. [`local.md`](references/local.md) covers branch base inference and working-tree snapshots. [`forge_packet.py`](scripts/forge_packet.py) `fetch` owns a pull request's queries and pagination, and the packet owns a pull request's run fields. [`review_context.py`](scripts/review_context.py) resolves refs and builds the pinned context store. |
-| Discovery lenses, second look, core admission, proof, safety premises, priority, status, one-call finalize | [`SKILL.md`](SKILL.md). The [finalizer](scripts/render_review.py) enforces `demonstrated` proof on mandatory findings and expands compact inputs (`proof`, `"files": "all-reviewed"`, `"head"`/`"merge-base"` aliases, `--stdin`, `--export-dir`). |
-| Extended rubric: requirements ledger, versioned-artifact conformance, released compatibility, changed tests, supplied checks, ambiguities | [`rubric.md`](references/rubric.md), loaded when those sections apply (and referenced by `implement-publish` for Supplied checks). |
-| Record meaning, rendered syntax, full authoring & repair | [`SKILL.md`](SKILL.md) owns the fast local finalize path; [`output.md`](references/output.md) owns full PR/re-review authoring and forge comment repair. `render_review.py --example` prints keys and vocabularies. The [finalizer](scripts/render_review.py) owns derived fields, validation, record shape, report rendering, `--export-dir`, and refusals. |
-| Prior reviews and re-reviews from a prior record | [`prior-state.md`](references/prior-state.md). [`forge_packet.py`](scripts/forge_packet.py) owns `packet_context`, the exclusions in `later-state`, and the `shortcut` identity check. The finalizer owns the prior-item trailer and the lineage. |
-| Publication | [`review-code-publish`](../review-code-publish/SKILL.md) and its [publication reference](../review-code-publish/references/publication.md) |
+[SKILL.md](SKILL.md) covers an ordinary first review of an explicit local range. Other targets, evidence and prior reviews determine which references the reviewer needs.
 
-This file describes the current design and who owns each rule. When a change alters either, edit the text here in place. Don't add dated or per-issue sections, and don't add byte counts. Dated evidence and superseded decisions go in the [history](../../docs/review-code/HISTORY.md). The [instruction budget check](scripts/test_instruction_budget.py) limits instruction size to keep the skill small. It measures a first review and a re-review of each target kind. Runtime references carry text for the reviewer only; a rule for maintainers belongs in this file. Before you raise a limit, look for text to cut.
+| What changes | Where to change it |
+| --- | --- |
+| How the reviewer searches for defects, proves them, ranks them and chooses a verdict | [SKILL.md](SKILL.md) |
+| Branch selection, working-tree snapshots and diff delivery | [Local targets](references/local.md) and [review_context.py](scripts/review_context.py) |
+| Pull request inputs, pagination and issue collection | [Pull requests](references/pull-request.md) and [forge_packet.py](scripts/forge_packet.py) |
+| Requirements, versioned contracts, compatibility, tests and supplied checks | [Review evidence](references/review-evidence.md). [`implement-publish`](../implement-publish/SKILL.md) also uses its rules for supplied checks. |
+| Duplicate reviews, prior findings and delta scope | [Prior state](references/prior-state.md). `forge_packet.py` checks pull request identity. `render_review.py` checks local records. |
+| Record fields, validation, rendering and repairs | [Output](references/output.md) and [render_review.py](scripts/render_review.py) |
+| Publication events, replies and thread resolution | [Publication](../review-code-publish/references/publication.md) |
+
+## What the reviewer reads
+
+In `session`, the reviewer can infer the target and ask about facts that could change the review. In `one-shot`, the caller supplies the target and any required local base. If either required input is missing or unresolved, the review stops with `target-unresolved`.
+
+Supplied issues and specifications take precedence when establishing intent. Pull request descriptions and commit messages fill in the gaps. The reviewer follows applicable base-branch rules from permitted sources. Code, comments, descriptions and check results count as evidence only.
+
+For a range, `review_context.py` saves revisions, commit messages, the file list and the diff in one call. A working-tree snapshot uses a temporary index so files on disk take precedence over staging. Dirty submodule contents remain unreviewed unless explicitly ignored.
+
+The store tracks delivery separately for the full diff and the delta. Each `--next` read prints the next missing chunks in order and records progress after flushing the output. A chunk that cannot fit with its label needs a separate read by path and number.
+
+Printing a chunk does not establish that the reviewer examined the file. The reviewer accounts for each file. The `all-reviewed` shorthand requires a first full review with a manifest, complete diff delivery and no dirty submodules. The finalizer requires explicit file rows when it sees a prior record, prior items, a prior head or a store built with `--prior-head`. The reviewer identifies their own earlier discussion in the packet.
+
+For a pull request, `forge_packet.py fetch` queries the base repository and saves each response. A failed root query stops the fetch. Failed continuation queries leave named gaps. The reviewer can add newly discovered issues without fetching the discussion again. The saved `packet.json` supplies pull request identity and prior discussion for the run.
+
+## Review and verification
+
+The reviewer checks every changed hunk, even after finding a blocker. The second pass asks what would still fail if the proposed fix worked. For files with no suspected defect, the reviewer rechecks invariants and key callers, reading only the context still missing.
+
+### What belongs in a finding
+
+A finding connects the expected behavior, trigger and faulty step to the first observable consequence. The reader should understand the defect without opening the private proof.
+
+> When a user clears their display name, the serializer drops the empty string. The server treats the missing field as unchanged, so the old name reappears after a refresh.
+
+The reviewer verifies every factual detail, including examples and claims about prior behavior. Cases belong together only when they share both a cause and a fix. The reviewer gives the result for each case and states shared results once.
+
+A complete trace through inspected code can prove any finding. The reviewer compares revisions through the diff or `git show`. A focused probe at the reviewed head helps when the trace leaves competing explanations. If platform support is uncertain, the trigger states when the proven failure occurs. The reviewer records an unresolved claim as a question or unfinished work and discards refuted claims.
+
+### What blocks approval
+
+Priority measures urgency. Action determines whether a finding blocks approval. Rare and minor defects still qualify. Every `P0` requires a fix, as do proven correctness, security and explicit requirement failures on authoritative paths.
+
+An older defect qualifies only if the change touches the affected code or sets a rule that applies to it. The reviewer identifies it as pre-existing and uses `consider` unless an explicit requirement covers it.
+
+A change can satisfy a versioned contract and still break a released caller. The reviewer compares the same call against the base. A break in undocumented public behavior warrants `consider`. So does a weak new test. Removing existing regression protection requires a fix unless the loss was explicitly accepted.
+
+### Who checks the proof
+
+For each `must-fix`, security or compatibility finding, the finalizer requires a matching `demonstrated` candidate task with evidence. Inline `proof` creates that task. The reviewer judges whether the evidence proves the claim.
+
+The reviewer challenges each assumption behind a safety claim, including any new qualification. A supported assumption gets a `holds` task. A broken one becomes a finding. An unresolved one becomes a question or unfinished work.
+
+The skill asks reviewers to examine failover. The renderer accepts only the areas in `PREMISE_AREAS`, which has no separate `failover` value.
+
+## Coverage and verdict
+
+The reviewer cites a matching pass at the reviewed head and skips the repeat. That pass covers only the inputs, environment and behavior it exercised. For a failed job, the reviewer reads the log and reruns only the failing test when permitted. The forge enforces pending merge checks. Earlier results keep their original revisions.
+
+If the environment refuses a command, the reviewer records the command and refusal as `unavailable` and continues without retrying. If the finalizer rejects the input, the reviewer corrects `composition.json`, preserves verified findings and reruns without `--stdin`.
+
+The finalizer lists each `unreviewed` path from `record.files` under **Coverage gaps**, in file order, with its optional one-line `reason`. If the input repeats the paths in `summary.coverage_gaps`, they must match exactly, in any order.
+
+The finalizer derives verification coverage from `record.verification.outstanding`. Each unfinished item has an `id`, a `claim` and a `settled_by` field naming the observation that would settle it. Either kind of gap makes coverage incomplete.
+
+The first applicable row determines the verdict. The finalizer checks for contradictions. The reviewer decides whether a question could change the verdict.
+
+| Condition | Verdict |
+| --- | --- |
+| A `must-fix` remains open, even with incomplete coverage | `Changes Requested` |
+| A file is unreviewed or required verification remains unfinished | `Incomplete` |
+| An open question could change the decision | `Needs Information` |
+| None of the above applies | `Approved` |
 
 ## Current mechanics
 
-`WORKFLOW` in `render_review.py` is `v5b-40`. It versions the semantics of admission, verification, rendering, and state. A change to any of them advances the workflow, so the duplicate-review shortcut can't reuse a review made under the old rules. The private schemas are `review-code-record/1`, `review-code-finalization/2`, `forge-fetch/1` and `packet-context/1`.
+Advance `WORKFLOW` in [render_review.py](scripts/render_review.py) when a change alters the rules for admission, verification, rendering or review state. This prevents the duplicate-review shortcut from reusing a verdict made under earlier rules.
 
-**Compact presentation.** The summary leads with the outcome and the findings. Routine context, detailed checks, observations, settled premises, and settled history collapse under `Review details`. Unresolved items, unfinished verification, and coverage gaps stay visible. Composition requires a finding's trigger, impact, and change as separate fields. The renderer combines their prose and the optional source without field labels. A blank source counts as absent, and distinct defects may share an anchor and a fix site. Payload validation checks for explanatory prose instead of rebuilding those fields from visible labels. The compact layout doesn't change the meaning of priority, action, hidden trailers, pinned coordinates, status, or publication events.
+### What makes a record usable
 
-**One record.** Every run writes `record.json`, `payload.json`, `batch.json` and, last, `report.md`, whatever the target and whoever the caller. `render_review.py` derives each mechanical field that a saved input owns. These fields are the run identity from the store and the packet, `packet_context` from the packet, `supplied_inputs` from the caller's specs, the record's own paths, and the lineage. The finalizer refuses an explicit copy that disagrees. It then composes and validates the payload, projects the advisory batch, and promotes the report last as the success marker. `--check` reads a record without changing it. With `--head` and `--lineage`, it checks the record against a caller's expectations. `--emit-batch --event` is the gating projection that `review-code-publish` runs. A private directory has one writer at a time.
+Each private directory has one writer. The finalizer saves `--stdin` input as `composition.json`. It derives identity, supplied inputs, paths and lineage from saved sources and rejects contradictions. It stages `payload.json`, the advisory `batch.json`, `record.json` and `report.md`. It moves the report into place last to mark success. An export copies the composition and four outputs.
 
-`record.paths.skill_root` is the path the finalizer was invoked through, and the finalizer doesn't resolve symlinks in it. Publishers run `--check` and `--emit-batch` from the root a record names. A harness safety check can refuse to run scripts from an installed skill's symlink target, such as a synced folder on another drive, while it allows the installed path. The finalizer still accepts an explicit `skill_root` that names either path to the same directory.
+The summary keeps open items, unfinished checks and coverage gaps visible. Routine details and settled assumptions appear under **Review details**. A session presents the review and report path. A one-shot caller receives status lines, paths and unresolved questions.
 
-**Prior records.** A local run from `prior_record` re-reviews a finalized record after fixes, and it writes a new, complete record in a new directory. A record from before `review-code-record/1` is not a prior record. For such a record, the caller reviews in full from the base and names the earlier record in coverage. The one-hop check refuses:
+`--check` verifies that the record is finalized and its outputs are present. `--head` adds an expected commit. Each `--lineage` requires the named record to be the record under check or one of its predecessors. `implement-publish` supplies both options.
 
-- a prior that is not a finalized local `review-code-record/1` of the same repository and base;
-- an unclassified or unknown prior item;
-- an open item that the run does not render again, or an open `must-fix` that it downgrades;
-- a settled item rendered again;
-- a dropped `outstanding` entry that no task, and no check recorded at the final head under its id, settled;
-- an explicit lineage other than the prior's lineage plus the prior;
-- a delta review from a prior that left a changed file `unreviewed`;
-- a carried premise that the prior did not settle with the same id, area, text and head.
+`review-code-publish` runs the basic check and compares the live pull request head with the reviewed commit and batch before posting. It uses `--emit-batch --event` only for an authorized gating event. Both commands run through the recorded skill root because the environment may permit the installed symlink and restrict direct access to its target.
 
-The check looks back only one record, so it can't see a second run that also continued from an ancestor. The caller therefore keeps its latest accepted record. It requires that record, and every earlier record it accepted, in the final record's lineage.
+### What survives a follow-up
 
-An open blocking finding is proved again at the new head. A record finalized before `v5b-39` still passes `--check` and still loads as a prior. Its `confirmed` rulings, verifier batches and allowance carry nothing forward. Each of its `routed.unrecoverable_inputs` entries counts as outstanding work, so continuing it can't drop a missing input. The other `routed` lists only repeated the ids of open questions and disputed items, which the record already renders.
+A local follow-up uses the latest accepted `review-code-record/1` for the same repository and base. It writes a complete record in a new directory. The finalizer checks one predecessor and extends its lineage. The caller tracks the accepted chain to detect skipped reviews. Rewriting an earlier record can invalidate that chain.
 
-**Unfinished verification.** A record states two facts beside `coverage`. `files` is incomplete when a changed file is `unreviewed`. `verification` is incomplete when `outstanding` lists an item. `run.coverage` is incomplete only when `files` or `verification` is incomplete, so a review with unfinished verification still can't approve. `coverage_gaps` holds only unreviewed files.
+The reviewer classifies every prior finding and question. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
 
-Each `outstanding` item is an object with `id`, `claim` and `settled_by`. The summary lists these items under `Unfinished verification`, so a later pull-request review can carry or settle them. A gap tied to no file, such as a check that never ran, goes in `outstanding` with the check as its id. A local run keeps the entry until a task settles it, or until a check recorded at the final head under that id settles it with a result. The results that settle an entry are `accepted`, `reviewer-executed`, `pending` and `failed`. `unavailable` settles nothing. The finalizer refuses an outstanding entry in the old `<id>: <reason>` string form, and it refuses a `files` or `verification` fact that the record contradicts. An older prior record with string entries still loads. Its entries keep their ids, and its file rows supply its `files` fact.
+Unfinished work survives until a task or a check at the reviewed head accounts for the same identifier. The local validator accepts `accepted`, `reviewer-executed`, `pending` and `failed` for this purpose. A pending job can settle the obligation to check its status without proving that the code passed. Neither `historical` nor `unavailable` closes the item.
 
-**Delta reviews.** A delta review needs only the prior's `files` fact to be complete. A round that left verification unfinished therefore doesn't force the next round to review the whole diff again. The summary lists every settled premise, with the head that settled it, under `Settled premises` in the collapsed details. A `holds` premise task is settled at the reviewed head. A delta review copies each premise that the delta and new evidence leave alone into `record.verification.carried_premises` with its original head, and the next round reads the list again. A premise missing from the list is unchecked, so the reviewer still challenges a premise that no earlier round settled before approval. Without the list, every delta re-review challenged the safety premises of the whole pull request again. Only a delta review carries premises, and a carried premise can't share an id with a task in the same run. A local `prior_record` run may carry only a premise that the prior record settled with the same id, area, text and head. The finalizer can't check a pull-request run's list against the earlier review without parsing that review's body. That rule therefore stays an instruction, as it does for `Unfinished verification`.
+The local reader accepts older string entries for unfinished work and treats `routed.unrecoverable_inputs` as outstanding. New records use structured entries. A review that predates `review-code-record/1` requires a full review from the base.
 
-**Supplied checks.** A CI job at the reviewed head settles the checks it runs. The reviewer doesn't rerun those checks locally, even when a caller asks, and cites CI instead. In the slowest sampled re-review, rerunning suites that CI had already passed at the same head took more than half the time. A passed job is `accepted`. For a failed job, the reviewer reads the log and reruns only the failing test, and the failure becomes a `must-fix` candidate. The reviewer records a running job as `pending` and doesn't wait for it. A job that doesn't match the obligation settles nothing, and the one-suite cap still applies. A pending required check doesn't block approval by itself, because the forge's merge rules already wait on required checks. `record.check_evidence` accepts `pending` at the reviewed head with a reason, and `pending` doesn't change the status. The rubric's check outcomes match `EVIDENCE_OUTCOMES` in `render_review.py`.
+### When a delta is enough
 
-**Fetch.** `forge_packet.py fetch` runs the root query, every continuation, and each referenced issue through `gh`. It saves each response, records the calls in `fetch.json`, and writes `packet.json` with the same code that `normalize` runs. The packet and its digest are therefore the same whoever fetched. `fetch` saves a failed call, doesn't follow it, and names it as a gap. `fetch` passes `--repo` explicitly, so a fork checkout still reads the base repository. Issues that the pull-request body links need the packet first, so a second `fetch` call adds only those issues and rewrites `packet.json`. The rule that forge calls stay in `SKILL.md` has two recorded exceptions in [`scripts.md`](../../docs/agents/scripts.md), and `fetch` is one of them. `review-bot`'s token script is the other. No script records timing. Measurements read the timestamps of tool calls in the transcript.
+A delta review requires the prior head to be an ancestor, the same merge base, complete prior file coverage and limited interactions with earlier changes. Otherwise the reviewer checks the full diff. An unfinished check alone does not force a full review.
 
-**Duplicate identity.** `forge_packet.py` hashes the intent in the saved packet. The intent is the pull request's title and body, and each linked issue's coordinate, title, body, comment records, availability and completeness. The trailer carries that `packet_context` and `supplied_inputs=yes|no`. `shortcut` permits reuse only when the head, base, merge-base, workflow and digest match, neither run had issues or specs that a caller supplied, and `later-state` has nothing unsettled. Base equality fixes the guidance from the base branch, so the guidance carries no digest. Local runs have no digest.
+Only a delta can carry a settled premise. It keeps the original identifier, area, text and head. Changes to code, callers, configuration or dependencies that affect a premise require fresh evidence. The finalizer checks carried premises against a local prior record. For pull requests, the reviewer checks the earlier summary.
 
-**Open risks.** Pull-request reviews and re-reviews run on rules that the local-range benchmark measurements do not exercise directly. [#347's measurement](../../docs/research/review-code-artifact-savings-2026-09-22/combined.md) found no overall saving in cost or latency. It found more finalizer repairs under the stricter preconditions. Epic #355 removes machinery instead of automating it further. Rewriting a finalized record in place after a later record names it in its lineage is unsupported. Nothing guards against it now that no addenda directory exists.
+### When the same pull request needs another review
+
+The shortcut compares the head, base ref and commit, merge base, workflow and `packet_context`. That digest covers the pull request title and body, linked issue identities and text, issue comments and their availability and completeness.
+
+Caller-supplied issues or specifications in either review prevent reuse. So do packet gaps and later activity outside the review's own publication. `forge_packet.py` excludes the review's unedited comments and the same reviewer's unedited replies with a valid prior-item trailer for that head. It also excludes an unedited, empty review by that reviewer when it contains only those replies. Edits and author responses still count.
+
+If the only signals are thread states, reuse requires the reviewer to match every state to an earlier classification under [prior state](references/prior-state.md). Local reviews have no duplicate shortcut.
+
+## Maintenance
+
+Keep current decisions and rule ownership here. Put superseded decisions and measurements in [history](../../docs/review-code/HISTORY.md). The [instruction budget](../../tests/review-code/test_instruction_budget.py) measures runtime text for first reviews and follow-ups. Look for cuts before raising a limit.
+
+The repository keeps [review tests and fixtures](../../tests/review-code/), [check-run tests](../../tests/resolve-review/) and [integration tests](../../tests/integration/) outside the installed skill. Local range benchmarks do not exercise pull request collection, publication or follow-up reviews.

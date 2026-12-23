@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the documented thread write loop against a stub `gh`.
 
-Usage: python3 scripts/test_thread_writes.py [-v]
+Usage: python3 tests/integration/test_thread_writes.py [-v]
 Inputs: the thread write loop block in review-code-publish's
 `references/publication.md` and resolve-review's
 `references/addressing-protocol.md`, and a stub `gh` on PATH that keeps a fake
@@ -27,8 +27,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPTS = Path(__file__).resolve().parent
-SKILLS = SCRIPTS.parent.parent
+SKILLS = Path(__file__).resolve().parents[2] / "skills"
 PUBLICATION = SKILLS / "review-code-publish" / "references" / "publication.md"
 ADDRESSING = SKILLS / "resolve-review" / "references" / "addressing-protocol.md"
 LAUNCHER = SKILLS / "resolve-review" / "scripts" / "run_block.py"

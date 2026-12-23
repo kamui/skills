@@ -29,12 +29,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Run skills/*/scripts/test_*.py
+      - name: Run skill and integration tests
         run: |
           python --version
           failed=""
-          for test_file in skills/*/scripts/test_*.py; do
-            [ -f "$test_file" ] || { echo "::error::no test files match skills/*/scripts/test_*.py"; exit 1; }
+          for test_file in skills/*/scripts/test_*.py tests/review-code/test_*.py tests/resolve-review/test_*.py tests/integration/test_*.py; do
+            [ -f "$test_file" ] || { echo "::error::no test files match $test_file"; exit 1; }
             echo "::group::$test_file"
             if ! (cd "$(dirname "$test_file")" && python "$(basename "$test_file")"); then
               echo "::error file=$test_file::$test_file failed"

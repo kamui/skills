@@ -28,7 +28,7 @@ PR-Agent's [configuration](https://github.com/The-PR-Agent/pr-agent/blob/main/pr
 
 At baseline `b6e5831`, the summary put Intent, Issue fit, Coverage, and Reviewed before its finding index. It could then add eight conditional sections. Each finding got separate Triggers when, Impact, and Change paragraphs, plus optional Source and permission text. Body-carried findings repeated their title in both an index entry and a finding heading. The authoring contract targeted roughly 200 words for the base summary and 160 for an ordinary finding. These were targets, not hard limits.
 
-The current renderer already exposes `[must-fix]` and `[consider]`, rather than the `[Suggestion]` marker mentioned in the supplied analysis. It stores `kind` separately, including bug, compatibility, concurrency, invariant, security, performance, maintainability, and requirement. Our [rubric attribution](../../skills/review-code/THIRD_PARTY_NOTICES.md) confirms the Codex derivation at a pinned commit. Shorter prose would recover an upstream presentation choice while retaining our additional verification and accounting.
+The current renderer already exposes `[must-fix]` and `[consider]`, rather than the `[Suggestion]` marker mentioned in the supplied analysis. It stores `kind` separately, including bug, compatibility, concurrency, invariant, security, performance, maintainability, and requirement. The rubric at that baseline credited Codex. Shorter prose would recover an upstream presentation choice while retaining our additional verification and accounting.
 
 ## Recommendations for `review-code-publish`
 

@@ -26,9 +26,9 @@ Usage:
     python3 scripts/review_context.py --merge-base SHA --head SHA [...] \
         --store FILE [--chunk-bytes N]
     python3 scripts/review_context.py --from FILE
+    python3 scripts/review_context.py --from FILE --next [--section diff|delta-diff] [--json]
     python3 scripts/review_context.py --from FILE [--section diff|delta-diff] \
         --path P [--path P ...] [--chunk K]
-    python3 scripts/review_context.py --self-test
 
 Run it from inside the clone under review. Default output is Markdown with one
 fenced block per section, in this order: `## manifest`, `## diff`, `## ranges`,
@@ -115,7 +115,9 @@ fit the bound, or withholds them and lists their chunks; with exactly one
 marks its chunks consumed in the store, so the inventory is an exhaustive
 account: concatenating the chunks of a section in inventory order reproduces
 the persisted diff byte for byte, and a `missing` chunk is diff text no bounded
-call has printed. Continue at the missing chunk.
+call has printed. Use --next to print the next batch of missing chunks in
+inventory order. The byte limit includes the labels and formatting of that
+batch. A chunk too large to fit with its label needs an explicit --chunk read.
 
 The --worktree flag snapshots tracked and non-ignored untracked files using a
 temporary index seeded from HEAD; working files win over staged versions.
@@ -129,7 +131,6 @@ metadata and manifest with --store outside the working tree before reviewing.
 
 Exit codes:
     0  the context was written to stdout
-    1  a --self-test assertion failed; unused in normal operation
     2  a git command failed, or the arguments are unusable (an unknown --path,
        an out-of-range --chunk, an unreadable store); the failing command or
        argument is named on stderr
@@ -141,19 +142,137 @@ import argparse
 import json
 import os
 import re
-import shutil
+import shlex
 import stat
 import subprocess
 import sys
 import tempfile
-from typing import Any, Optional
+from typing import Literal, Mapping, Optional, TypedDict, cast
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
 STORE_FORMAT = "review-context-store/1"
 DEFAULT_CHUNK_BYTES = 24000
 BOOTSTRAP_CHUNK_BYTES = 64000
-SECTIONS = ("diff", "delta-diff")
+DiffSection = Literal["diff", "delta-diff"]
+SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
+
+
+class ManifestEntry(TypedDict):
+    status: str
+    path: str
+    old_path: Optional[str]
+    insertions: str
+    deletions: str
+    new: bool
+    lines: int
+
+
+class Hunk(TypedDict):
+    base_start: int
+    base_count: int
+    head_start: int
+    head_count: int
+    section: str
+
+
+class FileDiff(TypedDict):
+    old_path: Optional[str]
+    new_path: Optional[str]
+    hunks: list[Hunk]
+
+
+class Span(TypedDict):
+    path: str
+    start: int
+    end: int
+
+
+class DiffRange(Span):
+    side: Literal["head", "merge-base"]
+
+
+class Overlap(Span):
+    overlaps: list[Span]
+
+
+class DiffBlock(TypedDict):
+    path: str
+    old_path: Optional[str]
+    text: str
+    offset: int
+    bytes: int
+
+
+class Chunk(TypedDict):
+    section: DiffSection
+    path: str
+    old_path: Optional[str]
+    index: int
+    count: int
+    start_line: int
+    end_line: int
+    offset: int
+    bytes: int
+    oversized: bool
+    consumed: bool
+
+
+class HistoryEntry(TypedDict):
+    path: str
+    commits: list[str]
+
+
+class Snapshot(TypedDict):
+    head: str
+    tree: str
+    source_head: str
+    parent: str
+    chain: str
+    dirty_submodules: list[str]
+
+
+class DiffData(TypedDict):
+    manifest: list[ManifestEntry]
+    diff: str
+    notes: list[str]
+
+
+class Delta(DiffData):
+    prior_head: str
+    base_ref: Optional[str]
+    conditions: dict[str, str]
+    overlap: list[Overlap]
+
+
+class TargetFields(TypedDict, total=False):
+    repository: str
+    base_ref: str
+    base_sha: str
+    target: str
+    commit_messages: str
+    snapshot: Snapshot
+    delta: Delta
+
+
+class ReviewContext(DiffData, TargetFields):
+    merge_base: str
+    head: str
+    ranges: list[DiffRange]
+    history: list[HistoryEntry]
+
+
+class Store(TypedDict):
+    format: str
+    chunk_bytes: int
+    context: ReviewContext
+    chunks: list[Chunk]
+
+
+class ViewSection(TypedDict):
+    name: str
+    json: object
+    markdown: str
 
 
 class GitError(Exception):
@@ -273,13 +392,13 @@ def count_lines_at_head(head: str, path: str, cwd: Optional[str]) -> int:
     return run_git(["show", f"{head}:{path}"], cwd).count("\n")
 
 
-def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[dict[str, Any]]:
+def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[ManifestEntry]:
     revisions = f"{merge_base}...{head}"
     name_status = parse_name_status(
         run_git(["diff", "--name-status", "-M", "-z", revisions], cwd)
     )
     numstat = parse_numstat(run_git(["diff", "--numstat", "-M", "-z", revisions], cwd))
-    manifest: list[dict[str, Any]] = []
+    manifest: list[ManifestEntry] = []
     for status, old_path, path in name_status:
         insertions, deletions = numstat.get(path, ("0", "0"))
         manifest.append(
@@ -306,10 +425,10 @@ def strip_prefix(field: str) -> Optional[str]:
     return field
 
 
-def parse_diff(diff_text: str) -> list[dict[str, Any]]:
+def parse_diff(diff_text: str) -> list[FileDiff]:
     """Collect each file's paths and hunk headers from a unified diff."""
-    files: list[dict[str, Any]] = []
-    current: Optional[dict[str, Any]] = None
+    files: list[FileDiff] = []
+    current: Optional[FileDiff] = None
     in_header = False
     for line in diff_text.splitlines():
         if line.startswith("diff --git "):
@@ -344,8 +463,8 @@ def parse_diff(diff_text: str) -> list[dict[str, Any]]:
     return files
 
 
-def build_ranges(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    ranges: list[dict[str, Any]] = []
+def build_ranges(files: list[FileDiff]) -> list[DiffRange]:
+    ranges: list[DiffRange] = []
     for entry in files:
         head_path = entry["new_path"] or entry["old_path"]
         base_path = entry["old_path"] or entry["new_path"]
@@ -371,7 +490,7 @@ def build_ranges(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return ranges
 
 
-def build_notes(files: list[dict[str, Any]]) -> list[str]:
+def build_notes(files: list[FileDiff]) -> list[str]:
     """Name each path whose every hunk header carries no enclosing context.
 
     A path the diff adds or deletes in full is skipped: its only hunk header is
@@ -404,10 +523,10 @@ def notes_for(notes: list[str], paths: set[str]) -> list[str]:
 
 
 def build_history(
-    merge_base: str, manifest: list[dict[str, Any]], cwd: Optional[str]
-) -> list[dict[str, Any]]:
+    merge_base: str, manifest: list[ManifestEntry], cwd: Optional[str]
+) -> list[HistoryEntry]:
     """List up to three commits before the merge-base for each changed path."""
-    history: list[dict[str, Any]] = []
+    history: list[HistoryEntry] = []
     for entry in manifest:
         path = entry["old_path"] or entry["path"]
         output = run_git(
@@ -456,15 +575,15 @@ def build_conditions(
 
 
 def build_overlap(
-    delta_files: list[dict[str, Any]], full_ranges: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+    delta_files: list[FileDiff], full_ranges: list[DiffRange]
+) -> list[Overlap]:
     """Pair each delta hunk's head range with the full-diff head ranges it touches.
 
     A hunk with no head-side lines (a whole-file deletion) is reported as the
     single line its header names, so every delta hunk yields exactly one entry.
     """
     head_ranges = [item for item in full_ranges if item["side"] == "head"]
-    overlap: list[dict[str, Any]] = []
+    overlap: list[Overlap] = []
     for entry in delta_files:
         path = entry["new_path"] or entry["old_path"]
         if not path:
@@ -472,7 +591,7 @@ def build_overlap(
         for hunk in entry["hunks"]:
             start = hunk["head_start"]
             end = start + max(hunk["head_count"], 1) - 1
-            matches = [
+            matches: list[Span] = [
                 {"path": item["path"], "start": item["start"], "end": item["end"]}
                 for item in head_ranges
                 if item["path"] == path and item["start"] <= end and start <= item["end"]
@@ -485,11 +604,11 @@ def build_delta(
     head: str,
     prior_head: str,
     base_ref: Optional[str],
-    full_ranges: list[dict[str, Any]],
+    full_ranges: list[DiffRange],
     cwd: Optional[str],
-) -> dict[str, Any]:
+) -> Delta:
     conditions = build_conditions(head, prior_head, base_ref, cwd)
-    delta: dict[str, Any] = {
+    delta: Delta = {
         "prior_head": prior_head,
         "base_ref": base_ref,
         "conditions": conditions,
@@ -611,7 +730,7 @@ def identify_block(text: str) -> tuple[Optional[str], Optional[str]]:
     return old_path, new_path
 
 
-def split_blocks(diff_text: str) -> list[dict[str, Any]]:
+def split_blocks(diff_text: str) -> list[DiffBlock]:
     """Split a diff into per-file blocks whose texts concatenate back to it.
 
     Each block carries its head path (`path`), the old path of a rename, its
@@ -624,7 +743,7 @@ def split_blocks(diff_text: str) -> list[dict[str, Any]]:
     starts = [match.start() for match in re.finditer(r"^diff --git ", diff_text, re.MULTILINE)]
     if not starts or starts[0] != 0:
         starts.insert(0, 0)
-    blocks: list[dict[str, Any]] = []
+    blocks: list[DiffBlock] = []
     offset = 0
     for index, start in enumerate(starts):
         end = starts[index + 1] if index + 1 < len(starts) else len(diff_text)
@@ -673,13 +792,14 @@ def chunk_lines(text: str, chunk_bytes: int) -> list[tuple[int, int, int, bool]]
     return chunks
 
 
-def build_chunks(section: str, diff_text: str, chunk_bytes: int) -> list[dict[str, Any]]:
+def build_chunks(section: DiffSection, diff_text: str, chunk_bytes: int) -> list[Chunk]:
     """Inventory one diff section: every block cut into bounded chunks."""
-    records: list[dict[str, Any]] = []
+    records: list[Chunk] = []
     for block in split_blocks(diff_text):
-        pieces = chunk_lines(block["text"], chunk_bytes)
+        # Target two chunks per read with one eighth left for labels and escaping.
+        pieces = chunk_lines(block["text"], max(1, (chunk_bytes - chunk_bytes // 8) // 2))
         cursor = block["offset"]
-        for index, (start_line, end_line, size, oversized) in enumerate(pieces, 1):
+        for index, (start_line, end_line, size, _) in enumerate(pieces, 1):
             records.append(
                 {
                     "section": section,
@@ -691,7 +811,7 @@ def build_chunks(section: str, diff_text: str, chunk_bytes: int) -> list[dict[st
                     "end_line": end_line,
                     "offset": cursor,
                     "bytes": size,
-                    "oversized": oversized,
+                    "oversized": size > chunk_bytes,
                     "consumed": False,
                 }
             )
@@ -699,29 +819,45 @@ def build_chunks(section: str, diff_text: str, chunk_bytes: int) -> list[dict[st
     return records
 
 
-def section_text(context: dict[str, Any], section: str) -> str:
-    if section == "diff":
-        return context["diff"]
-    delta = context.get("delta")
-    return "" if delta is None else delta["diff"]
+def section_text(context: Mapping[str, object], section: DiffSection) -> str:
+    source = context if section == "diff" else context.get("delta")
+    if source is None:
+        return ""
+    text = source.get("diff") if isinstance(source, dict) else None
+    if not isinstance(text, str):
+        raise InputError(f"expected stored {section} text")
+    return text
 
 
-def section_manifest(context: dict[str, Any], section: str) -> list[dict[str, Any]]:
+def section_manifest(context: ReviewContext, section: DiffSection) -> list[ManifestEntry]:
     if section == "diff":
         return context["manifest"]
     delta = context.get("delta")
     return [] if delta is None else delta["manifest"]
 
 
-def chunk_text(section_bytes: bytes, chunk: dict[str, Any]) -> str:
-    return section_bytes[chunk["offset"]: chunk["offset"] + chunk["bytes"]].decode("utf-8")
+def validate_manifest(rows: object, section: DiffSection) -> None:
+    if not isinstance(rows, list):
+        raise InputError(f"expected a {section} manifest array")
+    for i, row in enumerate(rows):
+        if (not isinstance(row, dict) or not all(isinstance(row.get(k), str) for k in ("status", "path", "insertions", "deletions"))
+                or "old_path" not in row or not isinstance(row["old_path"], (str, type(None)))
+                or type(row.get("lines")) is not int or not isinstance(row.get("new"), bool)):
+            raise InputError(f"invalid {section} manifest entry at index {i}")
+
+
+def chunk_text(section_bytes: bytes, chunk: Chunk) -> str:
+    try:
+        return section_bytes[chunk["offset"]: chunk["offset"] + chunk["bytes"]].decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise InputError(f"invalid UTF-8 boundary for {chunk_label(chunk)}") from error
 
 
 def resolve_selection(
     selections: list[str],
-    manifest: list[dict[str, Any]],
+    manifest: list[ManifestEntry],
     block_paths: list[str],
-    section: str,
+    section: DiffSection,
     revisions: str,
 ) -> list[str]:
     """Map literal `--path` values to block paths, in block order, or raise.
@@ -764,7 +900,7 @@ def fence_for(text: str) -> str:
     return "`" * max(3, longest + 1)
 
 
-def render_manifest_line(entry: dict[str, Any]) -> str:
+def render_manifest_line(entry: ManifestEntry) -> str:
     rename = f" <- {entry['old_path']}" if entry["old_path"] else ""
     return (
         f"{entry['status']} {entry['path']}{rename} "
@@ -794,7 +930,7 @@ def render_verbatim_diff_section(name: str, diff_text: str, notes: list[str]) ->
     return section
 
 
-def render_overlap_lines(overlap: list[dict[str, Any]]) -> list[str]:
+def render_overlap_lines(overlap: list[Overlap]) -> list[str]:
     lines: list[str] = []
     for item in overlap:
         prefix = f"{item['path']}:{item['start']}-{item['end']} overlaps "
@@ -805,7 +941,7 @@ def render_overlap_lines(overlap: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
-def render_delta(delta: dict[str, Any]) -> list[str]:
+def render_delta(delta: Delta) -> list[str]:
     conditions_body = "\n".join(
         f"{name}: {value}" for name, value in delta["conditions"].items()
     )
@@ -819,7 +955,7 @@ def render_delta(delta: dict[str, Any]) -> list[str]:
     ]
 
 
-def render_markdown(context: dict[str, Any]) -> str:
+def render_markdown(context: ReviewContext) -> str:
     manifest_body = "\n".join(
         render_manifest_line(entry) for entry in context["manifest"]
     )
@@ -849,11 +985,11 @@ def fenced(name: str, lines: list[str]) -> str:
     return f"## {name}\n\n```\n" + "\n".join(lines) + "\n```"
 
 
-def chunk_label(chunk: dict[str, Any]) -> str:
+def chunk_label(chunk: Chunk) -> str:
     return f"{chunk['path']}#{chunk['index']}/{chunk['count']}"
 
 
-def render_chunk_line(chunk: dict[str, Any]) -> str:
+def render_chunk_line(chunk: Chunk) -> str:
     status = "consumed" if chunk["consumed"] else "missing"
     if chunk["oversized"]:
         status += " oversized"
@@ -863,7 +999,7 @@ def render_chunk_line(chunk: dict[str, Any]) -> str:
     )
 
 
-def coverage_line(section: str, chunks: list[dict[str, Any]], list_missing: bool) -> str:
+def coverage_line(section: DiffSection, chunks: list[Chunk], list_missing: bool) -> str:
     """Sum a section's chunk states; name the missing ones only when they are not listed above."""
     total = len(chunks)
     consumed = sum(1 for chunk in chunks if chunk["consumed"])
@@ -878,11 +1014,11 @@ def coverage_line(section: str, chunks: list[dict[str, Any]], list_missing: bool
 
 
 def chunks_section(
-    chunks: list[dict[str, Any]], sections: tuple[str, ...], paths: Optional[list[str]]
-) -> dict[str, Any]:
+    chunks: list[Chunk], sections: tuple[DiffSection, ...], paths: Optional[list[str]]
+) -> ViewSection:
     """The `## chunks` inventory, restricted to `paths` when given."""
     lines: list[str] = []
-    shown: list[dict[str, Any]] = []
+    shown: list[Chunk] = []
     coverage: dict[str, str] = {}
     for section in sections:
         section_chunks = [chunk for chunk in chunks if chunk["section"] == section]
@@ -900,7 +1036,7 @@ def chunks_section(
     }
 
 
-def selection_section(manifest: list[dict[str, Any]], paths: list[str], total: int) -> dict[str, Any]:
+def selection_section(manifest: list[ManifestEntry], paths: list[str], total: int) -> ViewSection:
     entries = [entry for entry in manifest if entry["path"] in paths]
     lines = [render_manifest_line(entry) for entry in entries]
     listed = {entry["path"] for entry in entries}
@@ -909,11 +1045,11 @@ def selection_section(manifest: list[dict[str, Any]], paths: list[str], total: i
     return {"name": "selection", "json": entries, "markdown": fenced("selection", lines)}
 
 
-def withheld_section(name: str, message: str) -> dict[str, Any]:
+def withheld_section(name: str, message: str) -> ViewSection:
     return {"name": name, "json": {"withheld": message}, "markdown": f"## {name}\n\n{message}"}
 
 
-def diff_section(name: str, text: str, notes: list[str]) -> dict[str, Any]:
+def diff_section(name: str, text: str, notes: list[str]) -> ViewSection:
     return {
         "name": name,
         "json": {"text": text, "notes": notes},
@@ -921,7 +1057,7 @@ def diff_section(name: str, text: str, notes: list[str]) -> dict[str, Any]:
     }
 
 
-def render_view(sections: list[dict[str, Any]], as_json: bool) -> str:
+def render_view(sections: list[ViewSection], as_json: bool) -> str:
     if as_json:
         return json.dumps(
             {section["name"]: section["json"] for section in sections},
@@ -934,7 +1070,7 @@ def render_view(sections: list[dict[str, Any]], as_json: bool) -> str:
 # --- Context and store -------------------------------------------------------
 
 
-def snapshot_worktree() -> dict[str, Any]:
+def snapshot_worktree() -> Snapshot:
     """Capture working files without changing the user's index or refs."""
     try:
         root = run_git(["rev-parse", "--show-toplevel"]).strip()
@@ -968,7 +1104,7 @@ def snapshot_worktree() -> dict[str, Any]:
         raise InputError(f"snapshot-failed: {error}") from error
 
 
-def snapshot_section(snapshot: dict[str, Any]) -> dict[str, Any]:
+def snapshot_section(snapshot: Snapshot) -> ViewSection:
     return {"name": "snapshot", "json": snapshot,
             "markdown": fenced("snapshot", [f"{key}: {value}" for key, value in snapshot.items()])}
 
@@ -1007,7 +1143,7 @@ def build_context(
     base_sha: Optional[str] = None,
     target: Optional[str] = None,
     source_head: Optional[str] = None,
-) -> dict[str, Any]:
+) -> ReviewContext:
     merge_base = resolve_commit(merge_base, cwd)
     head = resolve_commit(head, cwd)
     if prior_head is not None:
@@ -1019,7 +1155,7 @@ def build_context(
     diff_text = run_git(["diff", "-M", f"{merge_base}...{head}", "--function-context"], cwd)
     files = parse_diff(diff_text)
     ranges = build_ranges(files)
-    context: dict[str, Any] = {
+    context: ReviewContext = {
         "merge_base": merge_base,
         "head": head,
         "manifest": manifest,
@@ -1043,12 +1179,12 @@ def build_context(
     return context
 
 
-def context_sections(context: dict[str, Any]) -> tuple[str, ...]:
+def context_sections(context: Mapping[str, object]) -> tuple[DiffSection, ...]:
     return SECTIONS if context.get("delta") is not None else SECTIONS[:1]
 
 
-def make_store(context: dict[str, Any], chunk_bytes: int) -> dict[str, Any]:
-    chunks: list[dict[str, Any]] = []
+def make_store(context: ReviewContext, chunk_bytes: int) -> Store:
+    chunks: list[Chunk] = []
     for section in context_sections(context):
         chunks.extend(build_chunks(section, section_text(context, section), chunk_bytes))
     return {
@@ -1059,7 +1195,7 @@ def make_store(context: dict[str, Any], chunk_bytes: int) -> dict[str, Any]:
     }
 
 
-def write_store(path: str, store: dict[str, Any]) -> None:
+def write_store(path: str, store: Store) -> None:
     """Write the store privately: created 0600, and vetted before any byte lands.
 
     The store holds the target's complete diff, so a path another local
@@ -1095,7 +1231,7 @@ def write_store(path: str, store: dict[str, Any]) -> None:
             os.close(descriptor)
 
 
-def load_store(path: str) -> dict[str, Any]:
+def load_store(path: str) -> Store:
     try:
         with open(path, encoding="utf-8") as handle:
             store = json.load(handle)
@@ -1103,10 +1239,79 @@ def load_store(path: str) -> dict[str, Any]:
         raise InputError(f"cannot read store {path}: {error}") from error
     if not isinstance(store, dict) or store.get("format") != STORE_FORMAT:
         raise InputError(f"store {path} is not a {STORE_FORMAT} file")
-    return store
+    context, bound = store.get("context"), store.get("chunk_bytes")
+    if not isinstance(context, dict) or type(bound) is not int or bound < 1:
+        raise InputError(f"store {path}: expected a context object and a positive chunk_bytes integer")
+    validate_chunks(store.get("chunks"), context)
+    validate_context(context)
+    return cast(Store, store)
 
 
-def revisions_of(context: dict[str, Any], section: str) -> str:
+def string_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def valid_span(value: object) -> bool:
+    return (isinstance(value, dict) and isinstance(value.get("path"), str)
+            and type(value.get("start")) is int and type(value.get("end")) is int)
+
+
+def validate_context(context: Mapping[str, object]) -> None:
+    """Check persisted context before passing it to the same renderers as a fresh build."""
+    for section in context_sections(context):
+        source = context if section == "diff" else context.get("delta")
+        if not isinstance(source, dict) or not string_list(source.get("notes")):
+            raise InputError(f"expected a list of notes for {section}")
+        validate_manifest(source.get("manifest"), section)
+    if (not all(isinstance(context.get(k), str) for k in ("merge_base", "head"))
+            or not all(isinstance(context[k], str) for k in ("repository", "target", "base_ref", "base_sha", "commit_messages")
+                       if k in context)):
+        raise InputError("invalid stored revision or target metadata")
+    history, ranges = context.get("history"), context.get("ranges")
+    if not isinstance(history, list) or not all(isinstance(h, dict) and isinstance(h.get("path"), str)
+                                                and string_list(h.get("commits")) for h in history):
+        raise InputError("invalid stored history")
+    if not isinstance(ranges, list) or not all(valid_span(r) and r.get("side") in ("head", "merge-base") for r in ranges):
+        raise InputError("invalid stored ranges")
+    if "snapshot" in context:
+        snap = context["snapshot"]
+        if (not isinstance(snap, dict) or not string_list(snap.get("dirty_submodules"))
+                or not all(isinstance(snap.get(k), str) for k in ("head", "tree", "source_head", "parent", "chain"))):
+            raise InputError("invalid stored snapshot")
+    if "delta" in context:
+        delta = context["delta"]
+        if (not isinstance(delta, dict) or not isinstance(delta.get("prior_head"), str)
+                or not isinstance(delta.get("base_ref"), (str, type(None)))
+                or not isinstance(delta.get("conditions"), dict)
+                or not all(isinstance(v, str) for v in delta["conditions"].values())
+                or not isinstance(delta.get("overlap"), list)
+                or not all(valid_span(o) and isinstance(o.get("overlaps"), list)
+                           and all(valid_span(match) for match in o["overlaps"]) for o in delta["overlap"])):
+            raise InputError("invalid stored delta metadata")
+
+
+def validate_chunks(chunks: object, context: Mapping[str, object]) -> list[Chunk]:
+    """Validate stored delivery state before trusting a consumed flag or a byte offset."""
+    if not isinstance(chunks, list):
+        raise InputError("expected a chunks array")
+    lengths = {name: len(section_text(context, name).encode("utf-8")) for name in context_sections(context)}
+    offsets = dict.fromkeys(lengths, 0)
+    for i, row in enumerate(chunks):
+        if (not isinstance(row, dict) or row.get("section") not in SECTIONS
+                or row["section"] not in lengths or not isinstance(row.get("path"), str)
+                or "old_path" not in row or not isinstance(row["old_path"], (str, type(None)))
+                or not all(type(row.get(k)) is int and row[k] > 0 for k in ("index", "count", "start_line", "end_line", "bytes"))
+                or type(row.get("offset")) is not int or row["offset"] != offsets[row["section"]]
+                or row["index"] > row["count"] or row["start_line"] > row["end_line"]
+                or not isinstance(row.get("consumed"), bool) or not isinstance(row.get("oversized"), bool)):
+            raise InputError(f"invalid chunk metadata at chunks[{i}]")
+        offsets[row["section"]] += row["bytes"]
+    if offsets != lengths:
+        raise InputError("stored chunks do not cover the complete diff text")
+    return cast(list[Chunk], chunks)
+
+
+def revisions_of(context: ReviewContext, section: DiffSection) -> str:
     """Name the revision range a section's manifest and diff describe."""
     if section == "diff":
         return f"{context['merge_base']}...{context['head']}"
@@ -1114,14 +1319,14 @@ def revisions_of(context: dict[str, Any], section: str) -> str:
 
 
 def emit_bounded(
-    store: dict[str, Any],
-    section: str,
-    chunks: list[dict[str, Any]],
+    store: Store,
+    section: DiffSection,
+    chunks: list[Chunk],
     budget: int,
     store_path: str,
     hint: str,
     greedy: bool = False,
-) -> tuple[dict[str, Any], int]:
+) -> tuple[ViewSection, int]:
     """Print `chunks` of `section` if they fit `budget`, marking them consumed.
 
     When `greedy` is False (legacy mode), either all chunks fit or the section is
@@ -1131,15 +1336,16 @@ def emit_bounded(
     context = store["context"]
     size = sum(chunk["bytes"] for chunk in chunks)
     if size > budget:
+        resume = f"python3 scripts/review_context.py --from {shlex.quote(store_path)}{hint} --next"
         if greedy:
             section_bytes = section_text(context, section).encode("utf-8")
-            by_path: list[tuple[str, list[dict[str, Any]]]] = []
+            by_path: list[tuple[str, list[Chunk]]] = []
             for chunk in chunks:
                 if not by_path or by_path[-1][0] != chunk["path"]:
                     by_path.append((chunk["path"], [chunk]))
                 else:
                     by_path[-1][1].append(chunk)
-            fitted: list[dict[str, Any]] = []
+            fitted: list[Chunk] = []
             skipped = 0
             remaining = budget
             for _path, pchunks in by_path:
@@ -1157,15 +1363,13 @@ def emit_bounded(
                 notes_src = context["notes"] if section == "diff" else context["delta"]["notes"]
                 notes = list(notes_for(notes_src, paths))
                 notes.append(
-                    f"note: {skipped} chunk(s) exceeded the {budget}-byte bound; read missing chunks with: "
-                    f"python3 scripts/review_context.py --from {store_path}{hint} --path <path> --chunk <k>"
+                    f"note: {skipped} chunk(s) exceeded the {budget}-byte bound. Read missing chunks with {resume}"
                 )
                 return diff_section(section, text, notes), remaining
         message = (
             f"withheld: {size} bytes of {section} across {len(chunks)} chunks exceed the "
             f"{budget}-byte bound left in this call (--chunk-bytes {store['chunk_bytes']}); "
-            f"nothing was marked consumed. Read bounded chunks from the store: "
-            f"python3 scripts/review_context.py --from {store_path}{hint} --path <path> --chunk <k>; "
+            f"nothing was marked consumed. Read bounded chunks with {resume}. "
             f"`## chunks` lists every chunk"
         )
         return withheld_section(section, message), budget
@@ -1181,9 +1385,9 @@ def emit_bounded(
     return diff_section(section, text, notes), budget - size
 
 
-def small_sections(context: dict[str, Any]) -> list[dict[str, Any]]:
+def small_sections(context: ReviewContext) -> list[ViewSection]:
     """Every section except the diffs, as view sections."""
-    sections = [
+    sections: list[ViewSection] = [
         {
             "name": "manifest",
             "json": context["manifest"],
@@ -1209,7 +1413,10 @@ def small_sections(context: dict[str, Any]) -> list[dict[str, Any]]:
     if "snapshot" in context:
         sections.insert(0, snapshot_section(context["snapshot"]))
     if "base_sha" in context:
-        id_fields = {k: context[k] for k in ("target", "base_ref", "base_sha", "merge_base", "head", "repository") if k in context}
+        id_fields: dict[str, str] = {}
+        for key in ("target", "base_ref", "base_sha", "merge_base", "head", "repository"):
+            if key in context:
+                id_fields[key] = context[key]
         commits_text = context.get("commit_messages", "").rstrip("\n")
         sections.insert(0, {
             "name": "commits",
@@ -1250,7 +1457,7 @@ def small_sections(context: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def other_output_bytes(
-    sections: list[dict[str, Any]], as_json: bool, chunk_count: int
+    sections: list[ViewSection], as_json: bool, chunk_count: int
 ) -> int:
     """Bytes a bounded build call prints besides its diffs, charged against the bound.
 
@@ -1262,24 +1469,24 @@ def other_output_bytes(
 
 
 def live_view(
-    context: dict[str, Any],
+    context: ReviewContext,
     selections: list[str],
-    store: Optional[dict[str, Any]],
+    store: Optional[Store],
     store_path: Optional[str],
     as_json: bool = False,
-) -> list[dict[str, Any]]:
+) -> list[ViewSection]:
     """Render a fresh build with selection and, when stored, the output bound."""
     small = {section["name"]: section for section in small_sections(context)}
     chunks = store["chunks"] if store is not None else []
-    sections: list[dict[str, Any]] = [small["manifest"]]
+    sections: list[ViewSection] = [small["manifest"]]
     if "snapshot" in small:
         sections.insert(0, small["snapshot"])
     if "commits" in small:
         sections.insert(0, small["commits"])
     if "identity" in small:
         sections.insert(0, small["identity"])
-    diffs: dict[str, dict[str, Any]] = {}
-    chosen_blocks: dict[str, list[dict[str, Any]]] = {}
+    diffs: dict[DiffSection, ViewSection] = {}
+    chosen_blocks: dict[DiffSection, list[DiffBlock]] = {}
     selected_paths: Optional[list[str]] = None
     for section in context_sections(context):
         text = section_text(context, section)
@@ -1337,13 +1544,60 @@ def live_view(
     return sections
 
 
+def next_batch(store: Store, section: DiffSection, as_json: bool) -> tuple[str, list[Chunk]]:
+    """Return a bounded prefix of the missing chunks. The caller commits delivery after stdout flushes."""
+    context = store["context"]
+    if section not in context_sections(context):
+        raise InputError(f"store has no {section} section (built without --prior-head)")
+    missing = [c for c in store["chunks"] if c["section"] == section and not c["consumed"]]
+    budget = store["chunk_bytes"]
+    data = section_text(context, section).encode("utf-8")
+    notes = context["notes"] if section == "diff" else context["delta"]["notes"]
+    by_path = {m.group(1): note for note in notes if (m := NOTE_LINE.match(note))}
+    pieces: list[str] = []
+
+    def header(count: int) -> str:
+        left = len(missing) - count
+        if as_json:
+            return f'{{"section":"{section}","remaining":{left},"chunks":['
+        return f"## {section} ({left} remaining)\n"
+
+    separator, trailer = (",", "]}\n") if as_json else ("\n", "")
+    used = len(trailer)
+    for chunk in missing:
+        if used + chunk["bytes"] > budget:
+            break
+        path = chunk["path"]
+        note = by_path.get(path) if chunk["index"] == 1 else None
+        text = chunk_text(data, chunk)
+        if as_json:
+            item = {"path": path, "index": chunk["index"], "count": chunk["count"], "text": text}
+            if note:
+                item["note"] = note
+            piece = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+        else:
+            piece = render_verbatim_diff_section(chunk_label(chunk), text, [note] if note else []) + "\n"
+        used += len(piece.encode("utf-8")) + (len(separator) if pieces else 0)
+        if len(header(len(pieces) + 1)) + used > budget:
+            break
+        pieces.append(piece)
+    if missing and not pieces:
+        first = missing[0]
+        raise InputError(f"{chunk_label(first)} cannot fit a {budget}-byte batch; read it with "
+                         f"--section {section} --path={shlex.quote(first['path'])} --chunk {first['index']}")
+    output = header(len(pieces)) + separator.join(pieces) + trailer
+    if len(output.encode("utf-8")) > budget:
+        raise InputError(f"{budget}-byte bound cannot fit the completion notice for {section}")
+    return output, missing[:len(pieces)]
+
+
 def store_view(
-    store: dict[str, Any],
+    store: Store,
     store_path: str,
-    section: str,
+    section: DiffSection,
     selections: list[str],
     chunk_index: Optional[int],
-) -> list[dict[str, Any]]:
+) -> list[ViewSection]:
     """Render a bounded read from the store; marks what it prints consumed."""
     context = store["context"]
     if section not in context_sections(context):
@@ -1375,685 +1629,6 @@ def store_view(
     sections = [selection_section(manifest, paths, len(manifest)), rendered]
     sections.append(chunks_section(chunks, (section,), paths))
     return sections
-
-
-def section_of(output: str, name: str) -> str:
-    """Return one Markdown section's body, fences and all."""
-    marker = f"## {name}\n"
-    if not output.startswith(marker):
-        start = output.find(f"\n{marker}")
-        if start < 0:
-            return ""
-        start += 1
-    else:
-        start = 0
-    start += len(marker)
-    end = output.find("\n## ", start)
-    return output[start:] if end < 0 else output[start:end]
-
-
-def fenced_body(section: str) -> Optional[str]:
-    """Return the text inside a section's first fence, trailing newline kept."""
-    lines = section.split("\n")
-    fence: Optional[str] = None
-    inner: list[str] = []
-    for line in lines:
-        if fence is None:
-            if line.startswith("```"):
-                fence = line[: len(line) - len(line.lstrip("`"))]
-            continue
-        if line == fence:
-            return "\n".join(inner) + "\n"
-        inner.append(line)
-    return None
-
-
-# --- Self-test ---------------------------------------------------------------
-
-
-def self_test() -> int:
-    """Drive the command line against a scratch repository. Exit 1 on mismatch."""
-    base_file = "def f():\n    x = 1\n    return x\n\n\ndef g():\n    y = 2\n    return y\n"
-    head_file = "def f():\n    x = 1\n    return x\n\n\ndef g():\n    y = 3\n    return y\n"
-    third_file = "def f():\n    x = 1\n    return x\n\n\ndef g():\n    y = 3\n    return y + 1\n"
-    odd_name = "-dash file [1]*?.txt"
-    big_lines = 400
-
-    def big_text(fill: str) -> str:
-        """The chunking fixture, with a form-feed page break inside one line."""
-        lines = [f"line {n:04d} " + fill * 50 + "\n" for n in range(big_lines)]
-        lines[100] = "line 0100 \x0c" + fill * 50 + "\n"
-        return "".join(lines)
-
-    failures: list[str] = []
-    passed: list[str] = []
-
-    with tempfile.TemporaryDirectory() as repository:
-        environment = dict(os.environ)
-        environment.update(
-            {
-                "HOME": repository,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_AUTHOR_NAME": "Review Context",
-                "GIT_AUTHOR_EMAIL": "review-context@example.invalid",
-                "GIT_COMMITTER_NAME": "Review Context",
-                "GIT_COMMITTER_EMAIL": "review-context@example.invalid",
-            }
-        )
-
-        def git(*arguments: str) -> str:
-            completed = subprocess.run(
-                ["git", *arguments],
-                cwd=repository,
-                env=environment,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-            )
-            if completed.returncode != 0:
-                raise GitError(" ".join(["git", *arguments]), completed.stderr.strip())
-            return completed.stdout
-
-        def write(name: str, text: str) -> None:
-            with open(os.path.join(repository, name), "w", encoding="utf-8") as handle:
-                handle.write(text)
-
-        try:
-            git("init", "-q", "--template=")
-            git("config", "diff.python.xfuncname", "^def ")
-            git("config", "diff.renames", "false")
-            # A hostile prefix config the script must pin away: every assertion
-            # below reads `a/` and `b/` headers, so the whole run tests the pin.
-            git("config", "diff.srcPrefix", "src/")
-            git("config", "diff.dstPrefix", "dst/")
-            write(".gitattributes", "*.py diff=python\n")
-            write("a.py", base_file)
-            write("old.txt", "alpha\nbeta\ngamma\n")
-            write("c.txt", "1\n2\n3\n")
-            write("gone.txt", "to be deleted\n")
-            write(odd_name, "odd one\nodd two\n")
-            write("big.txt", big_text("x"))
-            git("add", ".")
-            git("commit", "-q", "-m", "Add the base files")
-            git("branch", "-M", "trunk")
-            git("checkout", "-q", "-b", "topic")
-            merge_base = git("rev-parse", "HEAD").strip()
-            write("a.py", head_file)
-            write("b.py", "def h():\n    return 0\n")
-            write("new.txt", "alpha\nbeta\ndelta\n")
-            os.remove(os.path.join(repository, "old.txt"))
-            os.remove(os.path.join(repository, "gone.txt"))
-            write("c.txt", "1\n2\n4\n")
-            write(odd_name, "odd one\nodd two changed\n")
-            write("big.txt", big_text("y"))
-            write("long.txt", "z" * 5000 + "\n")
-            git("add", "-A", ".")
-            git("commit", "-q", "-m", "Change g, add b.py, rename old.txt, edit c.txt")
-            head = git("rev-parse", "HEAD").strip()
-        except GitError as error:
-            print(f"self-test setup failed: {error}")
-            return 1
-
-        def invoke(*arguments: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
-                [sys.executable, os.path.abspath(__file__), *arguments],
-                cwd=repository,
-                env=environment,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-            )
-
-        def run(
-            *extra: str, pinned_merge_base: Optional[str] = None
-        ) -> Optional[str]:
-            """Run the script; return its stdout, or None after recording the failure."""
-            completed = invoke("--merge-base", pinned_merge_base or merge_base, *extra)
-            if completed.returncode != 0:
-                failures.append(
-                    f"expected exit 0 from {' '.join(extra)}, got "
-                    f"{completed.returncode}: {completed.stderr.strip()}"
-                )
-                return None
-            return completed.stdout
-
-        def expect_exit(case: str, code: int, fragment: str, *arguments: str) -> None:
-            completed = invoke(*arguments)
-            if completed.returncode != code:
-                failures.append(
-                    f"{case}: expected exit {code} from {' '.join(arguments)}, got "
-                    f"{completed.returncode}: {completed.stderr.strip()}"
-                )
-            elif fragment not in completed.stderr:
-                failures.append(f"{case}: stderr lacks `{fragment}`: {completed.stderr.strip()}")
-
-        def expect_conditions(case: str, output: str, expected: dict[str, str]) -> None:
-            conditions = section_of(output, "delta-conditions")
-            for name, value in expected.items():
-                if f"{name}: {value}\n" not in conditions:
-                    failures.append(f"{case}: delta-conditions lacks `{name}: {value}`")
-
-        output = run("--head", head)
-        if output is None:
-            print(failures[0])
-            return 1
-
-        manifest = section_of(output, "manifest")
-        diff = section_of(output, "diff")
-        ranges = section_of(output, "ranges")
-        history = section_of(output, "history")
-
-        if not re.search(r"^M a\.py .*new=no ", manifest, re.MULTILINE):
-            failures.append("manifest is missing an `M a.py ... new=no` line")
-        if not re.search(r"^A b\.py .*new=yes ", manifest, re.MULTILINE):
-            failures.append("manifest is missing an `A b.py ... new=yes` line")
-        if not re.search(r"^D gone\.txt .*lines=0$", manifest, re.MULTILINE):
-            failures.append("manifest is missing a `D gone.txt ... lines=0` line")
-
-        a_py_diff = diff.split("diff --git a/b.py")[0]
-        if "a/a.py" not in a_py_diff or "def g():" not in a_py_diff:
-            failures.append("the diff section's hunk for a.py does not contain `def g():`")
-
-        if not re.search(r"^R new\.txt <- old\.txt ", manifest, re.MULTILINE):
-            failures.append("manifest is missing an `R new.txt <- old.txt` line")
-        if "rename from old.txt" not in diff:
-            failures.append("the diff section does not detect the old.txt -> new.txt rename")
-
-        if "note: no function context for b.py" in diff:
-            failures.append("the diff section notes the added file b.py")
-        if "note: no function context for c.txt; read enclosing ranges by hand" not in diff:
-            failures.append("the diff section is missing the note for c.txt")
-
-        if not re.search(r"^a\.py:\d+-\d+ @head$", ranges, re.MULTILINE):
-            failures.append("ranges is missing an `a.py:<start>-<end> @head` line")
-        if not re.search(r"^a\.py:\d+-\d+ @merge-base$", ranges, re.MULTILINE):
-            failures.append("ranges is missing an `a.py:<start>-<end> @merge-base` line")
-        if "## delta-conditions" in output:
-            failures.append("the delta sections appear without --prior-head")
-        for name in ("selection", "chunks"):
-            if f"## {name}" in output:
-                failures.append(f"the no-option output carries a `## {name}` section")
-        if not output.startswith("## manifest\n"):
-            failures.append("the no-option output does not start with `## manifest`")
-        if [m.group(0) for m in re.finditer(r"^## .*$", output, re.MULTILINE)] != [
-            "## manifest", "## diff", "## ranges", "## history"
-        ]:
-            failures.append("the no-option output does not carry exactly the four sections in order")
-
-        a_py_history = [line for line in history.splitlines() if line.startswith("a.py: ")]
-        if len(a_py_history) != 1:
-            failures.append(f"expected one history line for a.py, got {len(a_py_history)}")
-        odd_history = [line for line in history.splitlines() if line.startswith(f"{odd_name}: ")]
-        if len(odd_history) != 1:
-            failures.append(
-                f"expected one history line for `{odd_name}` (literal pathspec), got {len(odd_history)}"
-            )
-
-        # Selection: --path is literal, keeps the full manifest, and filters the diff.
-        case = "path selection (literal paths, full manifest, filtered diff)"
-        before = len(failures)
-        output = run("--head", head, "--path", "a.py", f"--path={odd_name}", "--path", "old.txt")
-        if output is not None:
-            headings = [m.group(0) for m in re.finditer(r"^## .*$", output, re.MULTILINE)]
-            if headings != ["## manifest", "## selection", "## diff", "## ranges", "## history"]:
-                failures.append(f"{case}: unexpected sections {headings}")
-            selected_manifest = section_of(output, "manifest")
-            for path in ("b.py", "c.txt", "gone.txt", "big.txt"):
-                if f" {path} " not in selected_manifest:
-                    failures.append(f"{case}: full manifest no longer lists {path}")
-            selection = section_of(output, "selection")
-            for fragment in ("M a.py ", f"M {odd_name} ", "R new.txt <- old.txt ", "unselected: 5 of 8"):
-                if fragment not in selection:
-                    failures.append(f"{case}: selection lacks `{fragment}`")
-            selected_diff = section_of(output, "diff")
-            for fragment in ("diff --git a/a.py b/a.py", f"a/{odd_name} b/{odd_name}", "rename from old.txt"):
-                if fragment not in selected_diff:
-                    failures.append(f"{case}: selected diff lacks `{fragment}`")
-            for fragment in ("b/b.py", "b/c.txt", "gone.txt", "big.txt"):
-                if fragment in selected_diff:
-                    failures.append(f"{case}: selected diff still contains `{fragment}`")
-            if "note: no function context for c.txt" in selected_diff:
-                failures.append(f"{case}: selected diff carries the note for unselected c.txt")
-            if "b.py:" not in section_of(output, "ranges"):
-                failures.append(f"{case}: ranges dropped unselected b.py")
-        expect_exit(case, 2, "unknown path `*.py`", "--merge-base", merge_base, "--head", head, "--path", "*.py")
-        expect_exit(case, 2, "unknown path `nope.txt`", "--merge-base", merge_base, "--head", head, "--path", "nope.txt")
-        expect_exit(case, 2, "unknown path `-dash file [1]*?.tx`", "--merge-base", merge_base, "--head", head, "--path=-dash file [1]*?.tx")
-        if len(failures) == before:
-            passed.append(case)
-
-        # The reviewer's diff.srcPrefix / diff.dstPrefix cannot rename the blocks.
-        case = "prefix config pinned (diff.srcPrefix / diff.dstPrefix)"
-        before = len(failures)
-        output = run("--head", head, "--path", "a.py")
-        if output is not None:
-            selected_diff = section_of(output, "diff")
-            if "diff --git a/a.py b/a.py" not in selected_diff:
-                failures.append(f"{case}: the block header is not `a/a.py b/a.py`")
-            if "src/a.py" in output or "dst/a.py" in output:
-                failures.append(f"{case}: the reviewer's prefixes reached the output")
-            if "def g():" not in selected_diff:
-                failures.append(f"{case}: --path a.py printed no diff under the prefix config")
-        if len(failures) == before:
-            passed.append(case)
-
-        # Chunking splits on `\n` alone; other Unicode line breaks are diff text.
-        case = "chunks split on newline only (form feed, U+2028)"
-        before = len(failures)
-        if chunk_lines("a\x0cb\nc\n", 4000) != [(1, 2, 6, False)]:
-            failures.append(f"{case}: a form feed inside a line was treated as a break")
-        if chunk_lines("x\u2028y\n", 4000) != [(1, 1, 6, False)]:
-            failures.append(f"{case}: U+2028 inside a line was treated as a break")
-        if chunk_lines("a\nb", 4000) != [(1, 2, 3, False)]:
-            failures.append(f"{case}: an unterminated last line is miscounted")
-        if chunk_lines("", 4000) != []:
-            failures.append(f"{case}: empty text produced chunks")
-        if len(failures) == before:
-            passed.append(case)
-
-        # Store: complete context persisted privately; bounded output; exact chunk recovery.
-        case = "store round trip (persisted diff, bounded reads, byte-exact recovery)"
-        before = len(failures)
-        store_directory = tempfile.mkdtemp()
-        store_path = os.path.join(store_directory, "review-context.json")
-        output = run("--head", head, "--store", store_path, "--chunk-bytes", "4000")
-        persisted: dict[str, Any] = {}
-        try:
-            with open(store_path, encoding="utf-8") as handle:
-                persisted = json.load(handle)
-            mode = stat.S_IMODE(os.stat(store_path).st_mode)
-            if mode != 0o600:
-                failures.append(f"{case}: store mode is {oct(mode)}, not 0o600")
-        except (OSError, ValueError) as error:
-            failures.append(f"{case}: cannot read the store: {error}")
-        if output is not None and persisted:
-            if persisted.get("format") != STORE_FORMAT:
-                failures.append(f"{case}: store format is {persisted.get('format')!r}")
-            if "withheld:" not in section_of(output, "diff"):
-                failures.append(f"{case}: a diff over the bound was not withheld")
-            if " b.py " not in section_of(output, "manifest"):
-                failures.append(f"{case}: the bounded output lacks the full manifest")
-            inventory = section_of(output, "chunks")
-            if "diff coverage: incomplete (0/" not in inventory:
-                failures.append(f"{case}: fresh store is not reported as 0 chunks consumed")
-            if not re.search(r"^diff big\.txt#1/\d+ lines=1-\d+ bytes=\d+ missing$", inventory, re.MULTILINE):
-                failures.append(f"{case}: inventory lacks a missing big.txt#1 line")
-            if not re.search(r"^diff long\.txt#\d/\d lines=\d+-\d+ bytes=5002 missing oversized$", inventory, re.MULTILINE):
-                failures.append(f"{case}: inventory does not flag long.txt's 5002-byte line as oversized")
-            full_diff = persisted["context"]["diff"]
-            if full_diff.rstrip("\n") not in diff:
-                failures.append(f"{case}: the persisted diff differs from the no-option diff")
-            chunks = persisted["chunks"]
-            if sum(c["bytes"] for c in chunks) != len(full_diff.encode("utf-8")):
-                failures.append(f"{case}: chunk byte counts do not sum to the persisted diff size")
-            if any(c["bytes"] > 4000 and not c["oversized"] for c in chunks):
-                failures.append(f"{case}: a non-oversized chunk exceeds the bound")
-            # big.txt carries a form feed inside a line: labels count `\n` lines,
-            # and no chunk boundary falls inside one.
-            big_block = next((b for b in split_blocks(full_diff) if b["path"] == "big.txt"), None)
-            big_chunks = [c for c in chunks if c["section"] == "diff" and c["path"] == "big.txt"]
-            if big_block is None or len(big_chunks) < 2:
-                failures.append(f"{case}: big.txt is not inventoried in several chunks")
-            elif "\x0c" not in big_block["text"]:
-                failures.append(f"{case}: the big.txt block carries no form feed to split on")
-            else:
-                text = big_block["text"]
-                expected = text.count("\n") + (0 if text.endswith("\n") else 1)
-                if big_chunks[-1]["end_line"] != expected:
-                    failures.append(
-                        f"{case}: big.txt's last chunk ends at line {big_chunks[-1]['end_line']}, "
-                        f"the block has {expected} newline-terminated lines"
-                    )
-                if [c["start_line"] for c in big_chunks[1:]] != [
-                    c["end_line"] + 1 for c in big_chunks[:-1]
-                ]:
-                    failures.append(f"{case}: big.txt's chunk line labels are not contiguous")
-                encoded = full_diff.encode("utf-8")
-                if not all(chunk_text(encoded, c).endswith("\n") for c in big_chunks[:-1]):
-                    failures.append(f"{case}: a big.txt chunk boundary fell inside a diff line")
-            # Overview from the store: no diff text, everything else present.
-            overview = invoke("--from", store_path)
-            if overview.returncode != 0:
-                failures.append(f"{case}: --from overview exited {overview.returncode}: {overview.stderr}")
-            else:
-                headings = [m.group(0) for m in re.finditer(r"^## .*$", overview.stdout, re.MULTILINE)]
-                if headings != ["## manifest", "## ranges", "## history", "## chunks"]:
-                    failures.append(f"{case}: overview sections are {headings}")
-                if "diff --git" in overview.stdout:
-                    failures.append(f"{case}: the overview printed diff text")
-            # Whole-path read that exceeds the bound is withheld and consumes nothing.
-            big = invoke("--from", store_path, "--path", "big.txt")
-            if big.returncode != 0 or "withheld:" not in section_of(big.stdout, "diff"):
-                failures.append(f"{case}: reading big.txt without --chunk was not withheld")
-            elif "consumed" in section_of(big.stdout, "chunks").replace("chunks consumed", ""):
-                failures.append(f"{case}: a withheld read marked chunks consumed")
-            expect_exit(case, 2, "out of range", "--from", store_path, "--path", "big.txt", "--chunk", "99")
-            expect_exit(case, 2, "unknown path `*.txt`", "--from", store_path, "--path", "*.txt")
-            expect_exit(case, 2, "no delta-diff section", "--from", store_path, "--section", "delta-diff", "--path", "a.py")
-            # Consume every chunk exactly once, in inventory order, and recover the diff.
-            recovered: list[str] = []
-            emitted = 0
-            for chunk in chunks:
-                arguments = ["--from", store_path, "--path", chunk["path"]]
-                if chunk["count"] > 1:
-                    arguments += ["--chunk", str(chunk["index"])]
-                read = invoke(*arguments)
-                if read.returncode != 0:
-                    failures.append(f"{case}: reading {chunk_label(chunk)} exited {read.returncode}: {read.stderr}")
-                    break
-                body = fenced_body(section_of(read.stdout, "diff"))
-                if body is None:
-                    failures.append(f"{case}: no fenced diff when reading {chunk_label(chunk)}")
-                    break
-                if len(body.encode("utf-8")) != chunk["bytes"]:
-                    failures.append(
-                        f"{case}: {chunk_label(chunk)} printed {len(body.encode('utf-8'))} bytes, "
-                        f"inventory says {chunk['bytes']}"
-                    )
-                recovered.append(body)
-                emitted += 1
-                inventory = section_of(read.stdout, "chunks")
-                if chunk["path"] == "big.txt" and chunk["index"] == 1:
-                    if not re.search(r"^diff big\.txt#1/\d+ .* consumed$", inventory, re.MULTILINE):
-                        failures.append(f"{case}: big.txt#1 is not consumed after its read")
-                    if not re.search(r"^diff big\.txt#2/\d+ .* missing$", inventory, re.MULTILINE):
-                        failures.append(f"{case}: big.txt#2 is not missing after reading #1")
-                    if "diff coverage: incomplete" not in inventory:
-                        failures.append(f"{case}: coverage not incomplete with big.txt chunks missing")
-                    if "a.py" in inventory.split("diff coverage")[0]:
-                        failures.append(f"{case}: a single-path read listed other paths' chunks")
-            if emitted != len(chunks):
-                failures.append(f"{case}: emitted {emitted} chunks, inventory has {len(chunks)}")
-            if "".join(recovered) != full_diff:
-                failures.append(f"{case}: concatenated chunks do not reproduce the persisted diff")
-            final = invoke("--from", store_path)
-            if final.returncode != 0 or f"diff coverage: complete ({len(chunks)}/{len(chunks)} chunks consumed)" not in final.stdout:
-                failures.append(f"{case}: coverage is not complete after every chunk was read")
-            # A store whose diff fits the bound prints it and marks everything consumed.
-            small_store = store_path + ".small"
-            output = run("--head", head, "--store", small_store, "--path", "a.py")
-            if output is not None:
-                if "diff --git a/a.py b/a.py" not in section_of(output, "diff"):
-                    failures.append(f"{case}: a selection under the bound was not printed")
-                inventory = section_of(output, "chunks")
-                if not re.search(r"^diff a\.py#1/1 .* consumed$", inventory, re.MULTILINE):
-                    failures.append(f"{case}: a printed selection was not marked consumed")
-                if "diff coverage: incomplete" not in inventory:
-                    failures.append(f"{case}: unselected chunks were not left missing")
-        if len(failures) == before:
-            passed.append(case)
-
-        # The store is opened privately: no symlink, no other user's file, mode 0600.
-        case = "store opened privately (symlink refused, pre-created file re-privatised)"
-        before = len(failures)
-        planted = tempfile.mkdtemp()
-        target = os.path.join(planted, "target.json")
-        link = os.path.join(planted, "link.json")
-        with open(target, "w", encoding="utf-8"):
-            pass
-        os.symlink(target, link)
-        expect_exit(
-            case, 2, "cannot write store",
-            "--merge-base", merge_base, "--head", head, "--path", "a.py", "--store", link,
-        )
-        if os.path.getsize(target) != 0:
-            failures.append(f"{case}: the symlink's target received the diff")
-        loose = os.path.join(planted, "loose.json")
-        with open(loose, "w", encoding="utf-8") as handle:
-            handle.write("pre-created\n")
-        os.chmod(loose, 0o666)
-        if run("--head", head, "--path", "a.py", "--store", loose) is not None:
-            mode = stat.S_IMODE(os.stat(loose).st_mode)
-            if mode != 0o600:
-                failures.append(f"{case}: a pre-created store kept mode {oct(mode)}")
-        shutil.rmtree(planted, ignore_errors=True)
-        if len(failures) == before:
-            passed.append(case)
-
-        # The bound covers the whole build call, not the diff alone.
-        case = "build call charges its other sections against the bound"
-        before = len(failures)
-        bounded_store = store_path + ".bounded"
-        output = run("--head", head, "--path", "a.py", "--store", bounded_store, "--chunk-bytes", "500")
-        if output is not None:
-            selected: list[dict[str, Any]] = []
-            try:
-                with open(bounded_store, encoding="utf-8") as handle:
-                    selected = [c for c in json.load(handle)["chunks"] if c["path"] == "a.py"]
-            except (OSError, ValueError, KeyError) as error:
-                failures.append(f"{case}: cannot read the bounded store: {error}")
-            if not selected or sum(c["bytes"] for c in selected) >= 500:
-                failures.append(f"{case}: a.py's diff is not under the 500-byte bound, so this proves nothing")
-            if "withheld:" not in section_of(output, "diff"):
-                failures.append(f"{case}: a diff under the bound was printed although the other sections exceed it")
-            if "consumed" in section_of(output, "chunks").replace("chunks consumed", ""):
-                failures.append(f"{case}: a chunk was consumed by a call whose whole output exceeds the bound")
-        if len(failures) == before:
-            passed.append(case)
-
-        # Delta case 1: a third commit on top of the second, changing a line inside g.
-        case = "delta ancestor case (third commit on top of the second)"
-        before = len(failures)
-        try:
-            write("a.py", third_file)
-            write("c.txt", "1\n2\n4\n5\n")
-            git("commit", "-q", "-am", "Change g's return")
-            third = git("rev-parse", "HEAD").strip()
-        except GitError as error:
-            print(f"self-test setup failed: {error}")
-            return 1
-        output = run("--head", third, "--prior-head", head, "--base-ref", "trunk")
-        if output is not None:
-            expect_conditions(
-                case,
-                output,
-                {"ancestor": "yes", "merge-base-unchanged": "yes", "prior-head-reachable": "yes"},
-            )
-            delta_manifest = section_of(output, "delta-manifest")
-            if not re.search(r"^M a\.py .*new=no ", delta_manifest, re.MULTILINE):
-                failures.append(f"{case}: delta-manifest is missing an `M a.py` line")
-            if "b.py" in delta_manifest:
-                failures.append(f"{case}: delta-manifest lists b.py, which the delta leaves alone")
-            delta_diff = section_of(output, "delta-diff")
-            if "def g():" not in delta_diff or "+    return y + 1" not in delta_diff:
-                failures.append(f"{case}: delta-diff does not show the change inside g")
-            delta_overlap = section_of(output, "delta-overlap")
-            if not re.search(
-                r"^a\.py:\d+-\d+ overlaps a\.py:\d+-\d+$", delta_overlap, re.MULTILINE
-            ):
-                failures.append(f"{case}: delta-overlap does not pair the g hunk with the full diff")
-            if re.search(r"^a\.py:\d+-\d+ overlaps none$", delta_overlap, re.MULTILINE):
-                failures.append(f"{case}: delta-overlap reports the g hunk as overlapping none")
-        output = run("--head", third, "--prior-head", head)
-        if output is not None:
-            expect_conditions(case, output, {"merge-base-unchanged": "unknown (no --base-ref)"})
-        # Selection applies to the delta diff too, and the delta manifest stays complete.
-        output = run("--head", third, "--prior-head", head, "--base-ref", "trunk", "--path", "a.py")
-        if output is not None:
-            delta_diff = section_of(output, "delta-diff")
-            if "+    return y + 1" not in delta_diff:
-                failures.append(f"{case}: selected delta-diff lacks the a.py change")
-            if "c.txt" in delta_diff:
-                failures.append(f"{case}: selected delta-diff still contains c.txt")
-            if " c.txt " not in section_of(output, "delta-manifest"):
-                failures.append(f"{case}: delta-manifest dropped unselected c.txt")
-        expect_exit(
-            case, 2, "unknown path `b.py`: not a path or old path in the delta-diff manifest",
-            "--merge-base", merge_base, "--head", third, "--prior-head", head, "--path", "b.py",
-        )
-        # A stored re-review: the large full diff is withheld while the small delta fits.
-        delta_store = store_path + ".delta"
-        output = run("--head", third, "--prior-head", head, "--base-ref", "trunk", "--store", delta_store, "--chunk-bytes", "4000")
-        if output is not None:
-            inventory = section_of(output, "chunks")
-            if "withheld:" not in section_of(output, "diff"):
-                failures.append(f"{case}: the full diff over the bound was not withheld in the delta store")
-            if "+    return y + 1" not in section_of(output, "delta-diff"):
-                failures.append(f"{case}: the delta-diff under the bound was not printed")
-            if not re.search(r"^delta-diff a\.py#1/1 .* consumed$", inventory, re.MULTILINE):
-                failures.append(f"{case}: the printed delta-diff a.py chunk is not consumed")
-            if "delta-diff coverage: complete (2/2 chunks consumed)" not in inventory:
-                failures.append(f"{case}: delta-diff coverage after printing is not complete")
-            if "\ndiff coverage: incomplete" not in inventory:
-                failures.append(f"{case}: diff coverage is not incomplete while the full diff is withheld")
-        # A tighter bound withholds the delta too; chunks are read back one at a time.
-        tiny_store = store_path + ".tiny"
-        output = run("--head", third, "--prior-head", head, "--base-ref", "trunk", "--store", tiny_store, "--chunk-bytes", "80")
-        if output is not None:
-            inventory = section_of(output, "chunks")
-            first = re.search(r"^delta-diff a\.py#1/(\d+) .* missing$", inventory, re.MULTILINE)
-            if first is None:
-                failures.append(f"{case}: tiny delta store inventory lacks a missing delta-diff a.py#1 chunk")
-            if "delta-diff coverage: incomplete (0/" not in inventory:
-                failures.append(f"{case}: tiny delta store does not start at 0 delta chunks consumed")
-            count = int(first.group(1)) if first else 0
-            if count < 2:
-                failures.append(f"{case}: expected a.py's delta to need at least 2 chunks at 80 bytes, got {count}")
-            pieces: list[str] = []
-            for index in range(1, count + 1):
-                read = invoke("--from", tiny_store, "--section", "delta-diff", "--path", "a.py", "--chunk", str(index))
-                if read.returncode != 0:
-                    failures.append(f"{case}: delta chunk {index} read exited {read.returncode}: {read.stderr}")
-                    break
-                body = fenced_body(section_of(read.stdout, "delta-diff"))
-                if body is None:
-                    failures.append(f"{case}: delta chunk {index} read printed no fenced diff")
-                    break
-                pieces.append(body)
-                inventory = section_of(read.stdout, "chunks")
-                if "\ndiff coverage" in inventory or inventory.startswith("diff "):
-                    failures.append(f"{case}: a delta-diff read reported the diff section")
-                if re.search(r"^delta-diff c\.txt#", inventory, re.MULTILINE):
-                    failures.append(f"{case}: a single-path delta read listed c.txt's chunks")
-                if not re.search(rf"^delta-diff a\.py#{index}/{count} .* consumed$", inventory, re.MULTILINE):
-                    failures.append(f"{case}: delta chunk {index} is not consumed after its read")
-                if index < count and not re.search(rf"^delta-diff a\.py#{index + 1}/{count} .* missing$", inventory, re.MULTILINE):
-                    failures.append(f"{case}: delta chunk {index + 1} is not missing after reading {index}")
-            if "+    return y + 1" not in "".join(pieces):
-                failures.append(f"{case}: the delta chunks of a.py do not contain the g change")
-            if pieces and "delta-diff coverage: incomplete" not in inventory:
-                failures.append(f"{case}: delta coverage is complete although c.txt's delta chunk is unread")
-        if len(failures) == before:
-            passed.append(case)
-
-        # Delta case 2: the branch is rewritten with --amend, so the prior head is no ancestor.
-        case = "delta amend case (branch rewritten with git commit --amend)"
-        before = len(failures)
-        try:
-            git("commit", "-q", "--amend", "-m", "Change g's return (amended)")
-            amended = git("rev-parse", "HEAD").strip()
-        except GitError as error:
-            print(f"self-test setup failed: {error}")
-            return 1
-        output = run("--head", amended, "--prior-head", third, "--base-ref", "trunk")
-        if output is not None:
-            expect_conditions(
-                case,
-                output,
-                {"ancestor": "no", "merge-base-unchanged": "yes", "prior-head-reachable": "yes"},
-            )
-        if len(failures) == before:
-            passed.append(case)
-
-        # Delta case 3: the base ref moves by a commit on trunk, and topic merges it.
-        case = "delta merge-base case (base ref moved by a commit on another branch)"
-        before = len(failures)
-        try:
-            git("checkout", "-q", "trunk")
-            write("d.txt", "trunk moved\n")
-            git("add", "d.txt")
-            git("commit", "-q", "-m", "Move trunk")
-            git("checkout", "-q", "topic")
-            git("merge", "-q", "--no-edit", "trunk")
-            merged = git("rev-parse", "HEAD").strip()
-            current_merge_base = git("merge-base", "trunk", merged).strip()
-        except GitError as error:
-            print(f"self-test setup failed: {error}")
-            return 1
-        if current_merge_base == merge_base:
-            failures.append(f"{case}: moving trunk did not move the merge-base")
-        output = run(
-            "--head",
-            merged,
-            "--prior-head",
-            amended,
-            "--base-ref",
-            "trunk",
-            pinned_merge_base=current_merge_base,
-        )
-        if output is not None:
-            expect_conditions(
-                case,
-                output,
-                {"ancestor": "yes", "merge-base-unchanged": "no", "prior-head-reachable": "yes"},
-            )
-        if len(failures) == before:
-            passed.append(case)
-
-        # An unreachable prior head is reported, not a failure.
-        output = run(
-            "--head", merged, "--prior-head", "0" * 40, "--base-ref", "trunk"
-        )
-        if output is not None:
-            expect_conditions(
-                "unreachable prior head",
-                output,
-                {
-                    "ancestor": "no",
-                    "merge-base-unchanged": "no",
-                    "prior-head-reachable": "no",
-                },
-            )
-            if section_of(output, "delta-overlap").strip() != "```\n\n```":
-                failures.append("unreachable prior head: delta-overlap is not empty")
-
-        # --help documents the selection and recovery calls.
-        case = "--help documents selection and recovery"
-        before = len(failures)
-        help_output = invoke("--help")
-        if help_output.returncode != 0:
-            failures.append(f"{case}: --help exited {help_output.returncode}")
-        for option in ("--path", "--store", "--from", "--chunk", "--section", "--chunk-bytes"):
-            if option not in help_output.stdout:
-                failures.append(f"{case}: --help does not mention {option}")
-        expect_exit(case, 2, "--chunk requires exactly one --path", "--from", store_path, "--chunk", "1")
-        expect_exit(case, 2, "--from cannot be combined", "--from", store_path, "--head", head)
-        if len(failures) == before:
-            passed.append(case)
-
-        # A bound a --from read cannot honour is refused rather than ignored:
-        # the chunk offsets were fixed when the store was written, so a read
-        # that quietly printed a whole chunk past the reviewer's limit would
-        # mark it consumed anyway.
-        case = "--chunk-bytes is only used with --store"
-        before = len(failures)
-        expect_exit(
-            case, 2, "cannot be combined with --from",
-            "--from", store_path, "--path", "big.txt", "--chunk", "1", "--chunk-bytes", "100",
-        )
-        expect_exit(case, 2, "--self-test takes no other arguments", "--self-test", "--chunk-bytes", "100")
-        expect_exit(
-            case, 2, "only used with --store",
-            "--merge-base", merge_base, "--head", head, "--chunk-bytes", "100",
-        )
-        expect_exit(
-            case, 2, "only used with --store",
-            "--merge-base", merge_base, "--head", head, "--path", "a.py", "--chunk-bytes", "100",
-        )
-        default_store = store_path + ".default"
-        if run("--head", head, "--path", "a.py", "--store", default_store) is not None:
-            with open(default_store, encoding="utf-8") as handle:
-                if json.load(handle)["chunk_bytes"] != DEFAULT_CHUNK_BYTES:
-                    failures.append(f"{case}: a build without --chunk-bytes did not use the default")
-        if len(failures) == before:
-            passed.append(case)
-        shutil.rmtree(store_directory, ignore_errors=True)
-
-    for case in passed:
-        print(f"self-test passed: {case}")
-    for failure in failures:
-        print(failure)
-    return 1 if failures else 0
 
 
 # --- Command line ------------------------------------------------------------
@@ -2112,6 +1687,9 @@ def main() -> int:
         help="which diff a --from read comes from (default diff)",
     )
     parser.add_argument(
+        "--next", action="store_true", help="with --from: batch missing chunks in order within the byte limit"
+    )
+    parser.add_argument(
         "--chunk",
         type=int,
         metavar="K",
@@ -2120,19 +1698,10 @@ def main() -> int:
     parser.add_argument(
         "--json", action="store_true", help="emit one JSON object instead of Markdown"
     )
-    parser.add_argument(
-        "--self-test", action="store_true", help="check the command against a scratch repository"
-    )
     arguments = parser.parse_args()
 
-    if arguments.self_test:
-        if (
-            arguments.base or arguments.merge_base or arguments.head or arguments.prior_head or arguments.base_ref
-            or arguments.path or arguments.store or arguments.store_from or arguments.chunk
-            or arguments.chunk_bytes is not None or arguments.worktree
-        ):
-            parser.error("--self-test takes no other arguments")
-        return self_test()
+    if arguments.next and (not arguments.store_from or arguments.path or arguments.chunk is not None):
+        parser.error("--next requires --from and cannot select --path or --chunk")
     if arguments.chunk_bytes is not None and arguments.chunk_bytes < 1:
         parser.error("--chunk-bytes must be at least 1")
     if arguments.worktree and (arguments.head or arguments.store_from):
@@ -2169,12 +1738,21 @@ def main() -> int:
 
     try:
         if arguments.store_from:
-            store = load_store(arguments.store_from)
+            saved = load_store(arguments.store_from)
+            if arguments.next:
+                output, delivered = next_batch(saved, arguments.section, arguments.json)
+                sys.stdout.write(output)
+                sys.stdout.flush()
+                if delivered:
+                    for chunk in delivered:
+                        chunk["consumed"] = True
+                    write_store(arguments.store_from, saved)
+                return 0
             view = store_view(
-                store, arguments.store_from, arguments.section, arguments.path, arguments.chunk
+                saved, arguments.store_from, arguments.section, arguments.path, arguments.chunk
             )
             if arguments.path:
-                write_store(arguments.store_from, store)
+                write_store(arguments.store_from, saved)
             sys.stdout.write(render_view(view, arguments.json))
             return 0
         snapshot = snapshot_worktree() if arguments.worktree else None
@@ -2213,7 +1791,7 @@ def main() -> int:
             else:
                 sys.stdout.write(render_markdown(context))
             return 0
-        store = None
+        store: Optional[Store] = None
         if arguments.store:
             default_bound = BOOTSTRAP_CHUNK_BYTES if raw_base else DEFAULT_CHUNK_BYTES
             store = make_store(

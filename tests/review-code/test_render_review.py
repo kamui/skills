@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise render_review.py through its CLI: records, reports, derivation, staging, --check and prior records.
 
-Usage: python3 scripts/test_render_review.py
+Usage: python3 tests/review-code/test_render_review.py
 Inputs: synthetic stores and packets, disposable Git repositories, the composition fixtures,
 and an injected failure or interruption for each write step; no forge access.
 Exit 0: all checks pass; 1: a check fails; 2: a subprocess cannot run.
@@ -21,18 +21,21 @@ import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
+SKILL = Path(__file__).resolve().parents[2] / "skills" / "review-code"
+SCRIPTS = SKILL / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
 import forge_packet
 import render_review as rr
 import review_context as rc
-import test_render_composition as fixtures
+import review_fixtures as fixtures
 
-SCRIPTS = Path(__file__).resolve().parent
-SKILL = SCRIPTS.parent
 RENDER = SCRIPTS / "render_review.py"
 HEAD, MERGE_BASE = fixtures.HEAD, fixtures.MERGE_BASE
 TREE = "e" * 40
@@ -228,13 +231,55 @@ class Finalize(unittest.TestCase):
         incomplete = self.composition(private, store)
         incomplete.update(findings=[], observations=[])
         incomplete["run"].update(files="incomplete", verification="incomplete", coverage="incomplete")
-        incomplete["summary"].update(status="Incomplete", coverage_gaps=["`src/queue.ts` unreviewed: diff chunk missing"])
-        incomplete["record"]["files"][2]["state"] = "unreviewed"
+        incomplete["summary"]["status"] = "Incomplete"
+        incomplete["record"]["files"][2].update(state="unreviewed", reason="Diff chunk missing.")
         incomplete["record"]["verification"] = fixtures.verification(
             [], outstanding=[fixtures.pending_work("premise-1", "a run on the target platform")])
         self.write(private, incomplete)
         report, _ = self.succeeded(private, store, composition=incomplete)
         self.assertIn("- `src/queue.ts`: unreviewed", report)
+
+    def test_coverage_gaps_come_from_unreviewed_files(self):
+        private = self.directory("gaps")
+        store = self.store(private)
+        value = self.composition(private, store)
+        value["run"].pop("files")
+        value["run"].pop("coverage")
+        files = value["record"]["files"]
+        files[1]["state"] = "unreviewed"
+        files[2].update(state="unreviewed", reason="Diff chunk missing.")
+        paths = [files[1]["path"], files[2]["path"]]
+        self.write(private, value)
+        _, record = self.succeeded(private, store, composition=value)
+        self.assertEqual(record["run"]["coverage"], "incomplete")
+        self.assertEqual(record["status"], "Changes Requested")
+        body = record["summary"]["body"]
+        gaps = body.split("## Coverage gaps\n\n")[1].split("\n\n")[0]
+        self.assertEqual(gaps, "- `src/retry-policy.ts`\n- `src/queue.ts` — Diff chunk missing.")
+
+        # A matching copy cannot change the order or suppress the explanation.
+        value["summary"]["coverage_gaps"] = paths[::-1]
+        self.write(private, value)
+        _, explicit = self.succeeded(private, store, composition=value)
+        self.assertEqual(explicit["summary"], record["summary"])
+        for bad in ([], paths[:1], paths * 2, [paths[0], "other.ts"], paths + ["docs/notes.md"],
+                    [paths[0], "src/payments.ts"], ["a gap"], [None]):
+            with self.subTest(gaps=bad):
+                value["summary"]["coverage_gaps"] = bad
+                self.write(private, value)
+                result = self.finalize(private, store)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("summary.coverage_gaps: coverage-gaps", result.stdout)
+                self.assertEqual(self.consumables(private), [])
+        del value["summary"]["coverage_gaps"]
+        for bad_reason in (["text"], "two\nlines", "Read failed.\r- other.ts"):
+            with self.subTest(reason=bad_reason):
+                files[2]["reason"] = bad_reason
+                self.write(private, value)
+                result = self.finalize(private, store)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("record.files[2]: schema", result.stdout)
+                self.assertEqual(self.consumables(private), [])
 
     def test_every_anchor_form_carries_each_body_once(self):
         private = self.directory("anchors")
@@ -824,7 +869,7 @@ class Derive(unittest.TestCase):
 
     def test_omitted_judgments_are_never_approval(self):
         cases = [
-            ("coverage", lambda c: c["run"].pop("coverage"), "compose", "run.coverage: trailer-grammar"),
+            ("coverage conflict", lambda c: c["run"].update(coverage="incomplete"), "compose", "run.coverage: coverage-gaps"),
             ("status", lambda c: c["summary"].pop("status"), "compose", "summary.status: status-consistency"),
             ("files", lambda c: c["record"].pop("files"), "accounting", "`files` is required"),
             ("file state", lambda c: c["record"]["files"][0].pop("state"), "compose", "record.files[0]: schema: `state` is required"),
@@ -1039,6 +1084,13 @@ class PriorRecord(unittest.TestCase):
 
     # --- refusals -------------------------------------------------------------------------
 
+    def test_full_follow_up_requires_file_rows_even_without_prior_items(self):
+        previous = self.accepted(self.directory(), 0, self.composition(status="Approved"))
+        value = self.composition(status="Approved")
+        value["record"]["files"] = "all-reviewed"
+        self.refused(self.finalize(self.directory(), 1, value, previous), "list files explicitly", "derive")
+        self.accepted(self.directory(), 1, self.composition(status="Approved"), previous)
+
     def test_delta_review_after_unfinished_verification(self):
         # Every file was reviewed and only a premise is outstanding, so the next run reviews the delta and carries it.
         outstanding = [fixtures.pending_work("premise-1", "a run on the target platform")]
@@ -1165,6 +1217,9 @@ class PriorRecord(unittest.TestCase):
             ("retired gate record", dict(record, schema="implementation-gate-record/2"), "review an earlier record's head in full"),
             ("pull-request record", dict(record, run=dict(record["run"], target_kind="pull-request")), "a prior record continues a local target"),
             ("no lineage", {k: v for k, v in record.items() if k != "lineage"}, "lacks the record's run"),
+            ("missing item id", dict(record, items=[{"type": "finding", "action": "must-fix"}]), "item id"),
+            ("duplicate item", dict(record, items=record["items"] * 2), "duplicate item id"),
+            ("bad file accounting", dict(record, record=dict(record["record"], files=False)), "file accounting"),
         ):
             with self.subTest(name):
                 path = broken / f"{name.replace(' ', '-')}.json"
@@ -1204,7 +1259,7 @@ class PriorRecord(unittest.TestCase):
                 elif name == "delta review over a prior unreviewed file":
                     prior = self.accepted(self.directory(), 0, self.composition(
                         findings=[self.must_fix()], tasks=[self.proof()], coverage="incomplete",
-                        files="incomplete", gaps=["`src/ledger.py` unreviewed: diff chunk missing"]))
+                        files="incomplete"))
                     value.update(prior_items=self.open_items()[:1])
                     value["run"]["prior_head"] = self.heads[0]
                     self.refused(self.finalize(private, 1, value, prior), needle)
@@ -1295,6 +1350,140 @@ class CompactAuthoringTests(unittest.TestCase):
                 "verification": {"tasks": [], "outstanding": []},
             },
         }
+
+    def test_standalone_install(self):
+        installed = self.root / "installed" / "review-code"
+        shutil.copytree(SKILL, installed, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        scripts = installed / "scripts"
+        self.assertEqual({p.name for p in scripts.iterdir()}, {"render_review.py", "review_context.py", "forge_packet.py"})
+        private = self.root / "isolated"
+        private.mkdir()
+        store = private / "context.json"
+
+        def invoke(script, *args, stdin=None):
+            result = run(["-E", "-s", "-B", scripts / script, *args], cwd=self.repo, stdin=stdin)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        invoke("forge_packet.py", "--help")
+        invoke("review_context.py", "--base", "main", "--head", "topic", "--store", store)
+        invoke("render_review.py", "--store", store, "--stdin", private, stdin=json.dumps(self.base_compact()))
+        invoke("render_review.py", "--check", private)
+        record = json.loads((private / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["record"]["paths"]["skill_root"], str(installed.resolve()))
+
+    def test_all_reviewed_requires_a_first_review(self):
+        private = self.root / "pr"
+        private.mkdir()
+        store = self.build_store(private)
+        context = json.loads(store.read_text(encoding="utf-8"))["context"]
+        saved = packet({})
+        saved["pr"].update(head_sha=context["head"], base_sha=context["base_sha"])
+        saved["reviews"] = [{"id": "1", "author": "other-reviewer", "body": "Looks good."}]
+        packet_path = private / "packet.json"
+        packet_path.write_text(json.dumps(saved), encoding="utf-8")
+
+        def finalize(value, source):
+            return run([RENDER, "--store", source, "--packet", packet_path, "--stdin", private],
+                       cwd=self.repo, stdin=json.dumps(value))
+
+        # Another reviewer's comment alone does not make this review a follow-up.
+        first = self.base_compact()
+        first["run"] = {"specs": []}
+        result = finalize(first, store)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        for signal in ("prior items", "prior head", "store built with prior head"):
+            with self.subTest(signal=signal):
+                value = copy.deepcopy(first)
+                source = store
+                if signal == "prior items":
+                    value["prior_items"] = [{"id": "a/old", "classification": "fixed", "action": "must-fix",
+                                             "note": "Fixed at the new head."}]
+                elif signal == "prior head":
+                    value["run"]["prior_head"] = context["base_sha"]
+                else:
+                    # A full follow-up can omit run.prior_head and have no issues to classify.
+                    source = self.build_store(self.root, "--prior-head", "main", "--base-ref", "main")
+                result = finalize(value, source)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("list files explicitly on re-reviews", result.stdout)
+                self.assertFalse((private / "report.md").exists())
+                value["record"]["files"] = [{"path": "a.py", "state": "reviewed"}]
+                result = finalize(value, source)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_all_reviewed_needs_a_valid_delivery_inventory(self):
+        private = self.root / "delivery"
+        private.mkdir()
+        store = self.build_store(private)
+        original = store.read_bytes()
+        for field, value in (("consumed", "false"), ("offset", True), ("section", "other"), ("bytes", 1)):
+            with self.subTest(field=field):
+                data = json.loads(original)
+                data["chunks"][0][field] = value
+                store.write_text(json.dumps(data), encoding="utf-8")
+                result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(self.base_compact()))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("cannot establish complete diff delivery", result.stdout)
+                self.assertFalse((private / "report.md").exists())
+
+    def test_derived_coverage_and_explicit_head_check(self):
+        private = self.root / "coverage"
+        private.mkdir()
+        store = self.build_store(private)
+        obj = self.base_compact()
+        obj["run"] = {"issues": [], "specs": []}
+        obj["record"]["check_evidence"] = [{"ran_at_head": "python3 -m unittest", "result": "exit 0, 2 passed"}]
+        obj["findings"][0]["fix"] = {"path": "other.py"}
+
+        def finalize():
+            result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(obj))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return json.loads((private / "record.json").read_text(encoding="utf-8"))
+
+        record = finalize()
+        self.assertEqual(record["run"]["coverage"], "complete")
+        self.assertEqual(record["record"]["check_evidence"], [
+            {"check": "python3 -m unittest", "head": record["run"]["head"],
+             "outcome": "reviewer-executed", "reason": "exit 0, 2 passed"}])
+        self.assertIn("other.py", record["items"][0]["markdown"])
+        self.assertNotIn("fix", record["items"][0])
+        self.assertNotIn(" fix=", record["items"][0]["trailer"])
+        obj["record"]["verification"]["outstanding"] = [
+            {"id": "db", "claim": "The migration preserves rows.", "settled_by": "Run on a populated copy."}]
+        record = finalize()
+        self.assertEqual(record["run"]["files"], "complete")
+        self.assertEqual(record["run"]["coverage"], "incomplete")
+        self.assertEqual(record["run"]["verification"], "incomplete")
+        obj["record"]["verification"]["outstanding"] = []
+        obj["record"]["files"] = [{"path": "a.py", "state": "unreviewed"}]
+        obj["findings"] = []
+        obj["summary"].update(status="Incomplete", coverage="Could not read a.py.")
+        record = finalize()
+        self.assertEqual(record["run"]["files"], "incomplete")
+        self.assertEqual(record["run"]["coverage"], "incomplete")
+        self.assertIn("a.py", record["summary"]["body"])
+
+    def test_compact_refuses_ambiguous_or_incomplete_evidence(self):
+        private = self.root / "conflict"
+        private.mkdir()
+        store = self.build_store(private)
+        for check, fix, expected in [
+            ({"ran_at_head": "test", "result": "pass", "head": "merge-base"}, None, ["ran_at_head"]),
+            ({"ran_at_head": "test", "result": ""}, None, ["reason"]),
+            ({"command": "test"}, None, ["`check`", "`head`", "`outcome`"]),
+            (None, {"path": "other.py", "end_line": 9}, ["fix-coordinate"]),
+            (None, {"path": "other.py", "line": 2}, ["fix-coordinate"]),
+        ]:
+            with self.subTest(check=check, fix=fix):
+                obj = self.base_compact()
+                obj["record"]["check_evidence"] = [check] if check else []
+                obj["findings"][0]["fix"] = fix
+                result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(obj))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                for message in expected:
+                    self.assertIn(message, result.stdout)
+                self.assertFalse((private / "report.md").exists())
 
     def test_compact_bootstrap_proof_aliases_and_export(self):
         private = self.root / "p1"

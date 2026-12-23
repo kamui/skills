@@ -26,13 +26,13 @@ A script does mechanical work: builds a prompt, validates a payload, hashes cont
 - Parses arguments with `argparse`. Input arrives as arguments, stdin, or the local git repository; forge calls (`gh`) stay in `SKILL.md` steps, except the departures recorded below.
 - Passes `encoding="utf-8"` to every `open()` and to `subprocess.run(..., text=True)`.
 - Exits `0` on success, `1` on a content violation with one line per violation on stdout, `2` when input cannot be read or a subprocess fails, naming the failing command on stderr.
-- Ships a `--self-test` flag or a `test_<name>.py` sibling that drives it through `subprocess`, so exit codes are what gets tested. Run it before committing.
+- Exercise each script through `subprocess` so tests check exit codes. Keep review-code tests in `tests/review-code/`, check-run tests in `tests/resolve-review/` and cross-skill tests in `tests/integration/`. Other skills can use a sibling `test_<name>.py` or a `--self-test` flag. Run the tests before committing.
 
 `review-code/scripts/review_context.py --worktree` writes unreferenced loose objects and a temporary index without changing the real index, refs, or working files; configured clean filters run, including on untracked files, and retain their normal side effects.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request and on each push to `main`. It runs each `skills/*/scripts/test_*.py` file from its own directory on Python 3.9 and on the latest Python 3, and the job fails and names each file that exits non-zero. A new test file there runs without a workflow change. It also runs `shellcheck` on `scripts/sync-global-skills` and `scripts/install-sync-timer`. Test files under `docs/research` are not run.
+`.github/workflows/ci.yml` runs on every pull request and on each push to `main`. It runs each `test_*.py` in the three repository test directories above and in `skills/*/scripts/` from its own directory on Python 3.9 and the latest Python 3. The job names each file that exits non-zero. New test files in these directories run without a workflow change. It also runs `shellcheck` on `scripts/sync-global-skills` and `scripts/install-sync-timer`. Test files under `docs/research` are not run.
 
 ## `review-bot` departures
 

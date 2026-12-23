@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the documented check-runs read against offline fixtures and a stub `gh`.
 
-Usage: python3 scripts/test_check_runs.py [-v]
+Usage: python3 tests/resolve-review/test_check_runs.py [-v]
 Inputs: the Reading check runs block in resolve-review's
 `references/addressing-protocol.md` and a stub `gh` on PATH that returns fixture
 pages; no forge access.
@@ -25,8 +25,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPTS = Path(__file__).resolve().parent
-SKILLS = SCRIPTS.parent.parent
+SKILLS = Path(__file__).resolve().parents[2] / "skills"
 RESOLVE = SKILLS / "resolve-review"
 ADDRESSING = RESOLVE / "references" / "addressing-protocol.md"
 SHELLS = [shell for shell in ("sh", "bash", "zsh", "dash") if shutil.which(shell)]
