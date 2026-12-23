@@ -16,9 +16,8 @@ objects survive the configured ``gc.pruneExpire`` but ``git gc --prune=now``
 can remove them; the saved record keeps the snapshot identity and manifest.
 
 Usage:
-    python3 scripts/review_context.py --worktree [--merge-base SHA] [--parent SHA] [--json]
-    python3 scripts/review_context.py --worktree --parent SHA --prior-head SHA \
-        --merge-base SHA --base-ref NAME [--store FILE] [--json]
+    python3 scripts/review_context.py --base REF --head REF [--store FILE] [--json]
+    python3 scripts/review_context.py --worktree [--merge-base SHA] [--json]
     python3 scripts/review_context.py --merge-base SHA --head SHA [--json]
     python3 scripts/review_context.py --merge-base SHA --head SHA \
         --prior-head SHA [--base-ref NAME] [--json]
@@ -121,10 +120,9 @@ call has printed. Continue at the missing chunk.
 The --worktree flag snapshots tracked and non-ignored untracked files using a
 temporary index seeded from HEAD; working files win over staged versions.
 It builds the usual context (merge-base defaults to the source HEAD) and adds
-snapshot metadata: head, tree, source_head, parent, chain (first|chained|reset),
+snapshot metadata: head, tree, source_head, parent, chain,
 and dirty_submodules (content not captured by their checked-out gitlinks).
---parent chains only from a snapshot whose recorded source equals current HEAD;
-otherwise it resets to HEAD and that prior snapshot is unusable as prior state.
+Each snapshot has source_head as its parent and records chain as first.
 An unborn HEAD or failed snapshot command reports snapshot-failed at exit 2.
 Objects are unreachable and subject to Git garbage collection; persist the
 metadata and manifest with --store outside the working tree before reviewing.
@@ -154,6 +152,7 @@ HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
 STORE_FORMAT = "review-context-store/1"
 DEFAULT_CHUNK_BYTES = 24000
+BOOTSTRAP_CHUNK_BYTES = 64000
 SECTIONS = ("diff", "delta-diff")
 
 
@@ -935,22 +934,11 @@ def render_view(sections: list[dict[str, Any]], as_json: bool) -> str:
 # --- Context and store -------------------------------------------------------
 
 
-def snapshot_worktree(parent: Optional[str] = None) -> dict[str, Any]:
+def snapshot_worktree() -> dict[str, Any]:
     """Capture working files without changing the user's index or refs."""
     try:
         root = run_git(["rev-parse", "--show-toplevel"]).strip()
         source = run_git(["rev-parse", "--verify", "HEAD^{commit}"], root).strip()
-        snapshot_parent, chain = source, "first"
-        if parent is not None:
-            prior = run_git(["rev-parse", "--verify", f"{parent}^{{commit}}"], root).strip()
-            message = run_git(["show", "-s", "--format=%B", prior], root).strip()
-            match = re.fullmatch(r"review-code snapshot source=([0-9a-f]{40})", message)
-            if match is None:
-                raise InputError("--parent is not a review-code snapshot")
-            if match.group(1) == source:
-                snapshot_parent, chain = prior, "chained"
-            else:
-                chain = "reset"
         with tempfile.TemporaryDirectory(prefix="review-code-index-") as directory:
             env = dict(os.environ, GIT_INDEX_FILE=os.path.join(directory, "index"))
             run_git(["read-tree", source], root, env)
@@ -970,11 +958,11 @@ def snapshot_worktree(parent: Optional[str] = None) -> dict[str, Any]:
             if run_git(["rev-parse", "HEAD"], root).strip() != source:
                 raise InputError("HEAD moved while snapshotting; retry against the new branch head")
             head = run_git([
-                "commit-tree", tree, "-p", snapshot_parent,
+                "commit-tree", tree, "-p", source,
                 "-m", f"review-code snapshot source={source}",
             ], root, env).strip()
         return {"head": head, "tree": tree, "source_head": source,
-                "parent": snapshot_parent, "chain": chain,
+                "parent": source, "chain": "first",
                 "dirty_submodules": dirty_submodules}
     except (GitError, InputError, OSError) as error:
         raise InputError(f"snapshot-failed: {error}") from error
@@ -985,13 +973,48 @@ def snapshot_section(snapshot: dict[str, Any]) -> dict[str, Any]:
             "markdown": fenced("snapshot", [f"{key}: {value}" for key, value in snapshot.items()])}
 
 
+def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
+    """Resolve a ref or SHA to its full 40-hex commit SHA."""
+    return run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd).strip()
+
+
+def infer_repository(cwd: Optional[str] = None) -> Optional[str]:
+    """Return `owner/repo` from `origin` remote URL when available, else None."""
+    try:
+        url = run_git(["remote", "get-url", "origin"], cwd).strip()
+    except GitError:
+        return None
+    if not url:
+        return None
+    cleaned = url[:-4] if url.endswith(".git") else url
+    match = re.search(r"[:/]([^/:\s]+/[^/:\s]+)\Z", cleaned)
+    return match.group(1) if match else None
+
+
+def build_commit_messages(merge_base: str, real_head: str, cwd: Optional[str] = None) -> str:
+    """Real commit messages between merge-base and real_head, chronological."""
+    if merge_base == real_head:
+        return ""
+    return run_git(["log", "--reverse", "--format=%H%n%B", f"{merge_base}..{real_head}"], cwd)
+
+
 def build_context(
     merge_base: str,
     head: str,
     cwd: Optional[str] = None,
     prior_head: Optional[str] = None,
     base_ref: Optional[str] = None,
+    base_sha: Optional[str] = None,
+    target: Optional[str] = None,
+    source_head: Optional[str] = None,
 ) -> dict[str, Any]:
+    merge_base = resolve_commit(merge_base, cwd)
+    head = resolve_commit(head, cwd)
+    if prior_head is not None:
+        try:
+            prior_head = resolve_commit(prior_head, cwd)
+        except GitError:
+            pass
     manifest = build_manifest(merge_base, head, cwd)
     diff_text = run_git(["diff", "-M", f"{merge_base}...{head}", "--function-context"], cwd)
     files = parse_diff(diff_text)
@@ -1004,7 +1027,17 @@ def build_context(
         "notes": build_notes(files),
         "ranges": ranges,
         "history": build_history(merge_base, manifest, cwd),
+        "commit_messages": build_commit_messages(merge_base, source_head or head, cwd),
     }
+    repo = infer_repository(cwd)
+    if repo is not None:
+        context["repository"] = repo
+    if base_sha is not None:
+        context["base_sha"] = base_sha
+    if base_ref is not None and base_sha is not None:
+        context["base_ref"] = base_ref
+    if target is not None:
+        context["target"] = target
     if prior_head is not None:
         context["delta"] = build_delta(head, prior_head, base_ref, ranges, cwd)
     return context
@@ -1087,15 +1120,47 @@ def emit_bounded(
     budget: int,
     store_path: str,
     hint: str,
+    greedy: bool = False,
 ) -> tuple[dict[str, Any], int]:
     """Print `chunks` of `section` if they fit `budget`, marking them consumed.
 
-    Returns the rendered section and the budget left. When they do not fit,
-    the section is withheld and nothing is marked.
+    When `greedy` is False (legacy mode), either all chunks fit or the section is
+    withheld. When `greedy` is True (--base bootstrap), files whose chunks fit
+    are printed and marked consumed while remaining files stay missing in chunks.
     """
     context = store["context"]
     size = sum(chunk["bytes"] for chunk in chunks)
     if size > budget:
+        if greedy:
+            section_bytes = section_text(context, section).encode("utf-8")
+            by_path: list[tuple[str, list[dict[str, Any]]]] = []
+            for chunk in chunks:
+                if not by_path or by_path[-1][0] != chunk["path"]:
+                    by_path.append((chunk["path"], [chunk]))
+                else:
+                    by_path[-1][1].append(chunk)
+            fitted: list[dict[str, Any]] = []
+            skipped = 0
+            remaining = budget
+            for _path, pchunks in by_path:
+                psize = sum(c["bytes"] for c in pchunks)
+                if psize <= remaining:
+                    fitted.extend(pchunks)
+                    remaining -= psize
+                else:
+                    skipped += len(pchunks)
+            if fitted:
+                text = "".join(chunk_text(section_bytes, chunk) for chunk in fitted)
+                for chunk in fitted:
+                    chunk["consumed"] = True
+                paths = {chunk["path"] for chunk in fitted}
+                notes_src = context["notes"] if section == "diff" else context["delta"]["notes"]
+                notes = list(notes_for(notes_src, paths))
+                notes.append(
+                    f"note: {skipped} chunk(s) exceeded the {budget}-byte bound; read missing chunks with: "
+                    f"python3 scripts/review_context.py --from {store_path}{hint} --path <path> --chunk <k>"
+                )
+                return diff_section(section, text, notes), remaining
         message = (
             f"withheld: {size} bytes of {section} across {len(chunks)} chunks exceed the "
             f"{budget}-byte bound left in this call (--chunk-bytes {store['chunk_bytes']}); "
@@ -1143,6 +1208,19 @@ def small_sections(context: dict[str, Any]) -> list[dict[str, Any]]:
     ]
     if "snapshot" in context:
         sections.insert(0, snapshot_section(context["snapshot"]))
+    if "base_sha" in context:
+        id_fields = {k: context[k] for k in ("target", "base_ref", "base_sha", "merge_base", "head", "repository") if k in context}
+        commits_text = context.get("commit_messages", "").rstrip("\n")
+        sections.insert(0, {
+            "name": "commits",
+            "json": context.get("commit_messages", ""),
+            "markdown": fenced("commits", commits_text.splitlines() if commits_text else ["(none)"]),
+        })
+        sections.insert(0, {
+            "name": "identity",
+            "json": id_fields,
+            "markdown": fenced("identity", [f"{k}: {v}" for k, v in id_fields.items()]),
+        })
     delta = context.get("delta")
     if delta is not None:
         sections.extend(
@@ -1196,6 +1274,10 @@ def live_view(
     sections: list[dict[str, Any]] = [small["manifest"]]
     if "snapshot" in small:
         sections.insert(0, small["snapshot"])
+    if "commits" in small:
+        sections.insert(0, small["commits"])
+    if "identity" in small:
+        sections.insert(0, small["identity"])
     diffs: dict[str, dict[str, Any]] = {}
     chosen_blocks: dict[str, list[dict[str, Any]]] = {}
     selected_paths: Optional[list[str]] = None
@@ -1214,6 +1296,7 @@ def live_view(
             chosen_blocks[section] = [block for block in blocks if block["path"] in paths]
         else:
             chosen_blocks[section] = blocks
+    bootstrap = "base_sha" in context and not as_json
     if store is None:
         for section, chosen in chosen_blocks.items():
             notes_source = context["notes"] if section == "diff" else context["delta"]["notes"]
@@ -1226,7 +1309,9 @@ def live_view(
         # whole output then blows past would be marked consumed after the
         # harness truncated it, which is the state the inventory exists to rule
         # out. What the rest of the call costs is what the diff cannot have.
-        rest = [*sections, small["ranges"], small["history"]]
+        rest = [*sections]
+        if not bootstrap:
+            rest += [small["ranges"], small["history"]]
         if context.get("delta") is not None:
             rest += [small["delta-conditions"], small["delta-manifest"], small["delta-overlap"]]
         rest.append(chunks_section(chunks, context_sections(context), selected_paths))
@@ -1236,11 +1321,12 @@ def live_view(
             section_chunks = [c for c in chunks if c["section"] == section and c["path"] in wanted]
             hint = "" if section == "diff" else f" --section {section}"
             diffs[section], budget = emit_bounded(
-                store, section, section_chunks, budget, store_path, hint
+                store, section, section_chunks, budget, store_path, hint, greedy=bootstrap
             )
     sections.append(diffs["diff"])
-    sections.append(small["ranges"])
-    sections.append(small["history"])
+    if not bootstrap:
+        sections.append(small["ranges"])
+        sections.append(small["history"])
     if context.get("delta") is not None:
         sections.append(small["delta-conditions"])
         sections.append(small["delta-manifest"])
@@ -1979,17 +2065,11 @@ def main() -> int:
         "pre-merge-base history for one target's changes. With --store, "
         "persist the complete context privately and bound each call's diff output; "
         "with --from, read bounded chunks back from that store without touching git.",
-        epilog="Selection and recovery: --path P (repeatable, literal, use --path=P for a "
-        "leading dash) limits the diff and delta-diff output; --store FILE writes the "
-        "complete context and prints at most --chunk-bytes of diff per call; "
-        "--from FILE [--section diff|delta-diff] --path P [--chunk K] prints one path or "
-        "one chunk from the store and marks it consumed in the `## chunks` inventory. "
-        "Exit 2 names an unknown path, an out-of-range chunk, or an unreadable store.",
     )
-    parser.add_argument("--merge-base", help="the pinned merge-base SHA")
-    parser.add_argument("--head", help="the pinned head SHA")
+    parser.add_argument("--base", help="base ref or SHA; resolves base_sha and merge-base with --head in one call")
+    parser.add_argument("--merge-base", help="the pinned merge-base SHA or ref")
+    parser.add_argument("--head", help="the pinned head SHA or ref")
     parser.add_argument("--worktree", action="store_true", help="snapshot working files before building context")
-    parser.add_argument("--parent", help="prior worktree snapshot; chain only while source HEAD is unchanged")
     parser.add_argument(
         "--prior-head",
         help="the head the earlier review pinned; adds the delta sections",
@@ -2047,26 +2127,26 @@ def main() -> int:
 
     if arguments.self_test:
         if (
-            arguments.merge_base or arguments.head or arguments.prior_head or arguments.base_ref
+            arguments.base or arguments.merge_base or arguments.head or arguments.prior_head or arguments.base_ref
             or arguments.path or arguments.store or arguments.store_from or arguments.chunk
-            or arguments.chunk_bytes is not None or arguments.worktree or arguments.parent
+            or arguments.chunk_bytes is not None or arguments.worktree
         ):
             parser.error("--self-test takes no other arguments")
         return self_test()
     if arguments.chunk_bytes is not None and arguments.chunk_bytes < 1:
         parser.error("--chunk-bytes must be at least 1")
-    if arguments.parent and not arguments.worktree:
-        parser.error("--parent requires --worktree")
     if arguments.worktree and (arguments.head or arguments.store_from):
         parser.error("--worktree cannot be combined with --head or --from")
+    if arguments.base and arguments.merge_base:
+        parser.error("--base cannot be combined with --merge-base")
     if arguments.chunk is not None and (len(arguments.path) != 1 or not arguments.store_from):
         parser.error("--chunk requires exactly one --path and --from")
     if arguments.store_from:
         if (
-            arguments.merge_base or arguments.head or arguments.prior_head or arguments.base_ref
+            arguments.base or arguments.merge_base or arguments.head or arguments.prior_head or arguments.base_ref
             or arguments.store
         ):
-            parser.error("--from cannot be combined with --merge-base, --head, --prior-head, --base-ref, or --store")
+            parser.error("--from cannot be combined with --base, --merge-base, --head, --prior-head, --base-ref, or --store")
         if arguments.chunk_bytes is not None:
             parser.error(
                 "--chunk-bytes cannot be combined with --from: the bound and the chunk "
@@ -2074,8 +2154,8 @@ def main() -> int:
                 "a rebuild with --store --chunk-bytes N"
             )
     else:
-        if not arguments.worktree and (not arguments.merge_base or not arguments.head):
-            parser.error("--merge-base and --head are both required")
+        if not arguments.worktree and (not (arguments.merge_base or arguments.base) or not arguments.head):
+            parser.error("--merge-base (or --base) and --head are both required")
         if arguments.base_ref and not arguments.prior_head:
             parser.error("--base-ref is only used with --prior-head")
         if arguments.section != "diff":
@@ -2097,17 +2177,33 @@ def main() -> int:
                 write_store(arguments.store_from, store)
             sys.stdout.write(render_view(view, arguments.json))
             return 0
-        snapshot = snapshot_worktree(arguments.parent) if arguments.worktree else None
+        snapshot = snapshot_worktree() if arguments.worktree else None
+        raw_base, raw_head = arguments.base, arguments.head
+        base_sha: Optional[str] = None
+        target: Optional[str] = None
         if snapshot is not None:
             arguments.head = snapshot["head"]
-            arguments.merge_base = run_git([
-                "merge-base", arguments.merge_base or snapshot["source_head"], arguments.head
-            ]).strip()
+            if raw_base:
+                base_sha = resolve_commit(raw_base)
+                arguments.merge_base = run_git(["merge-base", base_sha, snapshot["source_head"]]).strip()
+            else:
+                arguments.merge_base = run_git([
+                    "merge-base", arguments.merge_base or snapshot["source_head"], arguments.head
+                ]).strip()
+        elif raw_base:
+            base_sha = resolve_commit(raw_base)
+            head_sha = resolve_commit(raw_head)
+            arguments.merge_base = run_git(["merge-base", base_sha, head_sha]).strip()
+            arguments.head = head_sha
+            target = f"{raw_base}...{raw_head}"
         context = build_context(
             arguments.merge_base,
             arguments.head,
             prior_head=arguments.prior_head,
-            base_ref=arguments.base_ref,
+            base_ref=arguments.base_ref or raw_base,
+            base_sha=base_sha,
+            target=target,
+            source_head=snapshot["source_head"] if snapshot is not None else None,
         )
         if snapshot is not None:
             context["snapshot"] = snapshot
@@ -2119,9 +2215,10 @@ def main() -> int:
             return 0
         store = None
         if arguments.store:
+            default_bound = BOOTSTRAP_CHUNK_BYTES if raw_base else DEFAULT_CHUNK_BYTES
             store = make_store(
                 context,
-                DEFAULT_CHUNK_BYTES if arguments.chunk_bytes is None else arguments.chunk_bytes,
+                default_bound if arguments.chunk_bytes is None else arguments.chunk_bytes,
             )
             write_store(arguments.store, store)
         view = live_view(context, arguments.path, store, arguments.store, arguments.json)

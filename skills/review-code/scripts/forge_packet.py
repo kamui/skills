@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch a pull request's forge inputs and normalize them into one persisted review packet.
 
-`references/targets.md`, read at `SKILL.md` step 1 for a pull request, runs
+`references/pull-request.md`, read at `SKILL.md` step 1 for a pull request, runs
 `fetch`, which fetches the pull request, its closing issues with their
 comments, its reviews, review threads, and comments, and each explicitly
 referenced non-closing issue with `gh api graphql`, saving every response to a

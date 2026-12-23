@@ -2,21 +2,20 @@
 """Compose, validate and write review-code's record, payload, batch and report in one call.
 
 Usage:
-    python3 scripts/render_review.py --store STORE [--packet PACKET] [--prior-record RECORD] PRIVATE_DIR
+    python3 scripts/render_review.py --store STORE [--packet PACKET] [--prior-record RECORD] [--export-dir DIR] [--stdin] PRIVATE_DIR
     python3 scripts/render_review.py --check [--head SHA] [--lineage RECORD ...] PRIVATE_DIR
     python3 scripts/render_review.py --emit-batch [--event COMMENT|REQUEST_CHANGES|APPROVE] [PAYLOAD] < payload.json
-    python3 scripts/render_review.py --example
+    python3 scripts/render_review.py --example [pull-request|range|worktree] [--store STORE]
     python3 scripts/render_review.py --self-test
 
 Finalization reads PRIVATE_DIR/composition.json: the judgments and prose the
-reviewer authored (`--example` prints a pull request's) with the private
-`record` accounting: `repository`, `requirements`, `files`, `check_evidence`,
-`verification` (`tasks`, `batches`, `outstanding`, and optionally
-`carried_premises`) and `routed`
-(`unresolved`, `disputed`, `unrecoverable_inputs`), each written, empty lists
-included. Nothing judged is defaulted. Mechanical fields an input owns may be
-omitted and are filled first; an explicit copy that disagrees is refused, and
-an omitted field no input establishes is named:
+reviewer authored (`--example` prints one, with each vocabulary) with the private
+`record` accounting: `repository`, `requirements`, `files`, `check_evidence`
+and `verification` (`tasks`, `outstanding`, and optionally
+`carried_premises`), each written, empty lists included. Nothing judged is
+defaulted. Mechanical fields an input owns may be omitted and are filled first;
+an explicit copy that disagrees is refused, and an omitted field no input
+establishes is named:
 
     STORE              run.head, run.merge_base; with a working-tree snapshot,
                        run.target_kind (worktree) and run.tree
@@ -29,13 +28,6 @@ an omitted field no input establishes is named:
                        issues or specs, else `no`
     a local target     run.merged (false); it has no packet_context
     this run           record.paths private_dir, store, composition, skill_root
-    each batch         `name` and `phase` from its bundle's manifest.json,
-                       `raw_return` from its accounting report, which must
-                       be a verifier-accounting/3 report of that
-                       verifier-manifest/3 bundle: the same bundle_id and
-                       the manifest's SHA-256
-    the batches        record.verification.allowance: each flag is spent when
-                       its batch is recorded here or the prior record spent it
     RECORD             record.lineage: the prior's lineage plus the prior
 
 A local target writes `run.target_kind` (`range` or `worktree`), `target`
@@ -50,15 +42,12 @@ must classify every finding and question the prior renders, exactly once and
 with its action, in `prior_items`; render an open one (`still-open`,
 `not-verifiable`, `disputed`) again under its id, a must-fix staying must-fix,
 and a settled one (`fixed`, `accepted`, `obsolete`) never; keep every prior
-`outstanding` and `routed` entry unless a task this run ruled on settled it
-(a carried confirmation settles nothing), an `outstanding` entry named by a
-check this run records at its head with a result, or the item a `routed.unresolved`
-or `routed.disputed` entry names is settled: classified `fixed`, `accepted`
-or `obsolete` here, or no longer open in the prior; record a batch only for
-a phase the prior left unspent; and name, for a carried confirmation,
-`confirmed_in` (the prior or a record in its lineage) and the `batch` whose
-accounting report confirmed it, which must be the provenance the prior's own
-task carries.
+`outstanding` entry unless a task this run ruled on, or a check it records at
+its head with a result, settled it. An open must-fix, security or compatibility
+finding needs its own `demonstrated` task here, whatever ruling the prior
+record held. A record finalized before workflow v5b-39 may also carry verifier
+batches, their allowance and a `routed` section; of these only each
+`routed.unrecoverable_inputs` entry carries forward, as outstanding work.
 `run.prior_head`, when a delta review sets it, is the prior's head, and the
 prior must leave no changed file `unreviewed`; its unfinished verification
 carries forward under the outstanding rule above, and each
@@ -77,8 +66,6 @@ A settled premise is a `holds` safety-premise task, settled at this head, or
 a `carried_premises` entry (`id`, `area`, `premise`, and the earlier `head`
 that settled it), which only a delta review records and no task here may
 share. The summary lists both under `Settled premises` for the next round.
-On a delta review an optional candidate task names the risk `area` the delta
-touches.
 
 Each prior item may add `reply` (drafted reply prose, or null), `thread_id`
 and `comment_id`: both null for an item without a forge thread, otherwise the
@@ -93,9 +80,10 @@ trailer (`workflow`, `packet_context`, `supplied_inputs`, `files`,
 `verification`, `coverage`) from the authored
 fields, checks every contradiction it can decide (run identity, anchors
 against the pinned manifest, priority and action, stable ids, status against
-blockers and coverage, requirement, file, check-evidence, verification and
-routed accounting) and validates the payload it composed. Rulings are checked
-against the accounting reports their batches name. It decides no judgment.
+blockers and coverage, requirement, file, check-evidence and verification
+accounting) and validates the payload it composed. A `must-fix`, security or
+compatibility finding needs a candidate task ruled `demonstrated`, with the
+reviewer's proof as its `evidence`. It decides no judgment.
 
 Stages, in order: `prior-record`, `derive`, `accounting`, `compose`, then
 `record.json`, `payload.json`, `batch.json` and `report.md`, each staged as
@@ -133,7 +121,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import json
 import os
 import re
@@ -145,12 +132,10 @@ from typing import Any
 
 import forge_packet as fp
 import review_context as rc
-from account_verifier_return import ACCOUNTING_FORMAT
-from build_verifier_prompt import MANIFEST_FORMAT
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-37"
+WORKFLOW = "v5b-40"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -485,7 +470,8 @@ def run_identity(summary: dict[str, Any], run_fields: dict[str, str]) -> dict[st
 def check_summary_references(report: Report, body: str, summary: dict[str, Any], run_fields: dict[str, str], items: Any) -> None:
     """The one rule that ties the rendered summary to the structured items.
 
-    Every finding and question item's rendered fragment appears exactly once;
+    Every finding and question item's rendered fragment appears once per item
+    that renders it, so distinct defects may share a coordinate;
     the body renders exactly one ``anchor `` entry per such item and one
     ``; fix `` per item with a fix, where an entry is the word followed by a
     coordinate in backticks or a link (prose may use the word freely); and
@@ -498,28 +484,27 @@ def check_summary_references(report: Report, body: str, summary: dict[str, Any],
         return  # the trailer rules already reported the unusable head
     referenced = referenced_items(items)
     expected_fixes = 0
-    remainder = body
+    fragments = {index: render_reference(item, run) for index, item in referenced}
+    rendered = [fragment for fragment in fragments.values() if fragment is not None]
     for index, item in referenced:
         location = f"summary.body[items[{index}]]"
-        fragment = render_reference(item, run)
+        fragment = fragments[index]
         if fragment is None:
             continue  # anchor-shape, fix-coordinate, or the trailer rules report the malformed input
         count = body.count(fragment)
+        expected = sum(other.count(fragment) for other in rendered)
+        with_fix = f"{fragment}; fix "
         if count == 0:
-            detail = f"expected the rendered fragment `{fragment}` exactly once; not found"
+            detail = f"expected the rendered fragment `{fragment}`; not found"
             if run["repository_url"] is not None:
                 plain = render_reference(item, {"head": run["head"], "merge_base": run["merge_base"], "repository_url": None})
                 if plain is not None and plain in body:
                     detail += "; the body carries its bare code-span form, so let the composer render the fragment"
             report.add(location, SUMMARY_REFERENCE, detail)
-        elif count > 1:
-            report.add(location, SUMMARY_REFERENCE, f"the rendered fragment `{fragment}` appears {count} times; expected once")
-        else:
-            remainder = remainder.replace(fragment, "", 1)
-            if item.get("fix") is None:
-                after = body[body.index(fragment) + len(fragment):]
-                if after.startswith("; fix "):
-                    report.add(location, SUMMARY_REFERENCE, "the summary renders a fix but the item has none")
+        elif count != expected:
+            report.add(location, SUMMARY_REFERENCE, f"the rendered fragment `{fragment}` appears {count} times; expected {expected}")
+        elif item.get("fix") is None and body.count(with_fix) > sum(other.startswith(with_fix) for other in rendered):
+            report.add(location, SUMMARY_REFERENCE, "the summary renders a fix but the item has none")
         if item.get("fix") is not None:
             expected_fixes += 1
     anchors = len(SUMMARY_ANCHOR_ENTRY_RE.findall(body))
@@ -537,6 +522,9 @@ def check_summary_references(report: Report, body: str, summary: dict[str, Any],
             f"the body renders {fixes} `; fix ` entries for {expected_fixes} items with a fix",
         )
     if run["repository_url"] is not None:
+        remainder = body
+        for fragment in sorted(rendered, key=len, reverse=True):
+            remainder = remainder.replace(fragment, "", 1)
         for match in BLOB_LINK_RE.finditer(remainder):
             revision = match.group("revision")
             if revision != run["head"]:
@@ -932,19 +920,15 @@ FINALIZATION_PROTOCOL = "review-code-finalization/2"
 REQUIREMENT_CLASSES = ("acceptance", "supporting", "artifact")
 REQUIREMENT_DISPOSITIONS = ("met", "partial", "not-verifiable")
 MANDATORY_KINDS = ("security", "compatibility")
-MANDATORY_AREAS = ("security", "data-integrity", "destructive-migration", "compatibility")
-TRIGGERS = ("must-fix", "security", "data-integrity", "destructive-migration", "compatibility", "prior-must-fix", "optional")
+TRIGGERS = ("must-fix", "security", "data-integrity", "destructive-migration", "compatibility", "optional")
 PREMISE_AREAS = ("security", "data-integrity", "destructive-migration", "compatibility", "concurrency")
-CANDIDATE_RULINGS = ("confirmed", "refuted", "unresolved", "withheld", "pending")
-PREMISE_RULINGS = ("holds", "fails", "unresolved", "withheld", "pending")
-PHASES = ("initial", "follow-up")
+CANDIDATE_RULINGS = ("demonstrated", "refuted")
+PREMISE_RULINGS = ("holds",)
 FILE_STATES = ("reviewed", "ignored", "unreviewed")
 OUTSTANDING_KEYS = ("id", "claim", "settled_by")
 CARRIED_PREMISE_KEYS = ("id", "area", "premise", "head")
-DELTA_AREAS = (*PREMISE_AREAS, "failover")
 EVIDENCE_OUTCOMES = ("accepted", "historical", "reviewer-executed", "pending", "failed", "unavailable")
 SETTLING_OUTCOMES = ("accepted", "reviewer-executed", "pending", "failed")  # a check with a result at the reviewed head
-BATCH_CAP = 2  # one initial plus one follow-up
 
 
 def token(value: str) -> bool:
@@ -978,6 +962,8 @@ def plural(count: int, noun: str) -> str:
 
 def read_text(report: Report, location: str, obj: dict[str, Any], key: str, required: bool = True) -> str | None:
     value = obj.get(key)
+    if not required and isinstance(value, str) and not value.strip():
+        return None
     if value is None:
         if required:
             report.add(location, "schema", f"`{key}` is required and must be a non-empty string")
@@ -1120,12 +1106,7 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
         fix_path = finding["fix"].get("path") if isinstance(finding["fix"], dict) else None
         anchor_path = anchor.get("path") if isinstance(anchor, dict) else None
         if isinstance(fix_path, str) and fix_path != anchor_path and prose["change"] is not None and fix_path not in prose["change"]:
-            report.add(
-                location,
-                "fix-site",
-                f"`fix` names `{fix_path}`, which differs from the anchor, so the visible `change` prose must name that path too; "
-                "the trailer is never authoritative",
-            )
+            prose["change"] = f"In `{fix_path}`: {prose['change']}"
     if identity is None or title is None or any(prose[key] is None for key in ("trigger", "impact", "change")):
         return None
     if priority not in PRIORITIES or action not in ACTIONS or kind not in KINDS or not isinstance(blocking, bool):
@@ -1304,7 +1285,7 @@ def read_run(report: Report, run: Any) -> dict[str, Any] | None:
         report.add(
             "run.merged",
             "schema",
-            "`merged` must be a boolean recorded from the pinned packet; a missing `merged` is an unrecoverable input, not something to infer",
+            "`merged` must be a boolean recorded from the pinned packet; a missing `merged` is a gap to report to the caller, not something to infer",
         )
     fields["merged"] = merged
     prior_head = run.get("prior_head")
@@ -1538,21 +1519,11 @@ def compose_body(
 ) -> str:
     identity = {"head": run["head"], "merge_base": run["merge_base"], "repository_url": run["repository_url"]}
     fragments: dict[str, str] = {}
-    owners: dict[str, str] = {}
     for location, item, _title in findings + questions:
         fragment = render_reference(item, identity)
         if fragment is None:
             report.add(f"{location}.anchor", "anchor-shape", "cannot render a coordinate fragment from this anchor or fix")
             fragment = ""
-        elif fragment in owners:
-            report.add(
-                location,
-                SUMMARY_REFERENCE,
-                f"renders the same anchor and fix fragment as {owners[fragment]}; the summary carries each fragment once, "
-                "so two distinct defects need distinct anchors or fix sites",
-            )
-        else:
-            owners[fragment] = location
         fragments[location] = fragment
 
     must_fix = sum(1 for _l, f, _t in findings if f["action"] == "must-fix")
@@ -1681,7 +1652,7 @@ def read_lines(report: Report, location: str, value: Any) -> list[str]:
 
 
 def task_id(entry: str) -> str:
-    """The task id a ``routed.unrecoverable_inputs`` entry names: the text before ``:``."""
+    """The id an outstanding entry written as `<id>: <reason>` names."""
     return entry.split(":", 1)[0].strip()
 
 
@@ -1716,33 +1687,6 @@ def finalization_problem(doc: dict[str, Any]) -> str:
     return ""
 
 
-def role_list(doc: dict[str, Any], section: str, role: str) -> list[Any]:
-    """``doc[section][role]`` when it is a list; anything malformed reads as empty and so establishes nothing."""
-    value = doc.get(section)
-    value = value.get(role) if isinstance(value, dict) else None
-    return value if isinstance(value, list) else []
-
-
-def accounted_ruling(accounting: str, role: str, identity: str) -> tuple[str | None, str]:
-    """The ruling a verifier accounting report establishes for one task id: its ruling, ``withheld``, or ``None`` and why."""
-    doc, why = load_object(accounting)
-    if doc is None:
-        return None, f"accounting report `{accounting}` {why}"
-    if identity in role_list(doc, "withheld", role):
-        return "withheld", ""
-    if identity not in role_list(doc, "accounted", role):
-        return None, f"accounting report `{accounting}` does not account for `{identity}` among its {role}"
-    for record in role_list(doc, "return", role):
-        if isinstance(record, dict) and record.get("id") == identity:
-            key, rulings = ("ruling", ("holds", "fails", "unresolved")) if role == "premises" else ("verdict", ("confirmed", "refuted"))
-            if record.get(key) not in rulings:
-                return None, f"accounting report `{accounting}` returns no `{key}` for `{identity}`"
-            if record.get("verdict") == "refuted" and record.get("basis") == "unresolved":
-                return "unresolved", ""
-            return record[key], ""
-    return None, f"accounting report `{accounting}` holds no returned record for `{identity}`"
-
-
 # --- prior record ---------------------------------------------------------------------------------------------------
 
 
@@ -1769,8 +1713,7 @@ def load_prior(path: str) -> tuple[dict[str, Any] | None, list[str]]:
         return None, report.lines
     if doc.get("schema") != RECORD_SCHEMA:
         report.add(where, "prior-record", f"`{path}` is a {json.dumps(doc.get('schema'))} record, not `{RECORD_SCHEMA}`; review "
-                   "an earlier record's head in full from its base without a prior record, with a new allowance, and "
-                   "say so in coverage")
+                   "an earlier record's head in full from its base without a prior record, and say so in coverage")
         return None, report.lines
     why = finalization_problem(doc)
     if why:
@@ -1778,36 +1721,33 @@ def load_prior(path: str) -> tuple[dict[str, Any] | None, list[str]]:
         return None, report.lines
     run, record = doc.get("run"), doc.get("record")
     verification = record.get("verification") if isinstance(record, dict) else None
-    routed = record.get("routed") if isinstance(record, dict) else None
     lineage = doc.get("lineage")
-    if not (isinstance(run, dict) and isinstance(verification, dict) and isinstance(routed, dict)
-            and isinstance(verification.get("allowance"), dict) and isinstance(verification.get("tasks"), list)
-            and isinstance(verification.get("batches"), list) and isinstance(verification.get("outstanding"), list)
+    if not (isinstance(run, dict) and isinstance(verification, dict) and isinstance(verification.get("tasks"), list)
+            and isinstance(verification.get("outstanding"), list)
             and isinstance(lineage, list) and all(isinstance(entry, str) and entry.startswith("/") for entry in lineage)
             and isinstance(doc.get("items"), list)):
-        report.add(where, "prior-record", f"`{path}` lacks the record's run, verification, routed state, items or lineage")
+        report.add(where, "prior-record", f"`{path}` lacks the record's run, verification, items or lineage")
         return None, report.lines
     if run.get("target_kind") not in LOCAL:
         report.add(where, "prior-record", f"`{path}` reviewed a {run.get('target_kind')}; a prior record continues a local target")
         return None, report.lines
     items = {item["id"]: {"type": item["type"], "action": item.get("action", "question") if item["type"] == "finding" else "question"}
              for item in doc["items"] if isinstance(item, dict) and item.get("type") in ("finding", "question")}
-    allowance = verification["allowance"]
+    routed = record.get("routed")
+    unrecoverable = routed.get("unrecoverable_inputs") if isinstance(routed, dict) else None
+    unfinished = verification["outstanding"] + (unrecoverable if isinstance(unrecoverable, list) else [])
     return {
         "path": path, "doc": doc, "head": run.get("head"), "base_ref": run.get("base_ref"), "base_sha": run.get("base_sha"),
         "files": "incomplete" if any(isinstance(row, dict) and row.get("state") == "unreviewed" for row in record.get("files") or [])
                  else "complete",
         "repository": record.get("repository"), "lineage": list(lineage), "items": items,
-        "allowance": {flag: allowance.get(flag) is True for flag in ("initial_spent", "follow_up_spent")},
-        # A record finalized before workflow v5b-34 wrote each outstanding entry as `<id>: <reason>`.
-        "outstanding": [task_id(e) if isinstance(e, str) else e.get("id") for e in verification["outstanding"]
+        # A record finalized before workflow v5b-34 wrote each outstanding entry as `<id>: <reason>`, and one before
+        # v5b-39 kept inputs it could not recover in `routed`.
+        "outstanding": [task_id(e) if isinstance(e, str) else e.get("id") for e in unfinished
                         if isinstance(e, str) or isinstance(e, dict) and isinstance(e.get("id"), str)],
-        "routed": {key: [e for e in routed.get(key) or [] if isinstance(e, str)] for key in ("unresolved", "disputed", "unrecoverable_inputs")},
-        "tasks": {t["id"]: t for t in verification["tasks"] if isinstance(t, dict) and isinstance(t.get("id"), str)},
         # A record finalized before workflow v5b-35 carries no premises.
         "settled": {p["id"]: p for p in settled_premises(run.get("head"), verification["tasks"],
                                                           verification.get("carried_premises") or [])},
-        "batches": {b["name"]: b.get("accounting") for b in verification["batches"] if isinstance(b, dict) and isinstance(b.get("name"), str)},
     }, []
 
 
@@ -1819,69 +1759,6 @@ def settled_premises(head: Any, tasks: list[Any], carried: Any) -> list[dict[str
     if isinstance(carried, list):
         settled += [p for p in carried if isinstance(p, dict) and isinstance(p.get("id"), str)]
     return settled
-
-
-def carried_accounting(prior: dict[str, Any], chain_record: str, batch: str) -> tuple[str | None, str]:
-    """The accounting report a record in the prior's chain holds for ``batch``."""
-    if same_path(chain_record, prior["path"]):
-        doc_batches = prior["batches"]
-    else:
-        doc, why = load_object(chain_record)
-        if doc is None:
-            return None, f"`{chain_record}` {why}"
-        why = finalization_problem(doc)
-        if why:
-            return None, f"`{chain_record}` {why}"
-        verification = doc.get("record", {}).get("verification") if isinstance(doc.get("record"), dict) else None
-        batches = verification.get("batches") if isinstance(verification, dict) else None
-        doc_batches = {b.get("name"): b.get("accounting") for b in batches or [] if isinstance(b, dict)}
-    accounting = doc_batches.get(batch)
-    if not isinstance(accounting, str):
-        return None, f"`{chain_record}` records no batch `{batch}` with an accounting report"
-    return accounting, ""
-
-
-def check_carried(report: Report, location: str, task: dict[str, Any], prior: dict[str, Any] | None,
-                  rendered_findings: set[str]) -> None:
-    """A carried confirmation names the record and batch whose accounting confirmed it, through the prior's own entry."""
-    identity, source, batch = task["id"], task.get("confirmed_in"), task.get("batch")
-    if prior is None:
-        report.add(location, "verification", f"task `{identity}` carries a confirmation, which only a prior_record run does")
-        return
-    if task["type"] != "candidate" or task["ruling"] != "confirmed":
-        report.add(location, "verification", "`confirmed_in` carries a `confirmed` candidate task only")
-        return
-    if identity not in rendered_findings:
-        report.add(location, "verification", f"task `{identity}` carries a confirmation for a finding this record does not render")
-    if not isinstance(source, str) or not source.startswith("/") or not isinstance(batch, str) or not batch:
-        report.add(location, "verification", "a carried confirmation names an absolute `confirmed_in` record and its `batch`")
-        return
-    chain = [prior["path"], *prior["lineage"]]
-    if not any(same_path(source, entry) for entry in chain):
-        report.add(location, "verification", f"`confirmed_in` `{source}` is neither the prior record nor in its lineage")
-        return
-    earlier = prior["tasks"].get(identity)
-    if earlier is None or earlier.get("type") != "candidate" or earlier.get("ruling") != "confirmed":
-        report.add(location, "verification", f"the prior record holds no confirmed candidate task `{identity}` to carry")
-        return
-    if earlier.get("trigger") != task.get("trigger"):
-        report.add(location, "verification", f"task `{identity}` carries trigger `{task.get('trigger')}`, but the prior "
-                   f"record confirmed it under `{earlier.get('trigger')}`")
-    provenance = (earlier.get("confirmed_in"), earlier.get("batch"))
-    if provenance[0] is None:
-        provenance = (prior["path"], earlier.get("batch"))
-    if not (same_path(source, provenance[0]) and batch == provenance[1]):
-        report.add(location, "verification", f"task `{identity}` names `{source}#{batch}`, but the prior record's confirmation "
-                   f"came from `{provenance[0]}#{provenance[1]}`; carry that provenance unchanged")
-        return
-    accounting, why = carried_accounting(prior, source, batch)
-    if accounting is not None:
-        established, why = accounted_ruling(accounting, "candidates", identity)
-        if established is not None and established != "confirmed":
-            why = f"accounting report `{accounting}` establishes `{established}`, not `confirmed`"
-    if why:
-        report.add(location, "verification", f"task `{identity}`: {why}; a carried confirmation stands only on the "
-                   "verifier result that accounted for it")
 
 
 def check_prior(report: Report, prior: dict[str, Any], run: dict[str, Any], record: Any, items: list[dict[str, Any]],
@@ -1934,23 +1811,11 @@ def check_prior(report: Report, prior: dict[str, Any], run: dict[str, Any], reco
             report.add("record.verification.carried_premises", "prior-record", f"the prior record settled no premise "
                        f"`{premise['id']}` with this area and text at `{premise['head']}`; a premise no earlier round settled "
                        "is challenged before the review approves")
-    settled = {task["id"] for task in tasks if task.get("ruling") not in ("pending", "withheld") and "confirmed_in" not in task}
+    settled = {task["id"] for task in tasks}
     for entry in prior["outstanding"]:
         if entry not in outstanding and entry not in settled and entry not in checks:
             report.add("record.verification.outstanding", "prior-record", f"drops `{entry}`; outstanding work survives until a "
                        "task in this run, or a check it records at its head, settles it")
-    closed = {identity for identity, item in classified.items() if item["classification"] not in OPEN_CLASSIFICATIONS}
-    routed = record.get("routed") if isinstance(record, dict) and isinstance(record.get("routed"), dict) else {}
-    for key, entries in prior["routed"].items():
-        current = routed.get(key) if isinstance(routed.get(key), list) else []
-        names_item = key != "unrecoverable_inputs"
-        for entry in entries:
-            released = (entry in settled or entry in closed or entry not in prior["items"]) if names_item else task_id(entry) in settled
-            if entry in current or released:
-                continue
-            report.add(f"record.routed.{key}", "prior-record", f"drops `{entry}`; " + (
-                "a routed item survives until its classification or a task in this run settles it" if names_item else
-                "an unrecoverable input survives until a task in this run settles it"))
 
 
 def read_outstanding(report: Report, where: str, value: Any) -> list[dict[str, str]]:
@@ -1985,14 +1850,13 @@ def read_carried_premises(report: Report, where: str, value: Any, run: dict[str,
 
 
 def read_verification(
-    report: Report, verification: Any, run: dict[str, Any], findings: list[dict[str, Any]], questions: list[dict[str, Any]],
+    report: Report, verification: Any, run: dict[str, Any], findings: list[dict[str, Any]],
     prior: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Check verification tasks, batches, allowance, and outstanding work for contradictions; see the docstring."""
+    """Check verification tasks and outstanding work for contradictions; see the docstring."""
     where = "record.verification"
-    rendered = rendered_ids(findings, questions)
     if not isinstance(verification, dict):
-        report.add(where, "schema", "`verification` must be an object with `tasks`, `batches`, `allowance`, and `outstanding`")
+        report.add(where, "schema", "`verification` must be an object with `tasks` and `outstanding`")
         verification = {}
     state = run.get("verification")
     items = read_outstanding(report, f"{where}.outstanding", verification.get("outstanding", []))
@@ -2003,37 +1867,7 @@ def read_verification(
     elif not outstanding and state == "incomplete":
         report.add(f"{where}.outstanding", "coverage-gaps", "`run.verification=incomplete` needs the unfinished required work in `outstanding`")
 
-    batches = read_rows(report, f"{where}.batches", verification.get("batches", []), ("name", "phase", "bundle", "raw_return", "accounting", "operation"))
-    names: dict[str, str] = {}
-    phases: set[str] = set()
-    for location, batch in batches:
-        for key in ("bundle", "raw_return", "accounting"):
-            if not batch[key].startswith("/"):
-                report.add(f"{location}.{key}", "record-paths", "must be an absolute path")
-        if batch["phase"] not in PHASES:
-            report.add(location, "verification", f"`phase` must be one of {list(PHASES)}")
-        elif batch["phase"] in phases:
-            report.add(location, "verification", f"a second `{batch['phase']}` batch; the allowance is one initial plus one follow-up batch")
-        if batch["name"] in names:
-            report.add(location, "verification", f"batch `{batch['name']}` is recorded twice")
-        names[batch["name"]] = batch["accounting"]
-        phases.add(batch["phase"])
-    if len(batches) > BATCH_CAP:
-        report.add(f"{where}.batches", "verification", "the cap is one initial plus one follow-up batch; a worker change grants no further batch")
-
-    allowance = verification.get("allowance")
-    if not isinstance(allowance, dict) or not all(isinstance(allowance.get(k), bool) for k in ("initial_spent", "follow_up_spent")):
-        report.add(f"{where}.allowance", "schema", "`allowance` must be an object with boolean `initial_spent` and `follow_up_spent`")
-        allowance = {"initial_spent": None, "follow_up_spent": None}
-    if "carried_from" in allowance:
-        report.add(f"{where}.allowance.carried_from", "verification", "`carried_from` is retired; a prior_record run carries its prior's spent flags")
-
     tasks = read_rows(report, f"{where}.tasks", verification.get("tasks", []), ("id", "type", "ruling"))
-    rendered_findings = {finding["id"] for finding in findings}
-    follow_up = [batch["name"] for _where, batch in batches if batch["phase"] == "follow-up"]
-    ruled_in_follow_up = {task["id"]: task["ruling"] for _where, task in tasks
-                          if task["type"] == "candidate" and task.get("batch") in follow_up}
-    question_ids = {q["id"] for q in questions}
     by_id: dict[str, dict[str, Any]] = {}
     for location, task in tasks:
         identity = task["id"]
@@ -2045,105 +1879,40 @@ def read_verification(
         if task["type"] == "candidate":
             if task.get("trigger") not in TRIGGERS:
                 report.add(location, "verification", f"a candidate task's `trigger` must be one of {list(TRIGGERS)}")
-            area = task.get("area")
-            if (area is not None or task.get("trigger") == "optional" and run.get("prior_head") is not None) and area not in DELTA_AREAS:
-                report.add(location, "verification", "a delta review sends an optional candidate task only for a risk area the "
-                           f"delta touches, named in `area`: one of {list(DELTA_AREAS)}")
             if task["ruling"] not in CANDIDATE_RULINGS:
-                report.add(location, "verification", f"a candidate task's `ruling` must be one of {list(CANDIDATE_RULINGS)}")
-            if (task["ruling"] == "unresolved" and task.get("trigger") != "optional"
-                    and identity not in {q["id"] for q in questions} and identity not in outstanding):
-                report.add(location, "verification", f"required candidate `{identity}` is unresolved, so it renders as a question with its id or stays in `outstanding`")
+                report.add(location, "verification", f"a candidate task's `ruling` must be one of {list(CANDIDATE_RULINGS)}; "
+                           "a claim left unsettled is a question or an `outstanding` entry, not a task")
+            read_line(report, location, task, "evidence")
         elif task["type"] == "safety-premise":
             if task.get("area") not in PREMISE_AREAS:
                 report.add(location, "verification", f"a safety-premise task's `area` must be one of {list(PREMISE_AREAS)}")
             for key in ("premise", "evidence"):
                 read_line(report, location, task, key)
-            if task["ruling"] not in PREMISE_RULINGS:
-                report.add(location, "verification", f"a safety-premise task's `ruling` must be one of {list(PREMISE_RULINGS)}")
-            if task.get("trigger", "optional") != "optional":
-                report.add(location, "verification", "a safety-premise task carries `trigger` only as `optional`, for a premise added as optional scrutiny")
-            reopened = task.get("reopened_as")
-            if reopened is not None and not (isinstance(reopened, str) and reopened.strip() and "\n" not in reopened):
-                report.add(location, "schema", "`reopened_as` must be a one-line item id when present")
-                reopened = None
-            ruled_after = ruled_in_follow_up.get(reopened) if task.get("batch") not in follow_up else None
-            if task.get("area") in MANDATORY_AREAS:
-                closed = (ruled_after == "refuted" or ruled_after == "confirmed" and reopened in rendered_findings
-                          or ruled_after == "unresolved" and reopened in question_ids)
-                needs = ("a rendered finding the follow-up confirmed after the failure, a rendered question it left unresolved, a "
-                         "candidate it refuted")
-            else:
-                closed = reopened in rendered or ruled_after == "refuted"
-                needs = "a rendered item, a candidate task the follow-up ruled `refuted` after the failure"
-            if task["ruling"] == "fails" and not (closed or reopened in outstanding):
-                report.add(location, "verification", f"premise `{identity}` fails, so `reopened_as` names the candidate it reopened as: {needs}, or an `outstanding` entry")
-            if (task["ruling"] == "unresolved" and task.get("trigger") != "optional"
-                    and reopened not in question_ids and identity not in outstanding):
-                report.add(location, "verification", f"premise `{identity}` is unresolved, so it names a rendered question in `reopened_as` or stays in `outstanding`")
+            if task["ruling"] == "fails":
+                report.add(location, "verification", f"premise `{identity}` fails: a premise the reviewer broke is recorded as its "
+                           "finding, with that finding's own proof, and not as a task")
+            elif task["ruling"] not in PREMISE_RULINGS:
+                report.add(location, "verification", f"a safety-premise task's `ruling` is `{PREMISE_RULINGS[0]}`; a premise the reviewer "
+                           "could not settle is a question or stays in `outstanding`")
         else:
             report.add(location, "verification", "`type` must be `candidate` or `safety-premise`")
-            continue
-        batch = task.get("batch")
-        if batch is not None and not isinstance(batch, str):
-            report.add(location, "schema", "`batch` must be a batch name or null")
-            continue
-        accounting, why = None, ""
-        if "confirmed_in" in task:
-            check_carried(report, location, task, prior, rendered_findings)
-            continue
-        if isinstance(batch, str) and batch.startswith("carried:"):
-            report.add(location, "verification", "`carried:` batch references are retired; a carried confirmation names its record in `confirmed_in` and its batch in `batch`")
-            continue
-        if task["ruling"] == "pending" and batch is None:
-            pass
-        elif batch not in names:
-            report.add(location, "verification", f"task `{identity}` names batch {json.dumps(batch)}, which is not recorded; only a `pending` task has none")
-        else:
-            accounting = names[batch]
-        if task["ruling"] in ("pending", "withheld"):
-            why = ""  # claims no verifier result, so a batch that produced no report still records it
-        elif accounting is not None:
-            established, why = accounted_ruling(accounting, "candidates" if task["type"] == "candidate" else "premises", identity)
-            if established is not None and established != task["ruling"]:
-                why = f"accounting report `{accounting}` establishes `{established}`, not `{task['ruling']}`"
-        if why:
-            report.add(location, "verification", f"task `{identity}`: {why}; a ruling stands only on the verifier result that accounted for it")
-        if task["ruling"] in ("withheld", "pending") and task.get("trigger") != "optional" and identity not in outstanding:
-            report.add(location, "verification", f"`{identity}` is {task['ruling']} required work, so `outstanding` names it")
 
     for finding in findings:
+        if by_id.get(finding["id"], {}).get("ruling") == "refuted":
+            report.add(f"{where}.tasks", "verification", f"task `{finding['id']}` is refuted, but this record renders that finding")
+            continue
         mandatory = "must-fix" if finding["action"] == "must-fix" else finding["kind"] if finding["kind"] in MANDATORY_KINDS else None
         task = by_id.get(finding["id"], {})
         if mandatory is not None and not (task.get("type") == "candidate" and task.get("trigger") not in (None, "optional")
-                                          and task.get("ruling") == "confirmed"):
-            report.add(f"{where}.tasks", "verification", f"rendered finding `{finding['id']}` is {mandatory}, which requires a candidate task with its id, a mandatory `trigger`, and `ruling: confirmed`; a candidate still needing mandatory confirmation stays unpublished")
+                                          and task.get("ruling") == "demonstrated"):
+            report.add(f"{where}.tasks", "verification", f"rendered finding `{finding['id']}` is {mandatory}, which requires a "
+                       "candidate task with its id, a mandatory `trigger`, and `ruling: demonstrated` with its `evidence`; a claim "
+                       "without that proof stays unpublished")
 
-    carried = prior["allowance"] if prior is not None else {"initial_spent": False, "follow_up_spent": False}
-    spent = {"initial": allowance["initial_spent"], "follow-up": allowance["follow_up_spent"]}
-    flag = {"initial": "initial_spent", "follow-up": "follow_up_spent"}
-    for phase in PHASES:
-        if phase in phases and carried[flag[phase]]:
-            report.add(f"{where}.batches", "verification", f"the prior record already spent its {phase} batch; a run from a "
-                       "prior record spends only what the prior left, and a worker change grants no further batch")
-        if spent[phase] is False and (phase in phases or carried[flag[phase]]):
-            report.add(f"{where}.allowance.{flag[phase]}", "verification",
-                       f"`{flag[phase]}` is false while a `{phase}` batch is recorded" if phase in phases else
-                       f"`{flag[phase]}` is false, but the prior record spent it; spent allowance never falls below the prior's")
-        if spent[phase] is True and phase not in phases and not carried[flag[phase]]:
-            report.add(f"{where}.allowance.{flag[phase]}", "verification",
-                       f"`{flag[phase]}` is true with no `{phase}` batch recorded here or spent by a prior record")
-    if "follow-up" in phases and not ("initial" in phases or carried["initial_spent"]):
-        report.add(f"{where}.batches", "verification", "a follow-up batch needs the initial batch spent first")
-    fields = {"tasks": [t for _w, t in tasks], "batches": [b for _w, b in batches],
-              "allowance": {"initial_spent": spent["initial"], "follow_up_spent": spent["follow-up"]}, "outstanding": items}
+    fields = {"tasks": [t for _w, t in tasks], "outstanding": items}
     if "carried_premises" in verification:
         fields["carried_premises"] = carried_premises
     return fields
-
-
-def rendered_ids(findings: list[dict[str, Any]], questions: list[dict[str, Any]]) -> set[str]:
-    return {item["id"] for item in findings + questions}
 
 
 def read_record(
@@ -2151,8 +1920,6 @@ def read_record(
     record: Any,
     run: dict[str, Any],
     findings: list[dict[str, Any]],
-    questions: list[dict[str, Any]],
-    priors: list[dict[str, Any]],
     store: dict[str, Any] | None,
     prior: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -2181,7 +1948,6 @@ def read_record(
         if row["disposition"] not in REQUIREMENT_DISPOSITIONS:
             report.add(where, "requirements", f"`disposition` must be one of {list(REQUIREMENT_DISPOSITIONS)}")
     fields["requirements"] = [r for _w, r in requirements]
-    rendered = rendered_ids(findings, questions)
 
     files = read_rows(report, "record.files", record.get("files"), ("path", "state"))
     states: dict[str, str] = {}
@@ -2221,21 +1987,7 @@ def read_record(
                 read_line(report, where, row, "reason")
     fields["check_evidence"] = [r for _w, r in evidence]
 
-    fields["verification"] = read_verification(report, record.get("verification"), run, findings, questions, prior)
-
-    routed = record.get("routed", {})
-    if not isinstance(routed, dict):
-        report.add("record.routed", "schema", "`routed` must be an object")
-        routed = {}
-    known = set(rendered) | {p["id"] for p in priors}
-    for key in ("unresolved", "disputed"):
-        for identity in read_lines(report, f"record.routed.{key}", routed.get(key, [])):
-            if identity not in known:
-                report.add(f"record.routed.{key}", "stable-id", f"`{identity}` is not a rendered or prior item id")
-    unrecoverable = read_lines(report, "record.routed.unrecoverable_inputs", routed.get("unrecoverable_inputs", []))
-    if unrecoverable and run.get("coverage") != "incomplete":
-        report.add("record.routed.unrecoverable_inputs", "coverage-gaps", "an unrecoverable input contradicts `run.coverage=complete`; it derives provisional `Incomplete`")
-    fields["routed"] = {key: routed.get(key, []) for key in ("unresolved", "disputed", "unrecoverable_inputs")}
+    fields["verification"] = read_verification(report, record.get("verification"), run, findings, prior)
     return fields
 
 
@@ -2282,8 +2034,8 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
         report.add(
             "observations",
             "observation-cap",
-            f"{len(raw_observations)} observations exceed the cap of {MAX_OBSERVATIONS}; the reviewer publishes the three with the most "
-            "decisive evidence and records each of the rest as `observation (unpublished, cap)` — the composer never selects or drops one",
+            f"{len(raw_observations)} observations exceed the cap of {MAX_OBSERVATIONS}; a fact with a consequence is a finding, and "
+            "the reviewer keeps the three a reader most needs — the composer never selects or drops one",
         )
     for index, raw in enumerate(raw_observations):
         item = compose_observation(report, f"observations[{index}]", raw)
@@ -2307,8 +2059,7 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
         check_status(report, summary["status"], run["coverage"], [f for _l, f, _t in findings], [q for _l, q, _t in questions], [p for _l, p in priors])
     record = None
     if run is not None and "record" in composition:
-        record = read_record(report, composition["record"], run, [f for _l, f, _t in findings], [q for _l, q, _t in questions],
-                             [p for _l, p in priors], store, prior)
+        record = read_record(report, composition["record"], run, [f for _l, f, _t in findings], store, prior)
     if prior is not None and run is not None:
         verification = (record or {}).get("verification") or {}
         checks = {row["check"] for row in (record or {}).get("check_evidence", [])
@@ -2349,12 +2100,20 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
                      "prior_items": [p for _l, p in priors]}, []
 
 
-def example_composition() -> dict[str, Any]:
-    """What the reviewer writes for a pull request; the finalizer fills the rest, and ``--example`` prints it.
+def allowed_values() -> str:
+    """Each vocabulary a composition draws on, printed after ``--example`` so no reviewer reads it from this source."""
+    rows = {"finding kind": KINDS, "requirement class": REQUIREMENT_CLASSES, "requirement disposition": REQUIREMENT_DISPOSITIONS,
+            "file state": FILE_STATES, "check outcome": EVIDENCE_OUTCOMES, "candidate trigger": TRIGGERS,
+            "candidate ruling": CANDIDATE_RULINGS, "premise area": PREMISE_AREAS, "premise ruling": PREMISE_RULINGS}
+    return "Allowed values:\n" + "\n".join(f"- {name}: {', '.join(values)}" for name, values in rows.items())
+
+
+def example_composition(target: str = "pull-request") -> dict[str, Any]:
+    """What the reviewer writes for ``target``; the finalizer fills the rest, and ``--example`` prints it.
 
     The finalizer fills run identity from the store and packet, ``supplied_inputs`` from ``specs``, the record's own
-    paths, the spent allowance, and each batch's name, phase and raw return from its bundle and accounting report, so
-    the example omits them. Every judgment field is shown, with a prior item's drafted thread reply.
+    paths, and the lineage, so the example omits them. Every judgment field is shown, with a pull request's prior item
+    carrying its drafted thread reply.
     """
     head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
     finding = {
@@ -2380,10 +2139,7 @@ def example_composition() -> dict[str, Any]:
                        "why_it_matters": "The answer determines whether this is a merge-blocking regression.",
                        "answer": "Confirm whether retry order is part of the contract; the maintainer answer settles whether the candidate should re-open as a finding.",
                        "anchor": {"type": "file", "path": "src/queue.ts", "side": "RIGHT"}}],
-        "observations": [{"fact": "The first configuration sentence covers same-shard re-points more broadly than the implementation does.",
-                          "evidence": "`redis.conf:1903`, `src/replication.c:2701`."}],
     }
-    private = "/tmp/review-code-XXXXXX"
     composition["prior_items"] = [{"id": "queue/drop-on-full", "classification": "fixed", "action": "must-fix",
                                    "note": "The queue now blocks when full.", "reply": "Fixed: a full queue now blocks instead of dropping the charge.",
                                    "thread_id": "PRRT_kwDOABCD12", "comment_id": 1001}]
@@ -2396,15 +2152,18 @@ def example_composition() -> dict[str, Any]:
         "check_evidence": [{"check": "pnpm test payments", "head": head, "outcome": "accepted",
                             "reason": "same command, clean tree at the reviewed head, full output read"}],
         "verification": {
-            "tasks": [{"id": "payments/retry-idempotency", "type": "candidate", "trigger": "must-fix", "batch": "initial", "ruling": "confirmed"},
+            "tasks": [{"id": "payments/retry-idempotency", "type": "candidate", "trigger": "must-fix", "ruling": "demonstrated",
+                       "evidence": "`node probe.js` at the head sent two charges with keys `k1` and `k2`; the base sent `k1` twice."},
                       {"id": "premise-1", "type": "safety-premise", "area": "data-integrity",
                        "premise": "The charge lookup always succeeds before `submitCharge()` records the charge.",
-                       "evidence": "src/charges.ts:31", "batch": "initial", "ruling": "holds"}],
-            "batches": [{"bundle": f"{private}/initial", "accounting": f"{private}/initial/accounting.json",
-                         "operation": "Agent run_in_background=false"}],
+                       "evidence": "src/charges.ts:31", "ruling": "holds"}],
             "outstanding": []},
-        "routed": {"unresolved": ["queue/retry-order"], "disputed": [], "unrecoverable_inputs": []},
     }
+    if target in LOCAL:
+        composition["run"].update(target_kind=target, **({"target": "main...HEAD"} if target == "range" else {}), base_ref="main",
+                                  base_sha="b2c3d4e5f60718293a4b5c6d7e8f90123456789a", issues=["acme/payments#123"],
+                                  change_description="Add charge retries\n")
+        composition["prior_items"] = []
     return composition
 
 
@@ -2418,14 +2177,12 @@ REPORT = "report.md"
 OUTPUTS = ("record.json", "payload.json", "batch.json")
 # Leftovers of the retired profiles, removed with the other stale output so none reads as this run's.
 RETIRED_OUTPUTS = ("fragments.md",)
-RECORD_SECTIONS = ("repository", "paths", "requirements", "files", "check_evidence", "verification", "routed")
-VERIFICATION_SECTIONS = ("tasks", "batches", "outstanding")
-ROUTED_SECTIONS = ("unresolved", "disputed", "unrecoverable_inputs")
+RECORD_SECTIONS = ("repository", "paths", "requirements", "files", "check_evidence", "verification")
+VERIFICATION_SECTIONS = ("tasks", "outstanding")
 TRAILED = ("fixed", "accepted", "obsolete", "still-open")
 # Where the finalizer fills a key, the keys take the order compositions have always written them in, so a derived
 # record serializes as a transcribed one did; a fully written object keeps its own order.
 PATH_ORDER = ("private_dir", "store", "composition", "skill_root")
-BATCH_ORDER = ("name", "phase", "bundle", "raw_return", "accounting", "operation")
 
 
 class Stop(Exception):
@@ -2507,51 +2264,6 @@ def derive_packet(report: Report, run: dict[str, Any], packet: dict[str, Any], c
     settle(report, run, "packet_context", digest, "run", "the packet's intent, as forge_packet.py hashes it")
 
 
-def derive_batch(report: Report, where: str, batch: dict[str, Any]) -> bool:
-    """A batch's identity from its bundle manifest and its raw return from the accounting report reconciled; whether
-    the manifest could be read."""
-    bundle, accounting = batch.get("bundle"), batch.get("accounting")
-    manifest_bytes, manifest, identity = None, {}, {}
-    if isinstance(bundle, str):
-        try:
-            manifest_bytes = (Path(bundle) / "manifest.json").read_bytes()
-            manifest = json.loads(manifest_bytes)
-            manifest = manifest if isinstance(manifest, dict) else {}
-            identity = manifest["batch"] if isinstance(manifest.get("batch"), dict) else {}
-        except (OSError, ValueError):
-            manifest_bytes, manifest = None, {}
-    source = f"bundle manifest `{bundle}/manifest.json`"
-    settle(report, batch, "name", text_or_none(identity.get("id")), where, source)
-    settle(report, batch, "phase", text_or_none(identity.get("phase")), where, source)
-    reconciled: Any = {}
-    if isinstance(accounting, str):
-        reconciled, _why = load_object(accounting)
-        reconciled = reconciled or {}
-    settle(report, batch, "raw_return", text_or_none(reconciled.get("raw_return")), where, f"accounting report `{accounting}`", same_path)
-    if manifest_bytes is None or not reconciled:
-        return manifest_bytes is not None
-    formats = (manifest.get("format"), reconciled.get("format"))
-    if formats != (MANIFEST_FORMAT, ACCOUNTING_FORMAT):
-        report.add(where, "derived-field", f"bundle `{bundle}` and accounting report `{accounting}` are {json.dumps(formats[0])} and "
-                   f"{json.dumps(formats[1])}, not `{MANIFEST_FORMAT}` and `{ACCOUNTING_FORMAT}`; rebuild and reaccount the batch")
-    elif (reconciled.get("bundle_id") != manifest.get("bundle_id")
-          or reconciled.get("manifest_sha256") != hashlib.sha256(manifest_bytes).hexdigest()):
-        report.add(where, "derived-field", f"accounting report `{accounting}` accounts a return to another manifest than `{bundle}/manifest.json`")
-    return True
-
-
-def check_unread_manifests(report: Report, verification: dict[str, Any], unread: dict[str, Any]) -> None:
-    """A batch whose manifest cannot be read establishes no ruling, so only unfinished work listed in `outstanding` names it."""
-    tasks, outstanding = verification.get("tasks"), verification.get("outstanding")
-    listed = [e.get("id") for e in outstanding if isinstance(e, dict)] if isinstance(outstanding, list) else []
-    for index, task in enumerate(tasks if isinstance(tasks, list) else []):
-        batch = task.get("batch") if isinstance(task, dict) else None
-        if isinstance(batch, str) and batch in unread and not (task.get("ruling") in ("withheld", "pending") and task.get("id") in listed):
-            report.add(f"record.verification.tasks[{index}]", "derived-field", f"task `{task.get('id')}` names batch `{batch}`, "
-                       f"whose bundle manifest `{unread[batch]}/manifest.json` cannot be read; only `withheld` or `pending` work "
-                       "listed in `outstanding` names such a batch")
-
-
 def derive_run(report: Report, run: dict[str, Any], packet: Any, store: Any) -> None:
     """Run identity from the store and packet, and the supplied-inputs marker from the caller's specs."""
     context = store.get("context") if isinstance(store, dict) and isinstance(store.get("context"), dict) else {}
@@ -2560,15 +2272,107 @@ def derive_run(report: Report, run: dict[str, Any], packet: Any, store: Any) -> 
     snapshot = context.get("snapshot") if isinstance(context.get("snapshot"), dict) else None
     if snapshot is not None:
         settle(report, run, "target_kind", "worktree", "run", "the store's working-tree snapshot")
+    elif packet is None and text_or_none(context.get("base_sha")) is not None:
+        settle(report, run, "target_kind", "range", "run", "the store's pinned base")
     if run.get("target_kind") == "worktree":
         settle(report, run, "tree", text_or_none((snapshot or {}).get("tree")), "run", "the store's snapshot")
     if isinstance(packet, dict) and packet.get("schema") == fp.SCHEMA:
         derive_packet(report, run, packet, context)
     if run.get("target_kind") in LOCAL:
         settle(report, run, "merged", False, "run", "a local target")
+        if text_or_none(context.get("base_ref")) is not None:
+            settle(report, run, "base_ref", text_or_none(context.get("base_ref")), "run", "the store")
+        if text_or_none(context.get("base_sha")) is not None:
+            settle(report, run, "base_sha", text_or_none(context.get("base_sha")), "run", "the store")
+        if run.get("target_kind") == "range" and text_or_none(context.get("target")) is not None:
+            settle(report, run, "target", text_or_none(context.get("target")), "run", "the store")
+        if "change_description" not in run and isinstance(context.get("commit_messages"), str):
+            run["change_description"] = context["commit_messages"]
     specs = run.get("specs", [])
     if isinstance(specs, list):
         settle(report, run, "supplied_inputs", "yes" if specs else "no", "run", "`run.specs`")
+
+
+def expand_compact(report: Report, composition: dict[str, Any], store: Any, prior: dict[str, Any] | None) -> None:
+    """Expand compact authoring shortcuts into canonical composition fields before accounting and compose."""
+    context = store.get("context") if isinstance(store, dict) and isinstance(store.get("context"), dict) else {}
+    run = composition.get("run") if isinstance(composition.get("run"), dict) else {}
+    record = composition.get("record")
+    if not isinstance(record, dict):
+        return
+    if "repository" not in record and text_or_none(context.get("repository")) is not None:
+        record["repository"] = text_or_none(context.get("repository"))
+    # Explicit `"files": "all-reviewed"` opt-in, gated to first full reviews with complete diff delivery.
+    if record.get("files") == "all-reviewed":
+        chunks = store.get("chunks", []) if isinstance(store, dict) else []
+        unconsumed = [c for c in chunks if isinstance(c, dict) and c.get("section") == "diff" and not c.get("consumed")]
+        dirty_sub = (context.get("snapshot") or {}).get("dirty_submodules") if isinstance(context.get("snapshot"), dict) else []
+        manifest = context.get("manifest") if isinstance(context.get("manifest"), list) else None
+        if prior is not None:
+            report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` applies only to first full reviews; list files explicitly on re-reviews")
+        elif dirty_sub:
+            report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` cannot be used with dirty submodules; list files explicitly")
+        elif unconsumed:
+            report.add("record.files", "file-accounting", f"`files: \"all-reviewed\"` requires complete diff delivery ({len(unconsumed)} diff chunk(s) unconsumed)")
+        elif manifest is None:
+            report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` requires a manifest in `--store`")
+        else:
+            record["files"] = [{"path": e["path"], "state": "reviewed"}
+                               for e in manifest if isinstance(e, dict) and isinstance(e.get("path"), str)]
+    # Revision aliases and merge-base comparison normalization in check_evidence.
+    checks = record.get("check_evidence")
+    if isinstance(checks, list):
+        head_sha = text_or_none(run.get("head"))
+        base_sha = text_or_none(run.get("merge_base"))
+        for row in checks:
+            if not isinstance(row, dict):
+                continue
+            if row.get("head") == "head" and head_sha is not None:
+                row["head"] = head_sha
+            elif row.get("head") == "merge-base" and base_sha is not None:
+                row["head"] = base_sha
+            if (row.get("outcome") == "reviewer-executed" and base_sha is not None
+                    and row.get("head") == base_sha and row.get("head") != head_sha):
+                row["outcome"] = "historical"
+                reason = row.get("reason")
+                if isinstance(reason, str) and reason.strip() and "merge-base" not in reason.lower():
+                    row["reason"] = f"reviewer-executed at merge-base: {reason.strip()}"
+                elif not isinstance(reason, str) or not reason.strip():
+                    row["reason"] = "reviewer-executed at merge-base"
+    # Inline finding `proof` -> demonstrated candidate task.
+    findings = composition.get("findings")
+    if isinstance(findings, list):
+        verification = record.get("verification")
+        tasks = verification.get("tasks") if isinstance(verification, dict) and isinstance(verification.get("tasks"), list) else None
+        existing_ids = {t.get("id") for t in (tasks or []) if isinstance(t, dict) and isinstance(t.get("id"), str)}
+        for index, finding in enumerate(findings):
+            if not isinstance(finding, dict) or "proof" not in finding:
+                continue
+            proof = finding.pop("proof")
+            if not isinstance(proof, str) or not proof.strip():
+                report.add(f"findings[{index}].proof", "verification", "`proof` must be a non-empty string")
+                continue
+            fid = finding.get("id")
+            if not isinstance(fid, str) or not fid.strip():
+                continue
+            if tasks is None:
+                if verification is None:
+                    record["verification"] = {"tasks": [], "outstanding": []}
+                    tasks = record["verification"]["tasks"]
+                elif isinstance(verification, dict) and "tasks" not in verification:
+                    verification["tasks"] = []
+                    tasks = verification["tasks"]
+                else:
+                    continue
+            if fid in existing_ids:
+                report.add(f"findings[{index}].proof", "verification",
+                           f"finding `{fid}` specifies both inline `proof` and an explicit `record.verification.tasks` entry; write proof once")
+                continue
+            action, kind = finding.get("action"), finding.get("kind")
+            trigger = "must-fix" if action == "must-fix" else kind if kind in MANDATORY_KINDS else "optional"
+            tasks.append({"id": fid, "type": "candidate", "trigger": trigger, "ruling": "demonstrated",
+                          "evidence": " ".join(proof.split())})
+            existing_ids.add(fid)
 
 
 def derive(args: argparse.Namespace, private: Path, composition: Any, packet: Any, store: Any,
@@ -2580,6 +2384,7 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
     composition = copy.deepcopy(composition)
     if isinstance(composition.get("run"), dict):
         derive_run(report, composition["run"], packet, store)
+    expand_compact(report, composition, store, prior)
     record = composition.get("record")
     if not isinstance(record, dict):
         return composition, report.lines
@@ -2593,24 +2398,6 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
         record["paths"] = ordered(paths, written, PATH_ORDER)
     lineage = [*prior["lineage"], prior["path"]] if prior is not None else []
     settle(report, record, "lineage", lineage, "record", "the prior record's lineage and the prior record itself", same_lineage)
-    verification = record.get("verification")
-    batches = verification.get("batches") if isinstance(verification, dict) else None
-    unread: dict[str, Any] = {}
-    for index, batch in enumerate(batches if isinstance(batches, list) else []):
-        if isinstance(batch, dict):
-            written = set(batch)
-            if not derive_batch(report, f"record.verification.batches[{index}]", batch) and isinstance(batch.get("name"), str):
-                unread[batch["name"]] = batch.get("bundle")
-            batches[index] = ordered(batch, written, BATCH_ORDER)
-    if unread:
-        check_unread_manifests(report, verification, unread)
-    if isinstance(verification, dict) and isinstance(batches, list):
-        phases = {batch.get("phase") for batch in batches if isinstance(batch, dict)}
-        carried = prior["allowance"] if prior is not None else {"initial_spent": False, "follow_up_spent": False}
-        spent = {"initial_spent": carried["initial_spent"] or "initial" in phases,
-                 "follow_up_spent": carried["follow_up_spent"] or "follow-up" in phases}
-        source = "this record's batches and the prior record's spent flags" if prior is not None else "this record's batches"
-        settle(report, verification, "allowance", spent, "record.verification", source)
     return composition, report.lines
 
 
@@ -2671,14 +2458,15 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
     if not isinstance(record, dict):
         report.add("record", "accounting", "finalization requires the private `record` accounting; nothing is defaulted")
     else:
+        if "routed" in record:
+            report.add("record.routed", "schema", "`record.routed` is retired; record unfinished required work in `record.verification.outstanding`")
         for key in RECORD_SECTIONS:
             if key not in record:
                 report.add("record", "accounting", f"`{key}` is required; write an empty list when there is none")
-        for key, keys in (("verification", VERIFICATION_SECTIONS), ("routed", ROUTED_SECTIONS)):
-            if isinstance(record.get(key), dict):
-                for inner in keys:
-                    if inner not in record[key]:
-                        report.add(f"record.{key}", "accounting", f"`{inner}` is required; nothing is defaulted")
+        if isinstance(record.get("verification"), dict):
+            for inner in VERIFICATION_SECTIONS:
+                if inner not in record["verification"]:
+                    report.add("record.verification", "accounting", f"`{inner}` is required; nothing is defaulted")
     check_replies(report, composition.get("prior_items", []), packet)
     return report.lines
 
@@ -2744,7 +2532,7 @@ def render_report(record_doc: dict[str, Any], composition: dict[str, Any], repli
         parts.append("## Line comments\n\nThe full body of each line-anchored item the summary indexes.\n\n"
                      + "\n\n".join(f"### {code(item['id'])}\n\n{item['markdown']}\n\n{item['trailer']}" for item in inline))
 
-    parts.extend(ledger_sections(record, record_doc["prior_record"]))
+    parts.extend(ledger_sections(record))
 
     if replies:
         entries = []
@@ -2761,8 +2549,8 @@ def render_report(record_doc: dict[str, Any], composition: dict[str, Any], repli
     return "\n\n".join(parts) + "\n"
 
 
-def ledger_sections(record: dict[str, Any], prior_record: str | None) -> list[str]:
-    """The requirement, file, check-evidence, verification and routed ledgers."""
+def ledger_sections(record: dict[str, Any]) -> list[str]:
+    """The requirement, file, check-evidence and verification ledgers."""
     parts = []
     rows = [f"- {code(r['source'])} ({r['class']}): {r['disposition']}. {r['evidence']}" for r in record["requirements"]]
     parts.append("## Requirements\n\n" + ("\n".join(rows) or "None recorded."))
@@ -2773,35 +2561,17 @@ def ledger_sections(record: dict[str, Any], prior_record: str | None) -> list[st
     parts.append("## Check evidence\n\n" + ("\n".join(rows) or "None used."))
 
     verification = record["verification"]
-    allowance = verification["allowance"]
-    lines = [f"- Allowance: initial batch {'spent' if allowance['initial_spent'] else 'unspent'}, follow-up "
-             f"{'spent' if allowance['follow_up_spent'] else 'unspent'}"
-             + (f", counting what the prior record {code(prior_record)} spent." if prior_record else ".")]
-    for batch in verification["batches"]:
-        lines.append(f"- Batch {code(batch['name'])} ({batch['phase']}), {code(batch['operation'])}: bundle "
-                     f"{code(batch['bundle'])}, raw return {code(batch['raw_return'])}, accounting {code(batch['accounting'])}.")
+    lines = []
     for task in verification["tasks"]:
-        batch = code(task["batch"]) if task.get("batch") else "none"
-        if task.get("confirmed_in"):
-            batch += f" of {code(task['confirmed_in'])}"
         if task["type"] == "candidate":
-            lines.append(f"- Candidate {code(task['id'])}, trigger `{task['trigger']}`, batch {batch}: {task['ruling']}.")
+            lines.append(f"- Candidate {code(task['id'])}, trigger `{task['trigger']}`: {task['ruling']}. Evidence: {task['evidence']}")
         else:
-            line = (f"- Safety premise {code(task['id'])}, area `{task['area']}`"
-                    + (", optional" if task.get("trigger") == "optional" else "")
-                    + f", batch {batch}: {task['ruling']}. {task['premise']} Evidence: {task['evidence']}")
-            if task.get("reopened_as"):
-                line += f" Reopened as {code(task['reopened_as'])}."
-            lines.append(line)
+            lines.append(f"- Safety premise {code(task['id'])}, area `{task['area']}`: {task['ruling']}. {task['premise']} "
+                         f"Evidence: {task['evidence']}")
     lines.extend(f"- Carried premise {code(p['id'])}, area `{p['area']}`, settled at `{p['head']}`: {p['premise']}"
                  for p in verification.get("carried_premises", []))
     lines.extend(f"- Outstanding {code(item['id'])}: {item['claim']} Settled by: {item['settled_by']}" for item in verification["outstanding"])
-    parts.append("## Verification\n\n" + "\n".join(lines))
-
-    routed = record["routed"]
-    parts.append("## Routed\n\n" + "\n".join([f"- Unresolved: {ids(routed['unresolved'])}.",
-                                                f"- Disputed: {ids(routed['disputed'])}."]
-                                               + [f"- Unrecoverable input: {entry}" for entry in routed["unrecoverable_inputs"]]))
+    parts.append("## Verification\n\n" + ("\n".join(lines) or "None recorded."))
     return parts
 
 
@@ -2830,6 +2600,13 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
             print(f"finalize refused: the prior record `{prior_path}` lives in `{private}`; a run from a prior record "
                   "writes its new record in a new private directory")
             return 1
+    if args.stdin:
+        try:
+            private.mkdir(parents=True, exist_ok=True)
+            (private / "composition.json").write_text(sys.stdin.read(), encoding="utf-8")
+        except OSError as error:
+            print(f"render_review: cannot write composition from stdin: {error}", file=sys.stderr)
+            return 2
     try:
         for name in (REPORT, *OUTPUTS, *RETIRED_OUTPUTS):  # the report first: it is the success marker
             remove(private / name)
@@ -2901,6 +2678,29 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
             raise
         print(f"render_review: cannot write output: {error}; nothing this run wrote is left consumable", file=sys.stderr)
         return 2
+    if args.export_dir:
+        export_dir = Path(os.path.abspath(args.export_dir))
+        exported_parts: list[Path] = []
+        exported_promoted: list[Path] = []
+        export_files = {"composition.json": (private / "composition.json").read_bytes(), **staged}
+        try:
+            export_dir.mkdir(parents=True, exist_ok=True)
+            for name, data in export_files.items():
+                part = export_dir / f"{name}.part"
+                exported_parts.append(part)
+                part.write_bytes(data)
+            for name in export_files:
+                os.replace(export_dir / f"{name}.part", export_dir / name)
+                exported_promoted.append(export_dir / name)
+        except OSError as error:
+            for path in exported_parts:
+                try:
+                    remove(path)
+                except OSError:
+                    pass
+            print(f"render_review: export to {export_dir} failed (private record remains finalized): {error}", file=sys.stderr)
+            return 2
+        outputs = output_paths(export_dir)
     sys.stdout.write(status_lines(fields["status"], composition["run"]["coverage"], outputs))
     return 0
 
@@ -3819,6 +3619,8 @@ def main() -> int:
     parser.add_argument("--store", help="the run's review_context.py store; required to finalize")
     parser.add_argument("--packet", help="the run's forge packet, read-only: pull-request identity, packet_context and thread ids")
     parser.add_argument("--prior-record", help="a local record this run continues after fixes, read-only")
+    parser.add_argument("--export-dir", help="after finalizing privately, atomically copy the four artifacts into DIR")
+    parser.add_argument("--stdin", action="store_true", help="read composition JSON from stdin and write PRIVATE_DIR/composition.json before finalizing")
     parser.add_argument("--check", action="store_true", help="read-only: whether PRIVATE_DIR holds a consumable record")
     parser.add_argument("--head", help="with --check: the head the record must review")
     parser.add_argument("--lineage", action="append", metavar="RECORD",
@@ -3827,13 +3629,14 @@ def main() -> int:
                         help="print the forge-native one-call review body for a valid payload (stdin by default)")
     parser.add_argument("--event", default="COMMENT", choices=("COMMENT", "REQUEST_CHANGES", "APPROVE"),
                         help="with --emit-batch: review event; gating checks status and removes the advisory suffix")
-    parser.add_argument("--example", action="store_true", help="print what the reviewer writes for a pull request, then exit")
+    parser.add_argument("--example", nargs="?", const="pull-request", choices=("pull-request", *LOCAL), metavar="TARGET",
+                        help="print what the reviewer writes for a pull-request (default), range or worktree target, then exit")
     parser.add_argument("--self-test", action="store_true", help="run the embedded payload fixtures and exit")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
     if args.example:
-        print(json.dumps(example_composition(), indent=2))
+        print(json.dumps(example_composition(args.example), indent=2) + "\n\n" + allowed_values())
         return 0
     if args.emit_batch is not None:
         try:

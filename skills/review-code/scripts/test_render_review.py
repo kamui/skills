@@ -8,18 +8,16 @@ Exit 0: all checks pass; 1: a check fails; 2: a subprocess cannot run.
 
 Every successful fixture must write a record carrying the payload it validated, a batch
 equal to that payload's projection, and a report carrying the summary body, each line
-comment's full body, every ledger row, the routed state, and each drafted reply exactly
-once. Every failure must leave no report and no consumable output, and a retry must
+comment's full body, every ledger row, and each drafted reply exactly once. Every failure must leave no report and no consumable output, and a retry must
 restore the clean run's bytes. The prior-record fixtures cover each refusal of the
-one-hop check, a two-hop lineage with a carried confirmation, allowance carry, an
-exhausted allowance after a fixed ordinary must-fix, settled premises a delta review
-carries, a gap tied to no file that only a task or a check settles, and a sibling fork
-that only the caller's lineage check can reject.
+one-hop check, a two-hop lineage that proves an open blocker again at each head, a prior
+written while verifiers ruled on findings, settled premises a delta review carries, a gap
+tied to no file that only a task or a check settles, and a sibling fork that only the
+caller's lineage check can reject.
 """
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -84,23 +82,6 @@ def packet(threads):
             "fingerprint": {"pr": {"title": "Retry charges", "body": "Closes #123.\n"},
                             "issues": [{"coordinate": "acme/payments#123", "title": "Retries", "body": "Reuse one key.",
                                         "comments": []}]}}
-
-
-def bundle(private, tasks, name="initial", phase="initial"):
-    """A verifier bundle manifest and the accounting report reconciled against it, as the helpers write them."""
-    directory = Path(private) / name
-    directory.mkdir()
-    manifest = json.dumps({"format": "verifier-manifest/3", "bundle_id": f"bundle-{name}", "batch": {"id": name, "phase": phase},
-                           "candidate_ids": [t["id"] for t in tasks], "premise_ids": []}, indent=2).encode("utf-8")
-    (directory / "manifest.json").write_bytes(manifest)
-    (directory / "raw-return.json").write_text("{}\n", encoding="utf-8")
-    accounting = directory / "accounting.json"
-    fixtures.write_accounting(str(accounting), tasks)
-    report = json.loads(accounting.read_text(encoding="utf-8"))
-    report.update(bundle_id=f"bundle-{name}", manifest_sha256=hashlib.sha256(manifest).hexdigest(),
-                  raw_return=str(directory / "raw-return.json"))
-    accounting.write_text(json.dumps(report), encoding="utf-8")
-    return {"bundle": str(directory), "accounting": str(accounting), "operation": "Agent run_in_background=false"}
 
 
 class Finalize(unittest.TestCase):
@@ -195,15 +176,8 @@ class Finalize(unittest.TestCase):
         verification = accounting["verification"]
         for task in verification["tasks"]:
             self.assertIn(f"`{task['id']}`", report.split("## Verification", 1)[1])
-        for batch in verification["batches"]:
-            self.assertIn(f"accounting `{batch['accounting']}`", report)
         for item in verification["outstanding"]:
             self.assertIn(f"- Outstanding `{item['id']}`: {item['claim']} Settled by: {item['settled_by']}", report)
-        for entry in accounting["routed"]["unrecoverable_inputs"]:
-            self.assertIn(f"- Unrecoverable input: {entry}", report)
-        for key in ("unresolved", "disputed"):
-            for identity in accounting["routed"][key]:
-                self.assertIn(f"`{identity}`", report.split("## Routed", 1)[1])
         for reply in replies:
             if reply["body"] is not None:
                 self.assertEqual(report.count(reply["body"]), 1, reply["id"])
@@ -233,11 +207,11 @@ class Finalize(unittest.TestCase):
         clean = self.composition(private, store)
         clean.update(findings=[], questions=[], observations=[])
         clean["summary"]["status"] = "Approved"
-        clean["record"]["verification"] = fixtures.verification([], [])
+        clean["record"]["verification"] = fixtures.verification([])
         self.write(private, clean)
         report, _ = self.succeeded(private, store, composition=clean)
         self.assertNotIn("## Line comments", report)
-        self.assertIn("- Allowance: initial batch unspent, follow-up unspent.", report)
+        self.assertIn("## Verification\n\nNone recorded.", report)
 
         private = self.directory("items")
         store = self.store(private)
@@ -257,108 +231,10 @@ class Finalize(unittest.TestCase):
         incomplete["summary"].update(status="Incomplete", coverage_gaps=["`src/queue.ts` unreviewed: diff chunk missing"])
         incomplete["record"]["files"][2]["state"] = "unreviewed"
         incomplete["record"]["verification"] = fixtures.verification(
-            [fixtures.premise_task(batch=None, ruling="pending")], [], outstanding=[fixtures.pending_work("premise-1", "no awaited route")])
-        incomplete["record"]["routed"]["unrecoverable_inputs"] = ["the spec's benchmark artifact"]
+            [], outstanding=[fixtures.pending_work("premise-1", "a run on the target platform")])
         self.write(private, incomplete)
         report, _ = self.succeeded(private, store, composition=incomplete)
         self.assertIn("- `src/queue.ts`: unreviewed", report)
-
-    def test_failed_premise_whose_reopened_candidate_was_refuted_approves(self):
-        private = self.directory("refuted-reopening")
-        store = self.store(private)
-        composition = self.composition(private, store)
-        composition.update(findings=[], questions=[], observations=[])
-        composition["summary"]["status"] = "Approved"
-        premise = fixtures.premise_task(ruling="fails", reopened_as="payments/retry-idempotency")
-        candidate = fixtures.candidate_task(batch="follow-up", ruling="refuted")
-        composition["record"]["verification"] = {
-            "tasks": [premise, candidate], "outstanding": [],
-            "batches": [bundle(private, [premise]), bundle(private, [candidate], "follow-up", "follow-up")]}
-        self.write(private, composition)
-        report, record = self.succeeded(private, store, composition=composition)
-        self.assertEqual(record["record"]["verification"]["tasks"], [premise, candidate])
-        self.assertIn("Reopened as `payments/retry-idempotency`.", report)
-        checked = self.check(private, "--head", HEAD)
-        self.assertEqual((checked.returncode, checked.stdout.splitlines()[:2]), (0, ["status Approved", "coverage complete"]))
-
-    def test_a_batch_whose_manifest_cannot_be_read_establishes_no_ruling(self):
-        def unread(private, tasks):
-            batch = dict(bundle(private, tasks), name="initial", phase="initial")
-            (private / "initial" / "manifest.json").unlink()
-            return batch
-
-        private = self.directory("unread-ruled")
-        store = self.store(private)
-        composition = self.composition(private, store)
-        composition["record"]["verification"]["batches"] = [unread(private, [fixtures.candidate_task()])]
-        self.write(private, composition)
-        result = self.finalize(private, store)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("derive failed with exit 1", result.stdout)
-        self.assertIn("task `payments/retry-idempotency` names batch `initial`, whose bundle manifest", result.stdout)
-        self.assertEqual(self.consumables(private), [])
-
-        # A second row with no manifest, borrowing the initial batch's report, cannot close a failed premise.
-        private = self.directory("unread-follow-up")
-        store = self.store(private)
-        composition = self.composition(private, store)
-        composition.update(findings=[], questions=[], observations=[])
-        composition["summary"]["status"] = "Approved"
-        premise = fixtures.premise_task(ruling="fails", reopened_as="payments/retry-idempotency")
-        candidate = fixtures.candidate_task(batch="follow-up", ruling="refuted")
-        initial = bundle(private, [premise, dict(candidate, batch="initial")])
-        (private / "follow-up").mkdir()
-        borrowed = {"name": "follow-up", "phase": "follow-up", "bundle": str(private / "follow-up"),
-                    "accounting": initial["accounting"], "operation": initial["operation"]}
-        composition["record"]["verification"] = {"tasks": [premise, candidate], "outstanding": [], "batches": [initial, borrowed]}
-        self.write(private, composition)
-        result = self.finalize(private, store)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("task `payments/retry-idempotency` names batch `follow-up`, whose bundle manifest", result.stdout)
-
-        # Withheld work listed in outstanding still records such a batch.
-        private = self.directory("unread-withheld")
-        store = self.store(private)
-        composition = self.composition(private, store)
-        composition.update(findings=[], questions=[])
-        composition["summary"]["status"] = "Incomplete"
-        composition["run"].update(verification="incomplete", coverage="incomplete")
-        task = fixtures.candidate_task(ruling="withheld")
-        composition["record"]["verification"] = {
-            "tasks": [task], "batches": [unread(private, [task])],
-            "outstanding": [fixtures.pending_work(task["id"], "the bundle manifest cannot be read")]}
-        self.write(private, composition)
-        _report, record = self.succeeded(private, store, composition=composition)
-        self.assertEqual((record["status"], record["run"]["coverage"]), ("Incomplete", "incomplete"))
-
-        # Ids that are not strings get a named refusal over such a batch, not a traceback.
-        composition["record"]["verification"]["tasks"][0]["id"] = ["payments/retry-idempotency"]
-        composition["record"]["verification"]["outstanding"][0]["id"] = {"id": task["id"]}
-        self.write(private, composition)
-        result = self.finalize(private, store)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
-        self.assertIn("failed with exit 1; later stages did not run:", result.stdout)
-
-    def test_a_task_batch_that_is_not_a_name_is_refused_by_schema(self):
-        for shape in (["initial"], {"name": "initial"}):
-            for manifest in (True, False):
-                with self.subTest(batch=shape, manifest=manifest):
-                    private = self.directory("batch-shape")
-                    store = self.store(private)
-                    composition = self.composition(private, store)
-                    task = fixtures.candidate_task()
-                    batch = dict(bundle(private, [task]), name="initial", phase="initial")
-                    if not manifest:
-                        (private / "initial" / "manifest.json").unlink()
-                    composition["record"]["verification"]["tasks"] = [dict(task, batch=shape)]
-                    composition["record"]["verification"]["batches"] = [batch]
-                    self.write(private, composition)
-                    result = self.finalize(private, store)
-                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn("compose failed with exit 1", result.stdout)
-                    self.assertIn("record.verification.tasks[0]: schema: `batch` must be a batch name or null", result.stdout)
-                    self.assertNotIn("Traceback", result.stderr)
 
     def test_every_anchor_form_carries_each_body_once(self):
         private = self.directory("anchors")
@@ -409,7 +285,6 @@ class Finalize(unittest.TestCase):
             {"id": "log/old-obsolete", "classification": "obsolete", "action": "consider", "note": "The code is gone.",
              "thread_id": None, "comment_id": None},
         ]
-        composition["record"]["routed"]["disputed"] = ["api/old-disputed"]
         threads = packet({"PRRT_fixed": [101, 102], "PRRT_open": [201], "PRRT_nv": [301], "PRRT_disputed": [401],
                           "PRRT_accepted": [501], "PRRT_other": [601]})
         (private / "packet.json").write_text(json.dumps(threads), encoding="utf-8")
@@ -435,9 +310,8 @@ class Finalize(unittest.TestCase):
 
     def test_missing_accounting_is_refused(self):
         removals = [("record",)] + [("record", key) for key in
-                                    ("repository", "requirements", "files", "check_evidence", "verification", "routed")]
-        removals += [("record", "verification", key) for key in ("tasks", "batches", "outstanding")]
-        removals += [("record", "routed", key) for key in ("unresolved", "disputed", "unrecoverable_inputs")]
+                                    ("repository", "requirements", "files", "check_evidence", "verification")]
+        removals += [("record", "verification", key) for key in ("tasks", "outstanding")]
         for path in removals:
             with self.subTest(missing=".".join(path)):
                 private = self.directory("accounting")
@@ -459,11 +333,10 @@ class Finalize(unittest.TestCase):
         cases = [
             ("file-accounting", lambda r: r["files"].pop()),
             ("check-evidence", lambda r: r["check_evidence"][0].update(head=fixtures.PRIOR)),
-            ("stable-id", lambda r: r["routed"]["unresolved"].append("payments/unknown")),
             ("verification", lambda r: r["verification"].update(tasks=[])),
             ("requirements", lambda r: r["requirements"][0].update({"class": "wish"})),
             ("record-paths", lambda r: r["paths"].update(evidence_packet="evidence.md")),
-            ("coverage-gaps", lambda r: r["routed"]["unrecoverable_inputs"].append("the benchmark")),
+            ("coverage-gaps", lambda r: r["verification"]["outstanding"].append(fixtures.pending_work("premise-2", "a run"))),
         ]
         for rule, change in cases:
             with self.subTest(rule=rule):
@@ -477,15 +350,6 @@ class Finalize(unittest.TestCase):
                 self.assertIn("compose failed with exit 1", result.stdout)
                 self.assertIn(f": {rule}: ", result.stdout)
                 self.assertEqual(self.consumables(private), [])
-        private = self.directory("allowance")
-        store = self.store(private)
-        composition = self.composition(private, store)
-        composition["record"]["verification"]["allowance"]["initial_spent"] = False
-        self.write(private, composition)
-        result = self.finalize(private, store)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("derive failed with exit 1", result.stdout)
-        self.assertIn("`allowance={\"initial_spent\": false, \"follow_up_spent\": false}` conflicts", result.stdout)
 
     def test_invalid_reply_ids_and_packets(self):
         good = {"id": "queue/old-open", "classification": "still-open", "action": "consider", "note": "Still open.",
@@ -696,7 +560,7 @@ MESSAGE = "Keep the key\n\nReuse one idempotency key per logical charge.\n\n"
 
 
 class Derive(unittest.TestCase):
-    """Omitted mechanical fields come from the store, packet, specs and bundles; explicit copies are checked."""
+    """Omitted mechanical fields come from the store, packet and specs; explicit copies are checked."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -771,8 +635,6 @@ class Derive(unittest.TestCase):
         for row in record["check_evidence"]:
             if row["head"] == fixtures.HEAD:
                 row["head"] = head
-        task = fixtures.candidate_task()
-        record["verification"] = {"tasks": [task], "batches": [bundle(private, [task])], "outstanding": []}
         return value
 
     def explicit(self, private, kind, packet_path=None):
@@ -790,10 +652,6 @@ class Derive(unittest.TestCase):
         value["record"]["paths"] = {"private_dir": str(private), "store": str(self.store(kind)),
                                     "composition": str(private / "composition.json"), "skill_root": str(SKILL)}
         value["record"]["lineage"] = []
-        verification = value["record"]["verification"]
-        verification["allowance"] = {"initial_spent": True, "follow_up_spent": False}
-        for batch in verification["batches"]:
-            batch.update(name="initial", phase="initial", raw_return=str(Path(batch["bundle"]) / "raw-return.json"))
         return value
 
     def forge_packet(self, private, **pr):
@@ -817,7 +675,7 @@ class Derive(unittest.TestCase):
         self.assertIn(needle, result.stdout)
         self.assertEqual(sorted(n for n in (*OUTPUTS, "report.md") if (private / n).exists()), [])
 
-    def test_targets_derive_identity_paths_batches_and_packet_identity(self):
+    def test_targets_derive_identity_paths_and_packet_identity(self):
         for kind in ("pull-request", "range", "worktree"):
             with self.subTest(kind=kind):
                 private = self.directory()
@@ -826,7 +684,6 @@ class Derive(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 record = json.loads((private / "record.json").read_text(encoding="utf-8"))
                 derived_run, paths = record["run"], record["record"]["paths"]
-                batch = record["record"]["verification"]["batches"][0]
                 context = self.context(kind)
                 self.assertEqual((derived_run["head"], derived_run["merge_base"], derived_run["base_sha"]),
                                  (context["head"], context["merge_base"], self.base))
@@ -844,9 +701,6 @@ class Derive(unittest.TestCase):
                     self.assertEqual((derived_run["target_kind"], derived_run["tree"]), ("worktree", context["snapshot"]["tree"]))
                 self.assertEqual(paths, {"private_dir": str(private), "store": str(self.store(kind)),
                                          "composition": str(private / "composition.json"), "skill_root": str(SKILL)})
-                self.assertEqual((batch["name"], batch["phase"], batch["raw_return"]),
-                                 ("initial", "initial", str(private / "initial" / "raw-return.json")))
-                self.assertEqual(record["record"]["verification"]["allowance"], {"initial_spent": True, "follow_up_spent": False})
                 self.assertEqual(record["finalization"]["inputs"], {"store": str(self.store(kind)), "prior_record": None,
                                                                     "packet": str(extra[1]) if kind == "pull-request" else None})
 
@@ -878,10 +732,6 @@ class Derive(unittest.TestCase):
             ("range", {"record": {"paths": {"private_dir": "/tmp/another"}}}, {}, "`private_dir=\"/tmp/another\"` conflicts"),
             ("range", {"record": {"paths": {"store": "/tmp/another.json"}}}, {}, "`store=\"/tmp/another.json\"` conflicts"),
             ("range", {"record": {"lineage": ["/tmp/elsewhere/record.json"]}}, {}, "`lineage=[\"/tmp/elsewhere/record.json\"]` conflicts"),
-            ("range", {"batch": {"name": "follow-up"}}, {}, "`name=\"follow-up\"` conflicts"),
-            ("range", {"batch": {"phase": "follow-up"}}, {}, "`phase=\"follow-up\"` conflicts"),
-            ("range", {"batch": {"raw_return": "/tmp/repaired.json"}}, {}, "`raw_return=\"/tmp/repaired.json\"` conflicts"),
-            ("range", {"allowance": {"initial_spent": True, "follow_up_spent": True}}, {}, "`allowance="),
             ("worktree", {"run": {"tree": other}}, {}, f"`tree=\"{other}\"` conflicts"),
             ("worktree", {"run": {"target_kind": "range"}}, {}, "`target_kind=\"range\"` conflicts"),
         ]
@@ -895,16 +745,13 @@ class Derive(unittest.TestCase):
                     composition["record"]["paths"] = dict(record["paths"])
                 if "lineage" in record:
                     composition["record"]["lineage"] = record["lineage"]
-                if "allowance" in change:
-                    composition["record"]["verification"]["allowance"] = change["allowance"]
-                composition["record"]["verification"]["batches"][0].update(change.get("batch", {}))
                 extra = self.args(private, kind)
                 if pr:
                     self.forge_packet(private, **pr)
                 result = self.finalize(private, kind, *extra, composition=composition)
                 self.refused(result, "derive", needle, private)
 
-        # Explicit copies that agree are accepted, and so is a raw path spelled through a symlinked directory.
+        # Explicit copies that agree are accepted, and so is a path spelled through a symlinked directory.
         private = self.directory()
         (self.root / "alias").symlink_to(private)
         composition = self.authored(private, "range")
@@ -912,26 +759,6 @@ class Derive(unittest.TestCase):
         composition["record"]["paths"] = {"private_dir": str(self.root / "alias")}
         result = self.finalize(private, "range", composition=composition)
         self.assertEqual(result.returncode, 0, result.stdout)
-
-        # A bundle and an accounting report for different manifests do not pair: another bundle ID, or an edited
-        # manifest under the same ID.
-        for change in ({"bundle_id": "bundle-rebuilt"}, {"candidate_ids": []}):
-            private = self.directory()
-            composition = self.authored(private, "range")
-            manifest = private / "initial" / "manifest.json"
-            manifest.write_text(json.dumps({**json.loads(manifest.read_text(encoding="utf-8")), **change}), encoding="utf-8")
-            result = self.finalize(private, "range", composition=composition)
-            self.refused(result, "derive", "accounts a return to another manifest", private)
-
-        # A batch built or accounted by the retired helpers is refused rather than read.
-        for name, change in (("manifest.json", {"format": "verifier-manifest/2"}),
-                             ("accounting.json", {"format": "verifier-accounting/2"})):
-            private = self.directory()
-            composition = self.authored(private, "range")
-            path = private / "initial" / name
-            path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **change}), encoding="utf-8")
-            result = self.finalize(private, "range", composition=composition)
-            self.refused(result, "derive", "rebuild and reaccount the batch", private)
 
     def test_packet_context_follows_the_saved_packet(self):
         """An edited packet changes the digest the finalizer derives; a copy computed before the edit is refused."""
@@ -977,19 +804,23 @@ class Derive(unittest.TestCase):
                 self.refused(result, stage, needle, private)
 
     def test_example_finalizes(self):
-        """--example, with only its placeholders pointed at this run, finalizes as written."""
-        private = self.directory()
-        shown = run([RENDER, "--example"])
-        text = shown.stdout.replace("/tmp/review-code-XXXXXX", str(private))
-        text = text.replace(fixtures.HEAD, self.head).replace(fixtures.BASE, self.base)
-        example = json.loads(text)
-        bundle(private, example["record"]["verification"]["tasks"])
-        path = self.forge_packet(private)
-        value = json.loads(path.read_text(encoding="utf-8"))
-        path.write_text(json.dumps(dict(value, threads=packet({"PRRT_kwDOABCD12": [1001]})["threads"])), encoding="utf-8")
-        result = self.finalize(private, "pull-request", "--packet", path, composition=example)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((private / "report.md").is_file())
+        """--example, with only its placeholders pointed at this run, finalizes as written for each target."""
+        for kind in ("pull-request", "range", "worktree"):
+            with self.subTest(kind=kind):
+                private = self.directory()
+                shown = run([RENDER, "--example", *([] if kind == "pull-request" else [kind])])
+                text = shown.stdout.replace(fixtures.HEAD, self.context(kind)["head"]).replace(fixtures.BASE, self.base)
+                example, _ = json.JSONDecoder().raw_decode(text)
+                extra = []
+                if kind == "pull-request":
+                    path = self.forge_packet(private)
+                    value = json.loads(path.read_text(encoding="utf-8"))
+                    path.write_text(json.dumps(dict(value, threads=packet({"PRRT_kwDOABCD12": [1001]})["threads"])), encoding="utf-8")
+                    extra = ["--packet", path]
+                result = self.finalize(private, kind, *extra, composition=example)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                report = (private / "report.md").read_text(encoding="utf-8")
+                self.assertIn("trigger `must-fix`: demonstrated. Evidence: `node probe.js`", report)
 
     def test_omitted_judgments_are_never_approval(self):
         cases = [
@@ -1082,8 +913,8 @@ class PriorRecord(unittest.TestCase):
                 "impact": "The new error is undocumented.", "change": "Name the frozen error in the docstring.",
                 "anchor": {"type": "line", "path": "src/ledger.py", "start_line": 2, "end_line": 2, "side": "RIGHT"}}
 
-    def composition(self, status="Changes Requested", findings=None, tasks=None, batches=None, prior_items=None,
-                    outstanding=None, routed=None, coverage="complete", gaps=None, files="complete"):
+    def composition(self, status="Changes Requested", findings=None, tasks=None, prior_items=None,
+                    outstanding=None, coverage="complete", gaps=None, files="complete"):
         summary = {"status": status, "intent": "Freeze accounts.", "issue_fit": "The spec's freeze rule, checked row by row.",
                    "coverage": "Complete merge-base diff reviewed."}
         if gaps:
@@ -1098,8 +929,7 @@ class PriorRecord(unittest.TestCase):
             "record": {"repository": str(self.repo), "requirements": [],
                        "files": [{"path": "src/ledger.py", "state": "reviewed" if files == "complete" else "unreviewed"}],
                        "check_evidence": [],
-                       "verification": {"tasks": tasks or [], "batches": batches or [], "outstanding": outstanding or []},
-                       "routed": routed or {"unresolved": [], "disputed": [], "unrecoverable_inputs": []}},
+                       "verification": {"tasks": tasks or [], "outstanding": outstanding or []}},
         }
 
     def finalize(self, private, head_index, composition, prior=None, extra=()):
@@ -1119,19 +949,12 @@ class PriorRecord(unittest.TestCase):
         self.assertIn(f"{stage} failed with exit 1", result.stdout)
         self.assertIn(needle, result.stdout)
 
-    def first(self, findings=None, follow_up=False):
-        """R1 at the first head: a confirmed must-fix and a consider, with the initial batch (and the follow-up) spent."""
-        private = self.directory()
-        task = fixtures.candidate_task(FINDING_ID)
-        batches = [bundle(private, [task])]
-        if follow_up:
-            batches.append(bundle(private, [], "follow-up", "follow-up"))
-        composition = self.composition(findings=findings or [self.must_fix(), self.consider()], tasks=[task], batches=batches)
-        return self.accepted(private, 0, composition)
+    def first(self):
+        """R1 at the first head: a demonstrated must-fix and a consider."""
+        return self.accepted(self.directory(), 0, self.composition(findings=[self.must_fix(), self.consider()], tasks=[self.proof()]))
 
-    def carried(self, source, trigger="must-fix", batch="initial"):
-        return {"id": FINDING_ID, "type": "candidate", "trigger": trigger, "batch": batch, "ruling": "confirmed",
-                "confirmed_in": str(source)}
+    def proof(self):
+        return fixtures.candidate_task(FINDING_ID)
 
     def open_items(self, finding="still-open", consider="fixed"):
         return [{"id": FINDING_ID, "classification": finding, "action": "must-fix", "note": "Only the source is checked."},
@@ -1139,134 +962,71 @@ class PriorRecord(unittest.TestCase):
 
     # --- success paths ----------------------------------------------------------------
 
-    def test_two_hop_lineage_carries_a_confirmation_and_the_allowance(self):
+    def test_two_hop_lineage_proves_an_open_blocker_at_each_head(self):
         r1 = self.first()
-        # R2 keeps the blocker open, carries its confirmation from R1 and spends the follow-up on a new premise.
-        private = self.directory()
-        premise = fixtures.premise_task(batch="follow-up")
-        follow = bundle(private, [premise], "follow-up", "follow-up")
-        r2 = self.accepted(private, 1, self.composition(findings=[self.must_fix()], tasks=[self.carried(r1), premise], batches=[follow],
-                                                        prior_items=self.open_items()), r1)
+        self.refused(self.finalize(self.directory(), 1, self.composition(findings=[self.must_fix()], prior_items=self.open_items()), r1),
+                     "a claim without that proof stays unpublished")
+        r2 = self.accepted(self.directory(), 1, self.composition(findings=[self.must_fix()], tasks=[self.proof()],
+                                                                  prior_items=self.open_items()), r1)
         record = json.loads(r2.read_text(encoding="utf-8"))
         self.assertEqual((record["lineage"], record["prior_record"]), ([str(r1)], str(r1)))
-        self.assertEqual(record["record"]["verification"]["allowance"], {"initial_spent": True, "follow_up_spent": True})
-        report = (r2.parent / "report.md").read_text(encoding="utf-8")
-        self.assertIn(f"batch `initial` of `{r1}`: confirmed.", report)
-        self.assertIn(f"counting what the prior record `{r1}` spent.", report)
-        # R3 carries the same provenance through R2, not R2 itself, and has nothing left to spend.
-        private = self.directory()
-        r3 = self.accepted(private, 2, self.composition(findings=[self.must_fix()], tasks=[self.carried(r1)],
-                                                        prior_items=self.open_items()[:1]), r2)
+        r3 = self.accepted(self.directory(), 2, self.composition(status="Approved", prior_items=self.open_items("fixed")[:1]), r2)
         record = json.loads(r3.read_text(encoding="utf-8"))
-        self.assertEqual(record["lineage"], [str(r1), str(r2)])
-        self.assertEqual(record["record"]["verification"]["allowance"], {"initial_spent": True, "follow_up_spent": True})
+        self.assertEqual((record["status"], record["run"]["coverage"], record["lineage"]), ("Approved", "complete", [str(r1), str(r2)]))
+        self.assertEqual([p["classification"] for p in record["prior_items"]], ["fixed"])
         checked = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r1, "--lineage", r2, "--lineage", r3, r3.parent])
         self.assertEqual(checked.returncode, 0, checked.stdout)
-        # Through R2 the provenance is still R1's batch: naming R2, or a batch R1 never confirmed it in, is refused.
-        for source, batch, needle in ((r2, "initial", "carry that provenance unchanged"),
-                                      (r1, "follow-up", "carry that provenance unchanged"),
-                                      (self.root / "elsewhere.json", "initial", "neither the prior record nor in its lineage")):
-            with self.subTest(source=str(source), batch=batch):
-                result = self.finalize(self.directory(), 2, self.composition(findings=[self.must_fix()],
-                                                                             tasks=[self.carried(source, batch=batch)],
-                                                                             prior_items=self.open_items()[:1]), r2)
-                self.refused(result, needle)
-        result = self.finalize(self.directory(), 2, self.composition(findings=[self.must_fix()],
-                                                                     tasks=[self.carried(r1, trigger="security")],
-                                                                     prior_items=self.open_items()[:1]), r2)
-        self.refused(result, "confirmed it under `must-fix`")
 
-    def test_fixed_must_fix_completes_with_both_batches_spent(self):
-        r1 = self.first(follow_up=True)
-        private = self.directory()
-        r2 = self.accepted(private, 1, self.composition(status="Approved", prior_items=self.open_items("fixed")), r1)
-        record = json.loads(r2.read_text(encoding="utf-8"))
-        self.assertEqual((record["status"], record["run"]["coverage"]), ("Approved", "complete"))
-        self.assertEqual(record["record"]["verification"]["allowance"], {"initial_spent": True, "follow_up_spent": True})
-        self.assertEqual([p["classification"] for p in record["prior_items"]], ["fixed", "fixed"])
-        # A new must-fix after both batches are spent cannot be confirmed: it stays outstanding and the run incomplete.
-        new = self.must_fix(id="ledger/negative-balance", title="Refuse negative balances",
-                            anchor={"type": "line", "path": "src/ledger.py", "start_line": 2, "end_line": 2, "side": "RIGHT"})
-        pending = fixtures.candidate_task("ledger/negative-balance", batch=None, ruling="pending")
-        result = self.finalize(self.directory(), 1, self.composition(status="Changes Requested", findings=[new], tasks=[pending],
-                                                                     prior_items=self.open_items("fixed")), r1)
-        self.refused(result, "requires a candidate task with its id")
-        spent = bundle(self.directory(), [fixtures.candidate_task("ledger/negative-balance", batch="follow-up")], "follow-up", "follow-up")
-        result = self.finalize(self.directory(), 1, self.composition(
-            status="Changes Requested", findings=[new], tasks=[fixtures.candidate_task("ledger/negative-balance", batch="follow-up")],
-            batches=[spent], prior_items=self.open_items("fixed")), r1)
-        self.refused(result, "the prior record already spent its follow-up batch")
-        private = self.directory()
-        self.accepted(private, 1, self.composition(
-            status="Incomplete", tasks=[pending], prior_items=self.open_items("fixed"), coverage="incomplete",
-            outstanding=[fixtures.pending_work("ledger/negative-balance", "must-fix candidate arrived after the follow-up was spent")]), r1)
+    def test_a_record_from_when_verifiers_ruled_continues(self):
+        """A record finalized before v5b-39 passes --check and continues; its confirmation is proved again, not carried."""
+        r1 = self.first()
+        record = json.loads(r1.read_text(encoding="utf-8"))
+        record["workflow"] = "v5b-36"
+        verification = record["record"]["verification"]
+        confirmed = {"id": FINDING_ID, "type": "candidate", "trigger": "must-fix", "batch": "initial", "ruling": "confirmed"}
+        verification.update(
+            tasks=[confirmed, dict(fixtures.premise_task("premise-2", ruling="unresolved"), batch="initial")],
+            batches=[{"name": "initial", "phase": "initial", "bundle": "/gone", "raw_return": "/gone/return.json",
+                      "accounting": "/gone/accounting.json", "operation": "Agent run_in_background=false"}],
+            allowance={"initial_spent": True, "follow_up_spent": False}, outstanding=["premise-2: the ruling never came"])
+        record["record"]["routed"] = {"unresolved": [CONSIDER_ID], "disputed": [], "unrecoverable_inputs": ["issue-7: its text is unavailable"]}
+        r1.write_text(json.dumps(record), encoding="utf-8")
+        checked = run([RENDER, "--check", "--head", self.heads[0], "--lineage", r1, r1.parent])
+        self.assertEqual((checked.returncode, checked.stdout.splitlines()[0]), (0, "status Changes Requested"))
+        self.refused(self.finalize(self.directory(), 1, self.composition(findings=[self.must_fix()], tasks=[confirmed],
+                                                                         prior_items=self.open_items()), r1),
+                     "`ruling` must be one of ['demonstrated', 'refuted']")
+        result = self.finalize(self.directory(), 1, self.composition(status="Approved", prior_items=self.open_items("fixed")), r1)
+        for identity in ("premise-2", "issue-7"):
+            self.refused(result, f"drops `{identity}`; outstanding work survives")
+        self.assertNotIn(f"drops `{CONSIDER_ID}`", result.stdout)
+        settled = [fixtures.premise_task("premise-2"), self.proof()]
+        self.accepted(self.directory(), 1, self.composition(
+            findings=[self.must_fix()], tasks=settled, prior_items=self.open_items(), coverage="incomplete",
+            outstanding=[fixtures.pending_work("issue-7", "the issue's text")]), r1)
 
     def test_required_unresolved_verification_leaves_it_incomplete(self):
-        private = self.directory()
-        task = fixtures.candidate_task(FINDING_ID)
-        pending = fixtures.premise_task(batch=None, ruling="pending")
-        r1 = self.accepted(private, 0, self.composition(
-            findings=[self.must_fix()], tasks=[task, pending], batches=[bundle(private, [task])], coverage="incomplete",
-            outstanding=[fixtures.pending_work("premise-1", "no awaited route")]))
+        waiting = [fixtures.pending_work("premise-1", "a run on the target platform")]
+        r1 = self.accepted(self.directory(), 0, self.composition(findings=[self.must_fix()], tasks=[self.proof()], coverage="incomplete",
+                                                                 outstanding=waiting))
         # The fix settles the finding, but the outstanding premise survives: complete coverage is refused.
         result = self.finalize(self.directory(), 1, self.composition(status="Approved", prior_items=self.open_items("fixed")[:1]), r1)
         self.refused(result, "drops `premise-1`")
         self.accepted(self.directory(), 1, self.composition(
-            status="Incomplete", prior_items=self.open_items("fixed")[:1], coverage="incomplete", outstanding=[fixtures.pending_work("premise-1", "no awaited route")]), r1)
-        # A task here that settles it lets it go.
-        private = self.directory()
-        holds = fixtures.premise_task(batch="follow-up")
-        self.accepted(private, 1, self.composition(status="Approved", tasks=[holds],
-                                                   batches=[bundle(private, [holds], "follow-up", "follow-up")],
-                                                   prior_items=self.open_items("fixed")[:1]), r1)
-
-    def test_a_settled_routed_item_releases_its_entry(self):
-        settled = self.open_items()[1:]
-        for key in ("unresolved", "disputed"):
-            routed = {"unresolved": [], "disputed": [], "unrecoverable_inputs": [], key: [CONSIDER_ID]}
-            r1 = self.accepted(self.directory(), 0, self.composition(status="Approved", findings=[self.consider()], routed=routed))
-            for name, kept in (("the settling run drops it", None), ("the settling run keeps it and the next drops it", routed)):
-                with self.subTest(key=key, case=name):
-                    r2 = self.accepted(self.directory(), 1, self.composition(status="Approved", prior_items=settled, routed=kept), r1)
-                    r3 = self.accepted(self.directory(), 2, self.composition(status="Approved"), r2)
-                    checked = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r1, "--lineage", r2, "--lineage", r3, r3.parent])
-                    self.assertEqual((checked.returncode, checked.stdout.splitlines()[:2]), (0, ["status Approved", "coverage complete"]))
-        # An entry is its item's whole id: an open item whose id holds a `:` is not mistaken for a settled prefix,
-        # and of the tasks this run ruled on only one named by that whole id releases it.
-        colon = "ledger:post-docstring"
-        routed = {"unresolved": [colon], "disputed": [], "unrecoverable_inputs": []}
-        finding = dict(self.consider(), id=colon)
-        r1 = self.accepted(self.directory(), 0, self.composition(status="Approved", findings=[finding], routed=routed))
-        still_open = [{"id": colon, "classification": "still-open", "action": "consider", "note": "Still undocumented."}]
-        result = self.finalize(self.directory(), 1, self.composition(status="Approved", findings=[finding], prior_items=still_open), r1)
-        self.refused(result, f"drops `{colon}`")
-        for task, releases in ((fixtures.premise_task("ledger"), False), (fixtures.candidate_task(colon), True)):
-            with self.subTest(task=task["id"]):
-                private = self.directory()
-                result = self.finalize(private, 1, self.composition(status="Approved", findings=[finding], prior_items=still_open,
-                                                                    tasks=[task], batches=[bundle(private, [task])]), r1)
-                if releases:
-                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                else:
-                    self.refused(result, f"drops `{colon}`")
-        # An unrecoverable input names no item, so settling every item releases nothing.
-        missing = dict(status="Incomplete", coverage="incomplete",
-                       outstanding=[fixtures.pending_work("the benchmark artifact", "the supplied benchmark artifact")])
-        r1 = self.accepted(self.directory(), 0, self.composition(
-            findings=[self.consider()], routed={"unresolved": [], "disputed": [], "unrecoverable_inputs": ["the benchmark artifact"]}, **missing))
-        result = self.finalize(self.directory(), 1, self.composition(status="Approved", prior_items=settled), r1)
-        self.refused(result, "drops `the benchmark artifact`; an unrecoverable input survives until a task in this run settles it")
+            status="Incomplete", prior_items=self.open_items("fixed")[:1], coverage="incomplete", outstanding=waiting), r1)
+        # A task here that settles it lets it go, whether the premise holds or the claim is refuted.
+        for task in (fixtures.premise_task(), fixtures.candidate_task("premise-1", ruling="refuted")):
+            with self.subTest(task["ruling"]):
+                self.accepted(self.directory(), 1, self.composition(status="Approved", tasks=[task],
+                                                                    prior_items=self.open_items("fixed")[:1]), r1)
 
     def test_sibling_fork_is_rejected_by_the_callers_lineage_check(self):
         r1 = self.first()
-        r2 = self.accepted(self.directory(), 1, self.composition(findings=[self.must_fix()], tasks=[self.carried(r1)],
+        r2 = self.accepted(self.directory(), 1, self.composition(findings=[self.must_fix()], tasks=[self.proof()],
                                                                   prior_items=self.open_items()), r1)
-        # A sibling that continues R1 again passes the one-hop check and reuses R1's unspent follow-up ...
-        private = self.directory()
-        premise = fixtures.premise_task(batch="follow-up")
-        sibling = self.accepted(private, 2, self.composition(
-            findings=[self.must_fix()], tasks=[self.carried(r1), premise], batches=[bundle(private, [premise], "follow-up", "follow-up")],
-            prior_items=self.open_items()), r1)
+        # A sibling that continues R1 again passes the one-hop check ...
+        sibling = self.accepted(self.directory(), 2, self.composition(findings=[self.must_fix()], tasks=[self.proof()],
+                                                                      prior_items=self.open_items()), r1)
         # ... so the caller, whose latest accepted record is R2, requires R2 and everything it dispatched in the lineage.
         refused = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r2, "--lineage", sibling, sibling.parent])
         self.assertEqual(refused.returncode, 1, refused.stdout)
@@ -1281,19 +1041,15 @@ class PriorRecord(unittest.TestCase):
 
     def test_delta_review_after_unfinished_verification(self):
         # Every file was reviewed and only a premise is outstanding, so the next run reviews the delta and carries it.
-        private = self.directory()
-        task = fixtures.candidate_task(FINDING_ID)
-        pending = fixtures.premise_task(batch=None, ruling="pending")
-        outstanding = [fixtures.pending_work("premise-1", "an awaited verifier ruling on the premise")]
-        r1 = self.accepted(private, 0, self.composition(
-            findings=[self.must_fix()], tasks=[task, pending], batches=[bundle(private, [task])], coverage="incomplete",
-            outstanding=outstanding))
+        outstanding = [fixtures.pending_work("premise-1", "a run on the target platform")]
+        r1 = self.accepted(self.directory(), 0, self.composition(findings=[self.must_fix()], tasks=[self.proof()], coverage="incomplete",
+                                                                 outstanding=outstanding))
         prior = json.loads(r1.read_text(encoding="utf-8"))
         self.assertEqual({key: prior["run"][key] for key in ("files", "verification", "coverage")},
                          {"files": "complete", "verification": "incomplete", "coverage": "incomplete"})
         body = prior["summary"]["body"]
-        self.assertIn("## Unfinished verification\n\n- `premise-1` — The verifier has not ruled on `premise-1`. "
-                      "Settled by: an awaited verifier ruling on the premise", body)
+        self.assertIn("## Unfinished verification\n\n- `premise-1` — Nothing has settled `premise-1`. "
+                      "Settled by: a run on the target platform", body)
         self.assertIn("files=complete verification=incomplete coverage=incomplete -->", prior["summary"]["trailer"])
 
         def delta(**change):
@@ -1312,10 +1068,8 @@ class PriorRecord(unittest.TestCase):
         self.refused(self.finalize(self.directory(), 1, delta(status="Needs Information", coverage="incomplete",
                                                               outstanding=outstanding), r1), "contradicts `run.coverage=incomplete`")
         self.refused(self.finalize(self.directory(), 1, delta(status="Approved"), r1), "drops `premise-1`")
-        # Settling the item in the delta review's own batch lets it approve.
-        private = self.directory()
-        holds = fixtures.premise_task(batch="follow-up")
-        self.accepted(private, 1, delta(status="Approved", tasks=[holds], batches=[bundle(private, [holds], "follow-up", "follow-up")]), r1)
+        # Settling the item in the delta review lets it approve.
+        self.accepted(self.directory(), 1, delta(status="Approved", tasks=[fixtures.premise_task()]), r1)
 
     def delta(self, prior_index, **change):
         value = self.composition(**change)
@@ -1323,25 +1077,21 @@ class PriorRecord(unittest.TestCase):
         return value
 
     def test_delta_review_carries_settled_premises_from_the_prior_record(self):
-        # R1 confirms a blocker and settles one premise; a second premise is still pending.
-        private = self.directory()
-        task, holds = fixtures.candidate_task(FINDING_ID), fixtures.premise_task()
-        pending = fixtures.premise_task("premise-2", batch=None, ruling="pending")
-        r1 = self.accepted(private, 0, self.composition(
-            findings=[self.must_fix()], tasks=[task, holds, pending], batches=[bundle(private, [task, holds])],
-            coverage="incomplete", outstanding=[fixtures.pending_work("premise-2", "an awaited verifier ruling")]))
+        # R1 proves a blocker and settles one premise; a second premise is still outstanding.
+        holds = fixtures.premise_task()
+        waiting = [fixtures.pending_work("premise-2", "a run on the target platform")]
+        r1 = self.accepted(self.directory(), 0, self.composition(findings=[self.must_fix()], tasks=[self.proof(), holds],
+                                                                 coverage="incomplete", outstanding=waiting))
         body = json.loads(r1.read_text(encoding="utf-8"))["summary"]["body"]
         self.assertIn(f"## Settled premises\n\n- `premise-1` (data-integrity) at `{self.heads[0]}` — {holds['premise']}\n", body)
         self.assertNotIn("`premise-2` (", body)
         carried = {"id": holds["id"], "area": holds["area"], "premise": holds["premise"], "head": self.heads[0]}
         fixed = self.open_items("fixed")[:1]
-        # R2 reviews the delta, carries premise-1 unchallenged and settles premise-2 in its follow-up.
-        private = self.directory()
-        settles = fixtures.premise_task("premise-2", batch="follow-up")
-        value = self.delta(0, status="Approved", prior_items=fixed, tasks=[settles],
-                           batches=[bundle(private, [settles], "follow-up", "follow-up")])
+        # R2 reviews the delta, carries premise-1 unchallenged and settles premise-2.
+        settles = fixtures.premise_task("premise-2")
+        value = self.delta(0, status="Approved", prior_items=fixed, tasks=[settles])
         value["record"]["verification"]["carried_premises"] = [carried]
-        r2 = self.accepted(private, 1, value, r1)
+        r2 = self.accepted(self.directory(), 1, value, r1)
         body = json.loads(r2.read_text(encoding="utf-8"))["summary"]["body"]
         self.assertIn(f"- `premise-2` (data-integrity) at `{self.heads[1]}` — ", body)
         self.assertIn(f"- `premise-1` (data-integrity) at `{self.heads[0]}` — ", body)
@@ -1354,20 +1104,20 @@ class PriorRecord(unittest.TestCase):
         r3 = self.accepted(self.directory(), 2, value, r2)
         checked = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r1, "--lineage", r2, "--lineage", r3, r3.parent])
         self.assertEqual(checked.returncode, 0, checked.stdout)
-        # A premise no earlier round settled cannot be carried: the pending one, an unknown one, or a changed copy.
-        for name, entry in (("pending in the prior", dict(carried, id="premise-2")),
+        # A premise no earlier round settled cannot be carried: the outstanding one, an unknown one, or a changed copy.
+        for name, entry in (("outstanding in the prior", dict(carried, id="premise-2")),
                             ("never challenged", dict(carried, id="premise-3")),
                             ("another head", dict(carried, head=self.heads[1])),
                             ("rewritten text", dict(carried, premise="The lookup may fail.")),
                             ("another area", dict(carried, area="security"))):
             with self.subTest(name):
                 value = self.delta(0, status="Incomplete", coverage="incomplete", prior_items=fixed,
-                                   outstanding=[fixtures.pending_work("premise-2", "an awaited verifier ruling")])
+                                   outstanding=waiting)
                 value["record"]["verification"]["carried_premises"] = [entry]
                 self.refused(self.finalize(self.directory(), 1, value, r1), "a premise no earlier round settled is challenged")
         # A full re-review from the prior record challenges its premises again.
         value = self.composition(status="Incomplete", coverage="incomplete", prior_items=fixed,
-                                 outstanding=[fixtures.pending_work("premise-2", "an awaited verifier ruling")])
+                                 outstanding=waiting)
         value["record"]["verification"]["carried_premises"] = [carried]
         self.refused(self.finalize(self.directory(), 1, value, r1), "only a delta review carries settled premises")
 
@@ -1400,7 +1150,7 @@ class PriorRecord(unittest.TestCase):
 
     def test_prior_record_refusals(self):
         r1 = self.first()
-        good = dict(findings=[self.must_fix()], tasks=[self.carried(r1)], prior_items=self.open_items())
+        good = dict(findings=[self.must_fix()], tasks=[self.proof()], prior_items=self.open_items())
 
         def attempt(prior=r1, head_index=1, extra=(), **change):
             value = self.composition(**{**good, **change})
@@ -1434,15 +1184,12 @@ class PriorRecord(unittest.TestCase):
              "stays `must-fix` until a classification settles it"),
             ("settled item rendered again", dict(prior_items=self.open_items("still-open", "fixed"), findings=[self.must_fix(), self.consider()]),
              "is fixed, so it is settled and not rendered again"),
-            ("unconfirmed carried blocker", dict(tasks=[]), "requires a candidate task with its id"),
-            ("routed dropped", None, "drops `ledger/frozen-transfer`"),
+            ("unproved carried blocker", dict(tasks=[]), "requires a candidate task with its id"),
             ("prior head", None, "starts at its head"),
             ("delta review over a prior unreviewed file", None, "left a changed file unreviewed, so this run reviews the full diff"),
             ("base changed", None, "a re-review after fixes keeps its base"),
             ("repository changed", None, "but the prior record reviewed"),
             ("lineage rewritten", None, "`lineage=[]` conflicts"),
-            ("allowance below the prior", None, "`allowance={\"initial_spent\": false, \"follow_up_spent\": false}` conflicts"),
-            ("initial batch again", None, "the prior record already spent its initial batch"),
             ("prior inside this directory", None, "finalize refused"),
         ]
         for name, change, needle in cases:
@@ -1452,28 +1199,14 @@ class PriorRecord(unittest.TestCase):
                     continue
                 value = self.composition(**good)
                 private, stage = self.directory(), "compose"
-                if name == "routed dropped":
-                    # R1b routes its blocker as unresolved; the next run drops it.
-                    routed = {"unresolved": [FINDING_ID], "disputed": [], "unrecoverable_inputs": []}
-                    base = self.directory()
-                    task = fixtures.candidate_task(FINDING_ID)
-                    prior = self.accepted(base, 0, self.composition(findings=[self.must_fix()], tasks=[task],
-                                                                    batches=[bundle(base, [task])], routed=routed))
-                    value["prior_items"] = self.open_items()[:1]
-                    value["record"]["verification"]["tasks"] = [self.carried(prior)]
-                    self.refused(self.finalize(private, 1, value, prior), needle)
-                    continue
                 if name == "prior head":
                     value["run"]["prior_head"] = self.heads[2]
                 elif name == "delta review over a prior unreviewed file":
-                    base = self.directory()
-                    task = fixtures.candidate_task(FINDING_ID)
-                    prior = self.accepted(base, 0, self.composition(
-                        findings=[self.must_fix()], tasks=[task], batches=[bundle(base, [task])], coverage="incomplete",
+                    prior = self.accepted(self.directory(), 0, self.composition(
+                        findings=[self.must_fix()], tasks=[self.proof()], coverage="incomplete",
                         files="incomplete", gaps=["`src/ledger.py` unreviewed: diff chunk missing"]))
                     value.update(prior_items=self.open_items()[:1])
                     value["run"]["prior_head"] = self.heads[0]
-                    value["record"]["verification"]["tasks"] = [self.carried(prior)]
                     self.refused(self.finalize(private, 1, value, prior), needle)
                     continue
                 elif name == "base changed":
@@ -1482,12 +1215,6 @@ class PriorRecord(unittest.TestCase):
                     value["record"]["repository"] = "/elsewhere/repo"
                 elif name == "lineage rewritten":
                     value["record"]["lineage"], stage = [], "derive"
-                elif name == "allowance below the prior":
-                    value["record"]["verification"]["allowance"], stage = {"initial_spent": False, "follow_up_spent": False}, "derive"
-                elif name == "initial batch again":
-                    task = fixtures.candidate_task(FINDING_ID)
-                    value["record"]["verification"]["tasks"] = [task]
-                    value["record"]["verification"]["batches"] = [bundle(private, [task])]
                 elif name == "prior inside this directory":
                     result = self.finalize(r1.parent, 1, value, r1)
                     self.assertEqual(result.returncode, 1, result.stdout)
@@ -1496,8 +1223,130 @@ class PriorRecord(unittest.TestCase):
                     continue
                 self.refused(self.finalize(private, 1, value, r1), needle, stage)
 
-        # Without a prior record a local target has no prior items or carried confirmations.
+        # Without a prior record a local target has no prior items.
         self.refused(self.finalize(self.directory(), 1, self.composition(**good)), "a local target carries prior state only from a prior record")
+
+
+class CompactAuthoringTests(unittest.TestCase):
+    """Exercise v5b-40 compact authoring shortcuts, bootstrap store derivation, routed refusal, and --export-dir."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        for cmd in (
+            ["git", "init", "-q"],
+            ["git", "config", "user.name", "Test"],
+            ["git", "config", "user.email", "test@example.invalid"],
+            ["git", "remote", "add", "origin", "https://github.com/acme/payments.git"],
+        ):
+            subprocess.run(cmd, cwd=self.repo, check=True, capture_output=True)
+        (self.repo / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "Base"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "branch", "-M", "main"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", "-qb", "topic"], cwd=self.repo, check=True, capture_output=True)
+        (self.repo / "a.py").write_text("def f():\n    return 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "Change return value"], cwd=self.repo, check=True, capture_output=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def build_store(self, private: Path, *extra: str) -> Path:
+        store = private / "review-context.json"
+        res = subprocess.run(
+            [sys.executable, str(SCRIPTS / "review_context.py"), "--base", "main", "--head", "topic", "--store", str(store), *extra],
+            cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return store
+
+    def base_compact(self) -> dict:
+        return {
+            "run": {"files": "complete", "verification": "complete", "coverage": "complete", "issues": [], "specs": []},
+            "summary": {
+                "status": "Changes Requested",
+                "intent": "Update f return value.",
+                "issue_fit": "No issue linked; judged against commit message.",
+                "coverage": "Full diff reviewed.",
+                "check_details": ["Ran focused check at head and merge-base."],
+            },
+            "findings": [{
+                "id": "a/wrong-return",
+                "title": "Return 1 instead of 2",
+                "priority": "P1", "action": "must-fix", "kind": "bug",
+                "trigger": "Any caller invokes f().",
+                "impact": "Callers receive 2 instead of 1.",
+                "change": "Restore return 1.",
+                "anchor": {"type": "line", "path": "a.py", "start_line": 2, "end_line": 2, "side": "RIGHT"},
+                "proof": "Opened a.py:2; f() returns 2 at head vs 1 at merge-base.",
+            }],
+            "questions": [],
+            "prior_items": [],
+            "record": {
+                "requirements": [],
+                "files": "all-reviewed",
+                "check_evidence": [
+                    {"check": "python3 -c 'import a'", "head": "head", "outcome": "reviewer-executed", "reason": "exited 0"},
+                    {"check": "python3 -c 'import a'", "head": "merge-base", "outcome": "reviewer-executed", "reason": "exited 0"},
+                ],
+                "verification": {"tasks": [], "outstanding": []},
+            },
+        }
+
+    def test_compact_bootstrap_proof_aliases_and_export(self):
+        private = self.root / "p1"
+        private.mkdir()
+        export_dir = self.root / "exported"
+        store = self.build_store(private)
+        res = subprocess.run(
+            [sys.executable, str(RENDER), "--store", str(store), "--export-dir", str(export_dir), "--stdin", str(private)],
+            input=json.dumps(self.base_compact()), cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(f"report {export_dir / 'report.md'}", res.stdout)
+        for name in ("composition.json", "record.json", "payload.json", "batch.json", "report.md"):
+            self.assertEqual((private / name).read_bytes(), (export_dir / name).read_bytes())
+        rec = json.loads((private / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(rec["workflow"], rr.WORKFLOW)
+        self.assertEqual(rec["record"]["repository"], "acme/payments")
+        self.assertEqual(rec["record"]["files"], [{"path": "a.py", "state": "reviewed"}])
+        self.assertEqual(rec["record"]["verification"]["tasks"][0]["id"], "a/wrong-return")
+        self.assertEqual(rec["record"]["verification"]["tasks"][0]["ruling"], "demonstrated")
+        checks = rec["record"]["check_evidence"]
+        self.assertEqual(checks[0]["outcome"], "reviewer-executed")
+        self.assertEqual(checks[1]["outcome"], "historical")
+        self.assertIn("reviewer-executed at merge-base", checks[1]["reason"])
+
+    def test_compact_guards_refuse_conflicts_and_routed(self):
+        private = self.root / "p2"
+        private.mkdir()
+        store = self.build_store(private, "--chunk-bytes", "50")
+        (private / "composition.json").write_text(json.dumps(self.base_compact()), encoding="utf-8")
+        res = run([RENDER, "--store", str(store), str(private)], cwd=self.repo)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("diff chunk(s) unconsumed", res.stdout)
+
+        private2 = self.root / "p3"
+        private2.mkdir()
+        store2 = self.build_store(private2)
+        dup = self.base_compact()
+        dup["record"]["verification"]["tasks"].append(
+            {"id": "a/wrong-return", "type": "candidate", "trigger": "must-fix", "ruling": "demonstrated", "evidence": "dup"}
+        )
+        (private2 / "composition.json").write_text(json.dumps(dup), encoding="utf-8")
+        res2 = run([RENDER, "--store", str(store2), str(private2)], cwd=self.repo)
+        self.assertEqual(res2.returncode, 1)
+        self.assertIn("write proof once", res2.stdout)
+
+        routed = self.base_compact()
+        routed["record"]["routed"] = {"unrecoverable_inputs": ["x"]}
+        (private2 / "composition.json").write_text(json.dumps(routed), encoding="utf-8")
+        res3 = run([RENDER, "--store", str(store2), str(private2)], cwd=self.repo)
+        self.assertEqual(res3.returncode, 1)
+        self.assertIn("record.routed", res3.stdout)
 
 
 if __name__ == "__main__":

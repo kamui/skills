@@ -1514,3 +1514,105 @@ The removal subtracts 153 bytes and 22 words from every measured path except the
 The Changed tests section gains one bullet: an existing test that could catch its defect at the merge-base but no longer can at head is a correctness `must-fix` gap until the change or an authorized person explicitly accepts losing that protection. The maintainer chose the coverage-inclusive policy the k-graphql-js-1582 register allowed, because the baseline reviewers found the fixture that bypasses stack creation and still approved under the `consider` cap for ineffective tests. The bullet overrides that cap and the test-hygiene clause in Priority and action only for demonstrated lost protection. Missing extra assertions, pre-existing ineffective tests and optional additional cases stay `consider`. An accepted loss resolves through prior-state's existing `accepted` state. The workflow identity moves from `v5b-28` to `v5b-28-x382`, as #380 requires of skill changes, so the duplicate-review shortcut cannot reuse a review made under the old cap and the experiment stays identifiable.
 
 **Budget.** The bullet adds 221 bytes and 37 words to the always-loaded set, and the identity in `output.md` 5 bytes more, so the set rises from 29,990 to 30,216, a first review from 48,711 to 48,937, the required-verifier path from 60,888 to 61,114, a re-review from 57,904 to 58,130 and the runtime total from 73,494 to 73,720. The verifier example brief, which embeds Changed tests, rises from 20,978 to 21,199. The always-loaded, required-verifier, re-review and example-brief limits rise to the next thousand; the runtime total stays inside 74,000. The bytes buy the experiment [#382](https://github.com/kamui/skills/issues/382) preregisters under [#389](https://github.com/kamui/skills/issues/389)'s protocol: GT-k1 must-fix with a sufficient remedy in 3/3 GraphQL replicates, GraphQL approvals falling from 2/2 to 0/3, and no new false findings or recall loss on the other targets. If it fails, revert the bullet, those four limits and the identity.
+
+## Proof replaces mandatory verification, 2026-12-22
+
+The [ablation analysis of 2026-09-28](../research/review-code-large-part-ablation-2026-09-28/README.md) found that independent verification was the largest part with evidence against it, and left adoption to a wider screen. The code-review-bench runs filed since then widen the evidence without a new paid run. They cover seven `review-code` setups, 205 admitted reviews of ten pull requests, and five models. The figures below count those ten pull requests. Over all 48 reviews of the newest Opus 5.5 setup, which include other pull requests, the verifier refuted 9 of 87 candidates, and nobody has checked those refutations against the answer key. "Almost never" is therefore established for Fable 5.2, where the verifier confirmed all 89 candidates in 48 reviews, and is weaker for Opus 5.5.
+
+| Measure | Result |
+| --- | --- |
+| Candidate tasks | 220 confirmed, 8 unresolved, 5 refuted, 1 never dispatched |
+| What the 5 refutations removed | 1 registered serious defect, which the review then missed; 1 variant of a serious defect the review still caught; 2 candidates that a failed premise had itself raised; 1 unclassified candidate |
+| Safety premises | 167 held, 29 failed, 8 unresolved |
+| Refuted or unproven claims the graders found | 12: 7 observations and 3 questions, which no verifier rules on, and 2 findings |
+| Verification's share of cost, Fable 5.2 | $3.43 of $7.68 per review, against $2.22 for inspecting the change |
+
+The transcripts of the Fable 5.2 run also show what the effort displaced. Reviews proved one blocker and stopped. They filed other real defects as observations without a consequence, or left them out under the cap. They named a failure in a premise's condition, sent the narrowed premise, and reported that it held.
+
+**Replaced rules.** These governed until workflow `v5b-36`:
+
+- "Verify every surviving `must-fix`, every candidate involving security, data integrity, destructive migration, or released compatibility, and every prior PR `must-fix` whose fate the code decides. [...] Mandatory findings publish only when `confirmed`." The triggers now apply when a caller turns independent verification on. The finalizer accepts `demonstrated`, the reviewer's own recorded proof, beside `confirmed`. With independent verification on, the record sets `verification.independent`, the finalizer accepts only `confirmed`, and a run that continues that record keeps the rule.
+- "Before concluding with no blocker on a change involving those risk areas, concurrency, or failover, identify the concrete safety premises the conclusion depends on and have the verifier challenge them." The reviewer now challenges them, and a condition added to keep a premise true is a candidate.
+- "The contract defines what the review must establish; it does not prescribe a search sequence or a fixed checklist of bug patterns." Discovery now fixes one order, list before proving, and five questions. `What this skill adds` is gone, because the sections after it state the same commitments.
+- "An observation is an evidenced, non-actionable fact. Publish at most three [...]; keep others privately as `observation (unpublished, cap)`." A fact with a consequence is now a finding.
+- The `compliance` disposition and the `preserved`, `supported-break`, `violated` and `unresolved` compatibility classes. No script read them, and reviewers searched the finalizer's source to learn where to write them. Compatibility now also covers what an ordinary caller could observe at the base.
+- `Survivor record` in the rubric, which repeated the keys that `--example` prints.
+
+**Finalizer.** `--example` takes the target kind and prints each vocabulary after the composition. The Fable 5.2 reviews read about 42 KB of script source each to find the local-target fields and the allowed values.
+
+**Measured on 2026-12-22, unofficially.** One review each of three pull requests on Fable 5.2 cost $4.45 on average, against $7.69 for the filed reviews of the same cells, and caught 4 of 17 known problems against 3. The rule written beforehand needed 6, so listing before proving did not close the gap to the built-in. The lower cost held. The effect on refuted claims and on a reader's load is still unmeasured. If a false `must-fix` reaches an author, restore the first two rules before the others: they carry the only independent check on one.
+
+**Budget.** No limit changes. The always-loaded set falls from 21,208 to 20,359 bytes, a first review from 39,969 to 39,595, the runtime total from 56,964 to 56,766 and a re-review from 49,382 to 49,263. The path with independent verification on rises from 47,836 to 47,963.
+
+## Older defects in touched code, and no observations, 2026-12-22
+
+Workflow `v5b-37` was measured on three pull requests with Fable 5.2, Opus 5.6 and Sonnet 5.6, one review each, and graded blind against their 17 known problems beside the built-in `/code-review`. The figures are informal and are not scorecard rows.
+
+| Model | `v5b-37` | Built-in, mean of three reviews | `v5b-37` cost | Built-in cost |
+| --- | --- | --- | --- | --- |
+| Opus 5.6 | 9 of 17, 5 of 8 serious | 12.7 of 17, 7.7 of 8 serious | $1.58 | $0.73 |
+| Sonnet 5.6 | 6 of 17, 5 of 8 serious | 10.3 of 17, 7.3 of 8 serious | $0.88 | $0.22 |
+
+On both 5.6 models every serious miss was a defect older than the change, in code that the change rewrote. The built-in reports that class under its own `pre_existing` label. Two causes are mixed. The Fable 5.2 review ran the failing input on two of those problems, got the wrong result, and left both out because the merge-base gave the same result; it also showed a regression from the merge-base and did not report it. That is admission dropping what the review found, shown for those problems on that model. On the 5.6 models the failing input never reached the rewritten code, so most of their misses were never examined: by one count 8 of 10, by the other 11 of 24 across all three models. The change below treats both, with an admission rule and a discovery question.
+
+**Replaced rules.** These governed until workflow `v5b-37`:
+
+- "A code defect must be introduced or materially worsened here." It now also covers a defect that predates the change in code the change touches or in a place that must follow the rule the change sets, at `consider` unless an explicit requirement covers it. The verifier's `pre-existing` refutation narrows to match. This scope comes from the review transcripts. It is wider than the benchmark's own rule on older defects, which stops at the lines a change rewrites and the thing it says it fixes.
+- "An observation is a proven fact that harms no one and that a reader needs; most reviews have none, and at most three publish." Reviews used the channel for a defect without its consequence, and seven of the twelve refuted or unproven claims in the filed runs were observations. The finalizer still reads the list for older records.
+- "A claim you cannot settle is a question or outstanding work, never a finding." It now applies to the behavior. When the behavior is shown and only its reach through a platform is unknown, the finding states that condition.
+- "Run it at the head, and at the merge-base when you call it a regression. Where it cannot run, trace every step through code you opened." A complete trace is now proof, and a run settles what a trace leaves open.
+- "Then return once to the hunks and branches no finding touches, ask again, and settle what that adds." The second look now prints those hunks again.
+- "Before you return, reread the report for what it cannot check." The check moves before finalization, because rereading the rendered report put about 13 KB back into context.
+
+**Finalizer.** It refused at least one record in eight of the nine reviews, each time over bookkeeping, and each refusal cost a request with the whole context. Distinct defects may now share an anchor and a fix site, and a blank optional `source` counts as absent. Six of the nine reviews recorded a premise they had broken as a `fails` task with no batch, which `v5b-37` refused with a message about the missing batch. The rule stays: a premise the reviewer broke is recorded only as its finding. `SKILL.md` and `output.md` now say so, and the refusal names that repair. Accepting the task instead would let a failed security premise close against an unrelated finding and finish `Approved`.
+
+**Budget.** The runtime total rises from 56,766 to 57,443 bytes and the path with independent verification on from 47,963 to 48,258, so those two limits rise to 58,000 and 49,000. The always-loaded set is 21,096 bytes, a first review 39,921 and a re-review 49,589, inside their limits. Three duplicated sentences in `rubric.md` and `targets.md` are removed.
+
+**Measured on 2026-12-22, unofficially.** On the same three pull requests `v5b-38` caught 11.0 of 17 known problems a set on Opus 5.6 (14 of 16 serious over two reviews of each, $1.56 a review) and 11.0 on Sonnet 5.6 (20 of 24 serious over three, $0.79), against 8.3 and 6.3 for `v5b-37`. The built-in caught 12.7 at $0.76 and 10.3 at $0.22. Those pull requests supplied the diagnosis, so this shows that the rules work and not that they generalize.
+
+## Smaller runtime text and no verifier, 2026-12-22
+
+The two changes above improved detection and grew the runtime text from 56,964 to 57,443 bytes. The owner's rule is that better results must not need more context, so this change removes whole parts that the evidence says a review does without. It leaves the text that the measured gains were attributed to as it was: the older-defect rule, list before proving, the discovery questions and Proof. It supersedes the opt-in described in [Proof replaces mandatory verification](#proof-replaces-mandatory-verification-2026-12-22): no caller can turn a verifier on.
+
+**Evidence.** Filed runs are the 531 `review-code` compositions in code-review-bench on 2026-12-22. Arena runs are the reviews of `v5b-38` and its two candidates made on the 5.6 models that day; 15 of them, on three pull requests, measured the gain. Both reviewed local ranges only, so neither says anything about pull-request or re-review text.
+
+| Removed | Evidence | What is lost |
+| --- | --- | --- |
+| Independent verification: `verification.md`, `verifier.md`, `build_verifier_prompt.py`, `account_verifier_return.py`, `test_verifier_handoff.py`, and the batch, allowance, accounting and carried-confirmation checks in `render_review.py` | Filed runs confirmed 525 candidates and refuted 13. On the ten shared pull requests it refuted 5, one of them a registered serious defect. The [2026-09-28 ablation](../research/review-code-large-part-ablation-2026-09-28/README.md) found that both rulings that changed a review made it worse. No arena review dispatched a verifier, and one of six reviews checked had an unproven claim | A second opinion inside the record, and a finalizer that can demand one. A false `must-fix` now reaches the author on the reviewer's own proof |
+| Versioned-artifact conformance rows in the requirements ledger ([#123](https://github.com/kamui/skills/issues/123)) | 2,457 filed ledger rows, none of them an artifact row | An instruction to enumerate a versioned artifact's obligations. An acceptance criterion that names the artifact is still a ledger row |
+| Recorded deferrals ([#139](#material-questions-recorded-deferrals-and-finding-severity-issue-139)) | Only paper cases supported it. Before the rule existed, all four reviews of its motivating pull request noticed the deferral and published nothing about it, which is what the rule asks. The record has no field for one | An instruction to publish when a change stabilizes a surface whose design was deferred |
+| `routed` in the record, with its report section and its carry rules from [#421](#settled-routed-items-release-their-entries-issue-421-2026-10-02) | `disputed` was always empty. `unresolved` repeated the ids of rendered questions, and nine reviews that left one out finalized anyway. Each of the seven `unrecoverable_inputs` entries repeated a coverage gap | Nothing the record does not state elsewhere |
+| The epilog of `review_context.py --help`, the `gc` and leftover-ref note in the target text, when to raise the workflow, and what a record from before `review-code-record/1` needs | Each repeats an option's own help, `docs/agents/scripts.md`, `DESIGN.md`, or the finalizer's refusal | Nothing a review acts on |
+
+`targets.md` is now `pull-request.md` and `local.md`, and a review reads the one for its target. Every measured review read the pull-request half and none reviewed a pull request. [#356](#reference-layout-issue-356-2026-09-24) had joined them for layout. The range build command stood only in the pull-request half, so `local.md` now states it.
+
+**Replaced rules.** These governed until workflow `v5b-38`. `git show 2ec8970:skills/review-code/references/verification.md` prints the verifier's triggers, handoff, accounting and reconciliation, and `verifier.md` beside it the worker's instructions.
+
+- "Dispatch no verifier unless independent verification is `on`."
+- "One a verifier confirmed may instead keep that confirmation while it is unchanged." An open blocking finding is now proved again at each head.
+- "On a delta review with independent verification `on`, send optional verifier tasks only when the delta touches security, data integrity, destructive migration, compatibility, concurrency or failover."
+- "When conformance to a versioned artifact is required, derive obligations from that pinned artifact or its version delta."
+- "On every pull-request run, record every explicit deferral of a design, naming, or API-shape decision found in any participant's review comments."
+
+**Older records.** A record finalized before `v5b-39` passes `--check` and loads as a prior record. All 95 records kept from the `v5b-30-x382` Fable runs load. Verifier rulings and allowances carry nothing forward, and an old `routed.unrecoverable_inputs` entry counts as outstanding work. `verification.independent` existed only in `v5b-37` and `v5b-38`, which never reached `main`, so nothing reads it.
+
+**Kept.** Settled premises that a delta review carries stay: the reviewer now challenges premises itself, and repeating that for the whole pull request each round still costs time. The requirements ledger stays: filed reviews published 32 `requirement` findings. The duplicate-review shortcut stays: `finish-it` treats its stop as a finished review step.
+
+**Finalizer.** A candidate task is `demonstrated` or `refuted`, both the reviewer's own with `evidence`, and a premise task is `holds`. `refuted` settles outstanding work carried from a prior record, which took a verifier's batch before, and the finalizer refuses it for a finding the record renders. The compositions of 71 arena reviews finalize to the same payload as before, apart from the workflow id.
+
+**Budget.** The runtime total falls from 57,443 to 37,488 bytes, against 56,964 before the two changes above. The always-loaded set is 20,062 bytes, a first review of a local target 32,509 and of a pull request 30,531, and a re-review 40,814 and 38,836. The budget check now measures each target kind, and every limit is below its earlier value.
+
+**Weakest removals and restoration triggers (added after judge review).** Versioned-artifact conformance (`#123`) had zero rows in the 2,457-row ledger only because `python/typeshed#9458` was outside those runs; it is restored in `v5b-40`. Restore independent verification if a false `must-fix` reaches an author on measured reviews; restore recorded deferrals if a stabilization review drops a deferred-surface question.
+
+## Single-call bootstrap, compact authoring, and discovery upgrade (`v5b-40`), 2026-12-22
+
+Measurements of `v5b-38` (full ten-PR Claude 5.6 rows) and `v5b-39` (`s2` on Claude 5.6 and GPT-6.3 Astra) exposed four remaining bottlenecks: removing `"Dispatch no verifier"` caused Codex to spawn cold subagents on 12/12 Astra runs (~$0.60/run); 30/30 Opus runs ran raw `git diff` before `review_context.py`; 25/60 Claude runs hit 5-minute outer Bash timeout denials from `rubric.md`'s 5m/10m wording; and 21/60 Claude + 8/13 Astra runs hit mechanical finalizer refusals (`fix-site`, `check-evidence` at `merge-base`, `trailer-sha`), followed by `report.md` read-backs (41/60 Claude, 11/13 Astra).
+
+`v5b-40` keeps `v5b-39`'s removals (apart from restoring compact versioned-artifact conformance and rejecting leftover `record.routed` on new compositions), drops unused `review_context.py --parent`, and adds:
+- Self-contained `SKILL.md` for explicit local range first reviews (conditional loading of `rubric.md`, `output.md`, `local.md`, `pull-request.md`, `prior-state.md`).
+- Single-session default, parallel batched whole-file reads, direct-shell execution with inline env flags, and `<2 min` outer command bounds.
+- One-call `review_context.py --base <base> --head <head> --store <store>` bootstrap with ref resolution, commit messages, greedy 64 KB diff packing, and omitted `ranges`/`history` stdout.
+- Compact authoring in `render_review.py` `derive()` (`--stdin`, `--export-dir`, inline finding `proof` -> `demonstrated` task, gated `"files": "all-reviewed"`, store-derived local identity, `"head"`/`"merge-base"` aliases with merge-base runs normalized to `historical`, and auto-rendered cross-file `fix.path`).
+- Upgraded five-lens discovery (lossy transforms, version transitions, guard challenge, paired operations, changed-test counterexamples), reverse-from-wrong-state second look + zero-candidate full-file audit, code-trace-first proof (no `merge-base` probe execution), first-demonstrated-harm limit, and distinct-example preservation.
+
+**Budget.** Runtime total falls from 37,488 to 31,339 bytes (45% below the 56,964-byte baseline); an explicit local range review loads `SKILL.md` alone (11,851 bytes, down 70% from 39,969).
