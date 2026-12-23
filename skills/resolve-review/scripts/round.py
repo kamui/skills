@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 from run_block import FENCE
@@ -277,11 +278,19 @@ def run_check(directory, command, env=None, **details):
 def check(args):
     if not args.command:
         raise ValueError("missing check command")
-    if args.before and not inputs()["clean"]:
+    if not args.before:
+        return int(run_check(args.directory, args.command)["exit"] != 0)
+    if not inputs()["clean"]:
         raise ValueError("commit local changes before comparing with the original code")
-    failed = run_check(args.directory, args.command)["exit"] != 0
-    if failed or not args.before:
-        return int(failed)
+
+    def run_isolated(**details):
+        # Same-size edits within one second can reuse stale bytecode even with -B.
+        with tempfile.TemporaryDirectory() as cache:
+            env = dict(os.environ, PYTHONPYCACHEPREFIX=cache)
+            return run_check(args.directory, args.command, env, **details)
+
+    if run_isolated()["exit"] != 0:
+        return 1
     original = read(args.directory / "pr.json")["headRefOid"]
     root = git("rev-parse", "--show-toplevel")
 
@@ -291,9 +300,7 @@ def check(args):
 
     try:
         restore(original)
-        # Bytecode cached from the original code could be mistaken for the fixed file's.
-        entry = run_check(args.directory, args.command, dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
-                          original={"head": original, "paths": args.before})
+        entry = run_isolated(original={"head": original, "paths": args.before})
     finally:
         restore("HEAD")
     if entry["exit"] == 0:

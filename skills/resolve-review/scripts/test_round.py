@@ -417,6 +417,8 @@ class Round(unittest.TestCase):
         self.assertNotIn("requests", self.data)
 
     def test_check_before_shows_whether_the_fix_is_what_passes(self):
+        self.env.pop("PYTHONDONTWRITEBYTECODE", None)
+        self.env.pop("PYTHONPYCACHEPREFIX", None)
         self.data["head"] = self.commit(source="value = 1\n", other="same = 1\n")
         directory = self.inventory()
         head = self.commit(source="value = 2\n", added="new = 1\n")
@@ -433,6 +435,16 @@ class Round(unittest.TestCase):
         (self.repo / "source.py").write_text("value = 3\n", encoding="utf-8")
         self.run_cli("check", "--before", "source.py", directory, *cmd, status=2)
         self.assertEqual((self.repo / "source.py").read_text(encoding="utf-8"), "value = 3\n")
+
+    def test_check_before_ignores_existing_bytecode(self):
+        self.data["head"] = self.commit(source="value = 1\n")
+        directory = self.inventory()
+        self.env["PYTHONPYCACHEPREFIX"] = str(self.root / "cache")
+        subprocess.run([sys.executable, "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", "source.py"],
+                       cwd=self.repo, env=self.env, check=True)
+        self.commit(source="value = 2\n")
+        self.run_cli("check", "--before", "source.py", directory, sys.executable, "-c",
+                     "import source; assert source.value == 2")
 
     def test_check_history_excludes_changed_inputs_failures_and_old_heads(self):
         cmd = [sys.executable, "-c", "import os, sys; sys.exit(int(os.environ['CHECK_RC']))"]
