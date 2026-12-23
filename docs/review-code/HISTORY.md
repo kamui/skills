@@ -1620,3 +1620,13 @@ Measurements of `v5b-38` (full ten-PR Claude 5.6 rows) and `v5b-39` (`s2` on Cla
 ## File coverage and follow-ups (`v5b-42`)
 
 Earlier compositions could supply free-form coverage gaps that disagreed with the file ledger. A full pull request follow-up could also use `all-reviewed` when it omitted the delta head. The renderer now builds the public gaps from unreviewed file rows and requires explicit rows when prior items or the context store identify a follow-up. Existing finalized records retain their original summaries and remain usable as predecessors.
+
+## Bounded diff delivery and two second readers (`v5b-43`)
+
+The setup call allowed 64,000 bytes of output. Claude Code replaced anything over 30,000 characters with a preview, so reviewers of larger pull requests fetched the diff again and the finalizer sometimes refused their report for undelivered chunks. The function-context form was the main cause. It turned one 25 KB diff into 87 KB.
+
+The reviewer used to work alone, and a paragraph asked it to look twice. In blind-graded Sonnet 5.6 reviews, asking the same context to look again added almost nothing, whether as text, as a scripted second request or as a draft to revise. Independent readers with fresh contexts did. Proven leads were then lost when the reviewer merged them into a broader finding, which is why each lead now needs an answer.
+
+The final version was compared with `v5b-42` on eleven pull requests kept out of its development, two Sonnet 5.6 reviews each, with blind grading. It found 41 of 46 serious problems against 37, and 40 of 58 others against 22. Reviews with a refuted claim were 2 of 22 against 1. Mean cost rose from $0.58 to $1.08. Saved reviews by Claude Code's built-in reviewer found 40 and 27. Eight other arrangements with one to three readers, each tried once or twice on five other pull requests, found less for their cost or made more wrong claims.
+
+Superseded rules: the 64,000-byte first call and 24,000-byte later calls, function context at any size, whole oversized chunks, the full chunk inventory in a `--base` build, probing whenever a trace left a question, "Do not spawn subagents or review workers." and the "Second look" paragraph. Existing stores and finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.

@@ -73,6 +73,12 @@ a `carried_premises` entry (`id`, `area`, `premise`, and the earlier `head`
 that settled it), which only a delta review records and no task here may
 share. The summary lists both under `Settled premises` for the next round.
 
+`leads` answers a second reader line by line: `received` is how many lines came
+back and `answers` maps each lead (`A1`, `A2`) to one of `finding`, `question`,
+`prior`, `same_as`, `refuted` or `unproven`. When one finding settles several leads, all
+but one carry a `case`, which the finalizer appends to that finding's impact.
+The answers stay in composition.json.
+
 Each prior item may add `reply` (drafted reply prose, or null), `thread_id`
 and `comment_id`: both null for an item without a forge thread, otherwise the
 thread's node id and its first comment's numeric id in the read-only
@@ -140,7 +146,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-42"
+WORKFLOW = "v5b-43"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -2225,6 +2231,7 @@ def example_composition(target: str = "pull-request") -> dict[str, Any]:
                        "answer": "Confirm whether retry order is part of the contract; the maintainer answer settles whether the candidate should re-open as a finding.",
                        "anchor": {"type": "file", "path": "src/queue.ts", "side": "RIGHT"}}],
     }
+    composition["leads"] = {"received": 0, "answers": {}}
     composition["prior_items"] = [{"id": "queue/drop-on-full", "classification": "fixed", "action": "must-fix",
                                    "note": "The queue now blocks when full.", "reply": "Fixed: a full queue now blocks instead of dropping the charge.",
                                    "thread_id": "PRRT_kwDOABCD12", "comment_id": 1001}]
@@ -2490,6 +2497,70 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, prio
             existing_ids.add(fid)
 
 
+LEAD_ANSWERS = ("finding", "question", "prior", "same_as", "refuted", "unproven")
+LEAD_ID = re.compile(r"([AB])([1-9]|1[0-5])")  # two readers, at most 15 lines each
+
+
+def item_ids(rows: Any) -> set[str]:
+    return {row["id"] for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)} if isinstance(rows, list) else set()
+
+
+def settle_leads(report: Report, composition: dict[str, Any]) -> None:
+    """Require one answer per second-reader lead, then publish the cases a finding would otherwise absorb."""
+    if "leads" not in composition:
+        return
+    leads = composition.pop("leads")
+    answers = leads.get("answers") if isinstance(leads, dict) else None
+    received = leads.get("received") if isinstance(leads, dict) else None
+    if not isinstance(answers, dict) or type(received) is not int or received < 0:
+        report.add("leads", "schema", "`leads` needs `received` (how many lines came back) and `answers` (one entry per lead)")
+        return
+    numbers: dict[str, set[int]] = {}
+    for lead in answers:
+        match = LEAD_ID.fullmatch(lead)
+        if match is None:
+            report.add(f"leads.answers.{lead}", "schema", "a lead id is the reader's letter and line number, `A1` to `A15` or `B1` to `B15`")
+        else:
+            numbers.setdefault(match[1], set()).add(int(match[2]))
+    missing = [f"{letter}{n}" for letter, seen in sorted(numbers.items()) for n in range(1, max(seen)) if n not in seen]
+    if missing or len(answers) != received:
+        report.add("leads.answers", "lead-accounting", f"{received} leads received, {len(answers)} answered"
+                   + (f"; no answer for {', '.join(missing)}" if missing else ""))
+    findings = composition.get("findings")
+    # A case is published in its finding, so only a finding written in this composition can take one.
+    known = {"finding": item_ids(findings), "question": item_ids(composition.get("questions")), "prior": item_ids(composition.get("prior_items"))}
+    shared: dict[str, list[str]] = {}
+    cases: dict[str, list[str]] = {}
+    for lead, answer in answers.items():
+        where = f"leads.answers.{lead}"
+        kinds = [key for key in LEAD_ANSWERS if key in answer] if isinstance(answer, dict) else []
+        if len(kinds) != 1 or set(answer) - {kinds[0], "case"} or ("case" in answer and kinds != ["finding"]):
+            report.add(where, "schema", f"give exactly one of {list(LEAD_ANSWERS)}; only `finding` may add a `case`")
+            continue
+        kind, value = kinds[0], answer[kinds[0]]
+        if any(not isinstance(text, str) or not text.strip() for text in answer.values()):
+            report.add(where, "schema", "each value must be a non-empty string")
+        elif kind in known and value not in known[kind]:
+            report.add(where, "lead-accounting", f"`{value}` is no {'prior item' if kind == 'prior' else kind} in this composition")
+        elif kind == "same_as":
+            other = answers.get(value)
+            if value == lead or not isinstance(other, dict) or "same_as" in other:
+                report.add(where, "lead-accounting", f"`same_as` must name another lead with its own answer, not `{value}`")
+        elif kind == "finding":
+            if "case" in answer:
+                cases.setdefault(value, []).append(answer["case"].strip())
+            else:
+                shared.setdefault(value, []).append(lead)
+    for identity, group in shared.items():
+        if len(group) > 1:
+            report.add("leads.answers", "lead-accounting",
+                       f"`{identity}` settles {', '.join(group)}; add a `case` with the trigger and result to all but the one it already states, "
+                       "or use `same_as` for the same failure")
+    for finding in findings if isinstance(findings, list) else []:
+        if isinstance(finding, dict) and isinstance(finding.get("id"), str) and isinstance(finding.get("impact"), str) and finding["impact"].strip():
+            finding["impact"] = "\n".join([finding["impact"], *cases.get(finding["id"], [])])
+
+
 def derive(args: argparse.Namespace, private: Path, composition: Any, packet: Any, store: Any,
            prior: PriorState | None) -> tuple[Any, list[str]]:
     """The composition with omitted mechanical fields filled from the inputs that own them, and every conflict."""
@@ -2499,6 +2570,7 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
     composition = copy.deepcopy(composition)
     if isinstance(composition.get("run"), dict):
         derive_run(report, composition["run"], packet, store)
+    settle_leads(report, composition)
     expand_compact(report, composition, store, prior)
     record = composition.get("record")
     if not isinstance(record, dict):

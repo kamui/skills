@@ -1509,6 +1509,47 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(checks[1]["outcome"], "historical")
         self.assertIn("reviewer-executed at merge-base", checks[1]["reason"])
 
+    def test_leads_are_answered_and_cases_published(self):
+        private = self.root / "leads"
+        private.mkdir()
+        store = self.build_store(private)
+
+        def finalize(leads):
+            value = self.base_compact()
+            value["leads"] = leads
+            return run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(value))
+
+        own = {"finding": "a/wrong-return"}
+        case = {**own, "case": "A cached caller keeps 2 until restart."}
+        result = finalize({"received": 5, "answers": {"A1": own, "A2": case, "A3": {"same_as": "A2"},
+                                                      "A4": {"refuted": "a.py:1 guards it"}, "B1": {"unproven": "no runtime"}}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        markdown = json.loads((private / "payload.json").read_text(encoding="utf-8"))["items"][0]["markdown"]
+        self.assertIn("Callers receive 2 instead of 1. A cached caller keeps 2 until restart. Restore return 1.", markdown)
+        self.assertEqual(finalize({"received": 0, "answers": {}}).returncode, 0)
+
+        for leads, message in (
+            ({"received": 2, "answers": {"A1": own}}, "2 leads received, 1 answered"),
+            ({"received": 2, "answers": {"A1": own, "A3": case}}, "no answer for A2"),
+            ({"received": 2, "answers": {"A1": own, "A2": own}}, "settles A1, A2; add a `case`"),
+            ({"received": 1, "answers": {"A1": {"finding": "a/other"}}}, "is no finding in this composition"),
+            ({"received": 1, "answers": {"A1": {"question": "a/other"}}}, "is no question in this composition"),
+            ({"received": 1, "answers": {"A1": {"same_as": "A1"}}}, "must name another lead"),
+            ({"received": 1, "answers": {"A1": {"refuted": " "}}}, "non-empty string"),
+            ({"received": 1, "answers": {"A1": {"refuted": "x", "case": "y"}}}, "give exactly one of"),
+            ({"received": 1, "answers": {"first": own}}, "letter and line number"),
+            ({"received": 1, "answers": {"C1": own}}, "letter and line number"),
+            ({"received": 1, "answers": {"A16": own}}, "letter and line number"),
+            ({"received": 1, "answers": {"A" + "9" * 5000: own}}, "letter and line number"),
+            ({"received": 1, "answers": {"A1": {"prior": "a/other"}}}, "is no prior item in this composition"),
+            ({"received": 1, "answers": {"A1": {"prior": "a/other", "case": "Lost."}}}, "only `finding` may add a `case`"),
+            ([], "needs `received`"),
+        ):
+            with self.subTest(message=message):
+                result = finalize(leads)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout)
+
     def test_compact_guards_refuse_conflicts_and_routed(self):
         private = self.root / "p2"
         private.mkdir()
