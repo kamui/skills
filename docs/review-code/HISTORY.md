@@ -1600,4 +1600,19 @@ The two changes above improved detection and grew the runtime text from 56,964 t
 
 **Finalizer.** A candidate task is `demonstrated` or `refuted`, both the reviewer's own with `evidence`, and a premise task is `holds`. `refuted` settles outstanding work carried from a prior record, which took a verifier's batch before, and the finalizer refuses it for a finding the record renders. The compositions of 71 arena reviews finalize to the same payload as before, apart from the workflow id.
 
-**Budget.** The runtime total falls from 57,443 to 37,488 bytes, against 56,964 before the two changes above. The always-loaded set is 20,062 bytes, a first review of a local target 32,509 and of a pull request 30,531, and a re-review 40,814 and 38,836. The budget check now measures each target kind, and every limit is below its earlier value. No model has run on this text, so its effect on detection is unmeasured. Before trusting it, repeat the three-pull-request measurement above and compare with 11.0 of 17 on each model.
+**Budget.** The runtime total falls from 57,443 to 37,488 bytes, against 56,964 before the two changes above. The always-loaded set is 20,062 bytes, a first review of a local target 32,509 and of a pull request 30,531, and a re-review 40,814 and 38,836. The budget check now measures each target kind, and every limit is below its earlier value.
+
+**Weakest removals and restoration triggers (added after judge review).** Versioned-artifact conformance (`#123`) had zero rows in the 2,457-row ledger only because `python/typeshed#9458` was outside those runs; it is restored in `v5b-40`. Restore independent verification if a false `must-fix` reaches an author on measured reviews; restore recorded deferrals if a stabilization review drops a deferred-surface question.
+
+## Single-call bootstrap, compact authoring, and discovery upgrade (`v5b-40`), 2026-12-22
+
+Measurements of `v5b-38` (full ten-PR Claude 5.6 rows) and `v5b-39` (`s2` on Claude 5.6 and GPT-6.3 Astra) exposed four remaining bottlenecks: removing `"Dispatch no verifier"` caused Codex to spawn cold subagents on 12/12 Astra runs (~$0.60/run); 30/30 Opus runs ran raw `git diff` before `review_context.py`; 25/60 Claude runs hit 5-minute outer Bash timeout denials from `rubric.md`'s 5m/10m wording; and 21/60 Claude + 8/13 Astra runs hit mechanical finalizer refusals (`fix-site`, `check-evidence` at `merge-base`, `trailer-sha`), followed by `report.md` read-backs (41/60 Claude, 11/13 Astra).
+
+`v5b-40` keeps `v5b-39`'s removals (apart from restoring compact versioned-artifact conformance and rejecting leftover `record.routed` on new compositions), drops unused `review_context.py --parent`, and adds:
+- Self-contained `SKILL.md` for explicit local range first reviews (conditional loading of `rubric.md`, `output.md`, `local.md`, `pull-request.md`, `prior-state.md`).
+- Single-session default, parallel batched whole-file reads, direct-shell execution with inline env flags, and `<2 min` outer command bounds.
+- One-call `review_context.py --base <base> --head <head> --store <store>` bootstrap with ref resolution, commit messages, greedy 64 KB diff packing, and omitted `ranges`/`history` stdout.
+- Compact authoring in `render_review.py` `derive()` (`--stdin`, `--export-dir`, inline finding `proof` -> `demonstrated` task, gated `"files": "all-reviewed"`, store-derived local identity, `"head"`/`"merge-base"` aliases with merge-base runs normalized to `historical`, and auto-rendered cross-file `fix.path`).
+- Upgraded five-lens discovery (lossy transforms, version transitions, guard challenge, paired operations, changed-test counterexamples), reverse-from-wrong-state second look + zero-candidate full-file audit, code-trace-first proof (no `merge-base` probe execution), first-demonstrated-harm limit, and distinct-example preservation.
+
+**Budget.** Runtime total falls from 37,488 to 31,339 bytes (45% below the 56,964-byte baseline); an explicit local range review loads `SKILL.md` alone (11,851 bytes, down 70% from 39,969).

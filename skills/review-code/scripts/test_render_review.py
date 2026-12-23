@@ -1227,5 +1227,127 @@ class PriorRecord(unittest.TestCase):
         self.refused(self.finalize(self.directory(), 1, self.composition(**good)), "a local target carries prior state only from a prior record")
 
 
+class CompactAuthoringTests(unittest.TestCase):
+    """Exercise v5b-40 compact authoring shortcuts, bootstrap store derivation, routed refusal, and --export-dir."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        for cmd in (
+            ["git", "init", "-q"],
+            ["git", "config", "user.name", "Test"],
+            ["git", "config", "user.email", "test@example.invalid"],
+            ["git", "remote", "add", "origin", "https://github.com/acme/payments.git"],
+        ):
+            subprocess.run(cmd, cwd=self.repo, check=True, capture_output=True)
+        (self.repo / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "Base"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "branch", "-M", "main"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", "-qb", "topic"], cwd=self.repo, check=True, capture_output=True)
+        (self.repo / "a.py").write_text("def f():\n    return 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "Change return value"], cwd=self.repo, check=True, capture_output=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def build_store(self, private: Path, *extra: str) -> Path:
+        store = private / "review-context.json"
+        res = subprocess.run(
+            [sys.executable, str(SCRIPTS / "review_context.py"), "--base", "main", "--head", "topic", "--store", str(store), *extra],
+            cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return store
+
+    def base_compact(self) -> dict:
+        return {
+            "run": {"files": "complete", "verification": "complete", "coverage": "complete", "issues": [], "specs": []},
+            "summary": {
+                "status": "Changes Requested",
+                "intent": "Update f return value.",
+                "issue_fit": "No issue linked; judged against commit message.",
+                "coverage": "Full diff reviewed.",
+                "check_details": ["Ran focused check at head and merge-base."],
+            },
+            "findings": [{
+                "id": "a/wrong-return",
+                "title": "Return 1 instead of 2",
+                "priority": "P1", "action": "must-fix", "kind": "bug",
+                "trigger": "Any caller invokes f().",
+                "impact": "Callers receive 2 instead of 1.",
+                "change": "Restore return 1.",
+                "anchor": {"type": "line", "path": "a.py", "start_line": 2, "end_line": 2, "side": "RIGHT"},
+                "proof": "Opened a.py:2; f() returns 2 at head vs 1 at merge-base.",
+            }],
+            "questions": [],
+            "prior_items": [],
+            "record": {
+                "requirements": [],
+                "files": "all-reviewed",
+                "check_evidence": [
+                    {"check": "python3 -c 'import a'", "head": "head", "outcome": "reviewer-executed", "reason": "exited 0"},
+                    {"check": "python3 -c 'import a'", "head": "merge-base", "outcome": "reviewer-executed", "reason": "exited 0"},
+                ],
+                "verification": {"tasks": [], "outstanding": []},
+            },
+        }
+
+    def test_compact_bootstrap_proof_aliases_and_export(self):
+        private = self.root / "p1"
+        private.mkdir()
+        export_dir = self.root / "exported"
+        store = self.build_store(private)
+        res = subprocess.run(
+            [sys.executable, str(RENDER), "--store", str(store), "--export-dir", str(export_dir), "--stdin", str(private)],
+            input=json.dumps(self.base_compact()), cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(f"report {export_dir / 'report.md'}", res.stdout)
+        for name in ("composition.json", "record.json", "payload.json", "batch.json", "report.md"):
+            self.assertEqual((private / name).read_bytes(), (export_dir / name).read_bytes())
+        rec = json.loads((private / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(rec["workflow"], rr.WORKFLOW)
+        self.assertEqual(rec["record"]["repository"], "acme/payments")
+        self.assertEqual(rec["record"]["files"], [{"path": "a.py", "state": "reviewed"}])
+        self.assertEqual(rec["record"]["verification"]["tasks"][0]["id"], "a/wrong-return")
+        self.assertEqual(rec["record"]["verification"]["tasks"][0]["ruling"], "demonstrated")
+        checks = rec["record"]["check_evidence"]
+        self.assertEqual(checks[0]["outcome"], "reviewer-executed")
+        self.assertEqual(checks[1]["outcome"], "historical")
+        self.assertIn("reviewer-executed at merge-base", checks[1]["reason"])
+
+    def test_compact_guards_refuse_conflicts_and_routed(self):
+        private = self.root / "p2"
+        private.mkdir()
+        store = self.build_store(private, "--chunk-bytes", "50")
+        (private / "composition.json").write_text(json.dumps(self.base_compact()), encoding="utf-8")
+        res = run([RENDER, "--store", str(store), str(private)], cwd=self.repo)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("diff chunk(s) unconsumed", res.stdout)
+
+        private2 = self.root / "p3"
+        private2.mkdir()
+        store2 = self.build_store(private2)
+        dup = self.base_compact()
+        dup["record"]["verification"]["tasks"].append(
+            {"id": "a/wrong-return", "type": "candidate", "trigger": "must-fix", "ruling": "demonstrated", "evidence": "dup"}
+        )
+        (private2 / "composition.json").write_text(json.dumps(dup), encoding="utf-8")
+        res2 = run([RENDER, "--store", str(store2), str(private2)], cwd=self.repo)
+        self.assertEqual(res2.returncode, 1)
+        self.assertIn("write proof once", res2.stdout)
+
+        routed = self.base_compact()
+        routed["record"]["routed"] = {"unrecoverable_inputs": ["x"]}
+        (private2 / "composition.json").write_text(json.dumps(routed), encoding="utf-8")
+        res3 = run([RENDER, "--store", str(store2), str(private2)], cwd=self.repo)
+        self.assertEqual(res3.returncode, 1)
+        self.assertIn("record.routed", res3.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

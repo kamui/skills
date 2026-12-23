@@ -2,10 +2,10 @@
 """Compose, validate and write review-code's record, payload, batch and report in one call.
 
 Usage:
-    python3 scripts/render_review.py --store STORE [--packet PACKET] [--prior-record RECORD] PRIVATE_DIR
+    python3 scripts/render_review.py --store STORE [--packet PACKET] [--prior-record RECORD] [--export-dir DIR] [--stdin] PRIVATE_DIR
     python3 scripts/render_review.py --check [--head SHA] [--lineage RECORD ...] PRIVATE_DIR
     python3 scripts/render_review.py --emit-batch [--event COMMENT|REQUEST_CHANGES|APPROVE] [PAYLOAD] < payload.json
-    python3 scripts/render_review.py --example [pull-request|range|worktree]
+    python3 scripts/render_review.py --example [pull-request|range|worktree] [--store STORE]
     python3 scripts/render_review.py --self-test
 
 Finalization reads PRIVATE_DIR/composition.json: the judgments and prose the
@@ -135,7 +135,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-39"
+WORKFLOW = "v5b-40"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -917,7 +917,7 @@ RECORD_SCHEMA = "review-code-record/1"
 RECORD_PATHS = ("private_dir", "store", "composition", "skill_root")
 # Finalization writes this discriminator into every record; a prior record must carry it with its report present.
 FINALIZATION_PROTOCOL = "review-code-finalization/2"
-REQUIREMENT_CLASSES = ("acceptance", "supporting")
+REQUIREMENT_CLASSES = ("acceptance", "supporting", "artifact")
 REQUIREMENT_DISPOSITIONS = ("met", "partial", "not-verifiable")
 MANDATORY_KINDS = ("security", "compatibility")
 TRIGGERS = ("must-fix", "security", "data-integrity", "destructive-migration", "compatibility", "optional")
@@ -1106,12 +1106,7 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
         fix_path = finding["fix"].get("path") if isinstance(finding["fix"], dict) else None
         anchor_path = anchor.get("path") if isinstance(anchor, dict) else None
         if isinstance(fix_path, str) and fix_path != anchor_path and prose["change"] is not None and fix_path not in prose["change"]:
-            report.add(
-                location,
-                "fix-site",
-                f"`fix` names `{fix_path}`, which differs from the anchor, so the visible `change` prose must name that path too; "
-                "the trailer is never authoritative",
-            )
+            prose["change"] = f"In `{fix_path}`: {prose['change']}"
     if identity is None or title is None or any(prose[key] is None for key in ("trigger", "impact", "change")):
         return None
     if priority not in PRIORITIES or action not in ACTIONS or kind not in KINDS or not isinstance(blocking, bool):
@@ -1885,7 +1880,8 @@ def read_verification(
             if task.get("trigger") not in TRIGGERS:
                 report.add(location, "verification", f"a candidate task's `trigger` must be one of {list(TRIGGERS)}")
             if task["ruling"] not in CANDIDATE_RULINGS:
-                report.add(location, "verification", f"a candidate task's `ruling` must be one of {list(CANDIDATE_RULINGS)}")
+                report.add(location, "verification", f"a candidate task's `ruling` must be one of {list(CANDIDATE_RULINGS)}; "
+                           "a claim left unsettled is a question or an `outstanding` entry, not a task")
             read_line(report, location, task, "evidence")
         elif task["type"] == "safety-premise":
             if task.get("area") not in PREMISE_AREAS:
@@ -2276,15 +2272,107 @@ def derive_run(report: Report, run: dict[str, Any], packet: Any, store: Any) -> 
     snapshot = context.get("snapshot") if isinstance(context.get("snapshot"), dict) else None
     if snapshot is not None:
         settle(report, run, "target_kind", "worktree", "run", "the store's working-tree snapshot")
+    elif packet is None and text_or_none(context.get("base_sha")) is not None:
+        settle(report, run, "target_kind", "range", "run", "the store's pinned base")
     if run.get("target_kind") == "worktree":
         settle(report, run, "tree", text_or_none((snapshot or {}).get("tree")), "run", "the store's snapshot")
     if isinstance(packet, dict) and packet.get("schema") == fp.SCHEMA:
         derive_packet(report, run, packet, context)
     if run.get("target_kind") in LOCAL:
         settle(report, run, "merged", False, "run", "a local target")
+        if text_or_none(context.get("base_ref")) is not None:
+            settle(report, run, "base_ref", text_or_none(context.get("base_ref")), "run", "the store")
+        if text_or_none(context.get("base_sha")) is not None:
+            settle(report, run, "base_sha", text_or_none(context.get("base_sha")), "run", "the store")
+        if run.get("target_kind") == "range" and text_or_none(context.get("target")) is not None:
+            settle(report, run, "target", text_or_none(context.get("target")), "run", "the store")
+        if "change_description" not in run and isinstance(context.get("commit_messages"), str):
+            run["change_description"] = context["commit_messages"]
     specs = run.get("specs", [])
     if isinstance(specs, list):
         settle(report, run, "supplied_inputs", "yes" if specs else "no", "run", "`run.specs`")
+
+
+def expand_compact(report: Report, composition: dict[str, Any], store: Any, prior: dict[str, Any] | None) -> None:
+    """Expand compact authoring shortcuts into canonical composition fields before accounting and compose."""
+    context = store.get("context") if isinstance(store, dict) and isinstance(store.get("context"), dict) else {}
+    run = composition.get("run") if isinstance(composition.get("run"), dict) else {}
+    record = composition.get("record")
+    if not isinstance(record, dict):
+        return
+    if "repository" not in record and text_or_none(context.get("repository")) is not None:
+        record["repository"] = text_or_none(context.get("repository"))
+    # Explicit `"files": "all-reviewed"` opt-in, gated to first full reviews with complete diff delivery.
+    if record.get("files") == "all-reviewed":
+        chunks = store.get("chunks", []) if isinstance(store, dict) else []
+        unconsumed = [c for c in chunks if isinstance(c, dict) and c.get("section") == "diff" and not c.get("consumed")]
+        dirty_sub = (context.get("snapshot") or {}).get("dirty_submodules") if isinstance(context.get("snapshot"), dict) else []
+        manifest = context.get("manifest") if isinstance(context.get("manifest"), list) else None
+        if prior is not None:
+            report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` applies only to first full reviews; list files explicitly on re-reviews")
+        elif dirty_sub:
+            report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` cannot be used with dirty submodules; list files explicitly")
+        elif unconsumed:
+            report.add("record.files", "file-accounting", f"`files: \"all-reviewed\"` requires complete diff delivery ({len(unconsumed)} diff chunk(s) unconsumed)")
+        elif manifest is None:
+            report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` requires a manifest in `--store`")
+        else:
+            record["files"] = [{"path": e["path"], "state": "reviewed"}
+                               for e in manifest if isinstance(e, dict) and isinstance(e.get("path"), str)]
+    # Revision aliases and merge-base comparison normalization in check_evidence.
+    checks = record.get("check_evidence")
+    if isinstance(checks, list):
+        head_sha = text_or_none(run.get("head"))
+        base_sha = text_or_none(run.get("merge_base"))
+        for row in checks:
+            if not isinstance(row, dict):
+                continue
+            if row.get("head") == "head" and head_sha is not None:
+                row["head"] = head_sha
+            elif row.get("head") == "merge-base" and base_sha is not None:
+                row["head"] = base_sha
+            if (row.get("outcome") == "reviewer-executed" and base_sha is not None
+                    and row.get("head") == base_sha and row.get("head") != head_sha):
+                row["outcome"] = "historical"
+                reason = row.get("reason")
+                if isinstance(reason, str) and reason.strip() and "merge-base" not in reason.lower():
+                    row["reason"] = f"reviewer-executed at merge-base: {reason.strip()}"
+                elif not isinstance(reason, str) or not reason.strip():
+                    row["reason"] = "reviewer-executed at merge-base"
+    # Inline finding `proof` -> demonstrated candidate task.
+    findings = composition.get("findings")
+    if isinstance(findings, list):
+        verification = record.get("verification")
+        tasks = verification.get("tasks") if isinstance(verification, dict) and isinstance(verification.get("tasks"), list) else None
+        existing_ids = {t.get("id") for t in (tasks or []) if isinstance(t, dict) and isinstance(t.get("id"), str)}
+        for index, finding in enumerate(findings):
+            if not isinstance(finding, dict) or "proof" not in finding:
+                continue
+            proof = finding.pop("proof")
+            if not isinstance(proof, str) or not proof.strip():
+                report.add(f"findings[{index}].proof", "verification", "`proof` must be a non-empty string")
+                continue
+            fid = finding.get("id")
+            if not isinstance(fid, str) or not fid.strip():
+                continue
+            if tasks is None:
+                if verification is None:
+                    record["verification"] = {"tasks": [], "outstanding": []}
+                    tasks = record["verification"]["tasks"]
+                elif isinstance(verification, dict) and "tasks" not in verification:
+                    verification["tasks"] = []
+                    tasks = verification["tasks"]
+                else:
+                    continue
+            if fid in existing_ids:
+                report.add(f"findings[{index}].proof", "verification",
+                           f"finding `{fid}` specifies both inline `proof` and an explicit `record.verification.tasks` entry; write proof once")
+                continue
+            action, kind = finding.get("action"), finding.get("kind")
+            trigger = "must-fix" if action == "must-fix" else kind if kind in MANDATORY_KINDS else "optional"
+            tasks.append({"id": fid, "type": "candidate", "trigger": trigger, "ruling": "demonstrated",
+                          "evidence": " ".join(proof.split())})
+            existing_ids.add(fid)
 
 
 def derive(args: argparse.Namespace, private: Path, composition: Any, packet: Any, store: Any,
@@ -2296,6 +2384,7 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
     composition = copy.deepcopy(composition)
     if isinstance(composition.get("run"), dict):
         derive_run(report, composition["run"], packet, store)
+    expand_compact(report, composition, store, prior)
     record = composition.get("record")
     if not isinstance(record, dict):
         return composition, report.lines
@@ -2369,6 +2458,8 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
     if not isinstance(record, dict):
         report.add("record", "accounting", "finalization requires the private `record` accounting; nothing is defaulted")
     else:
+        if "routed" in record:
+            report.add("record.routed", "schema", "`record.routed` is retired; record unfinished required work in `record.verification.outstanding`")
         for key in RECORD_SECTIONS:
             if key not in record:
                 report.add("record", "accounting", f"`{key}` is required; write an empty list when there is none")
@@ -2509,6 +2600,13 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
             print(f"finalize refused: the prior record `{prior_path}` lives in `{private}`; a run from a prior record "
                   "writes its new record in a new private directory")
             return 1
+    if args.stdin:
+        try:
+            private.mkdir(parents=True, exist_ok=True)
+            (private / "composition.json").write_text(sys.stdin.read(), encoding="utf-8")
+        except OSError as error:
+            print(f"render_review: cannot write composition from stdin: {error}", file=sys.stderr)
+            return 2
     try:
         for name in (REPORT, *OUTPUTS, *RETIRED_OUTPUTS):  # the report first: it is the success marker
             remove(private / name)
@@ -2580,6 +2678,29 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
             raise
         print(f"render_review: cannot write output: {error}; nothing this run wrote is left consumable", file=sys.stderr)
         return 2
+    if args.export_dir:
+        export_dir = Path(os.path.abspath(args.export_dir))
+        exported_parts: list[Path] = []
+        exported_promoted: list[Path] = []
+        export_files = {"composition.json": (private / "composition.json").read_bytes(), **staged}
+        try:
+            export_dir.mkdir(parents=True, exist_ok=True)
+            for name, data in export_files.items():
+                part = export_dir / f"{name}.part"
+                exported_parts.append(part)
+                part.write_bytes(data)
+            for name in export_files:
+                os.replace(export_dir / f"{name}.part", export_dir / name)
+                exported_promoted.append(export_dir / name)
+        except OSError as error:
+            for path in exported_parts:
+                try:
+                    remove(path)
+                except OSError:
+                    pass
+            print(f"render_review: export to {export_dir} failed (private record remains finalized): {error}", file=sys.stderr)
+            return 2
+        outputs = output_paths(export_dir)
     sys.stdout.write(status_lines(fields["status"], composition["run"]["coverage"], outputs))
     return 0
 
@@ -3498,6 +3619,8 @@ def main() -> int:
     parser.add_argument("--store", help="the run's review_context.py store; required to finalize")
     parser.add_argument("--packet", help="the run's forge packet, read-only: pull-request identity, packet_context and thread ids")
     parser.add_argument("--prior-record", help="a local record this run continues after fixes, read-only")
+    parser.add_argument("--export-dir", help="after finalizing privately, atomically copy the four artifacts into DIR")
+    parser.add_argument("--stdin", action="store_true", help="read composition JSON from stdin and write PRIVATE_DIR/composition.json before finalizing")
     parser.add_argument("--check", action="store_true", help="read-only: whether PRIVATE_DIR holds a consumable record")
     parser.add_argument("--head", help="with --check: the head the record must review")
     parser.add_argument("--lineage", action="append", metavar="RECORD",

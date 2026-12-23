@@ -80,26 +80,41 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(self.git('show', next_snap['head'] + ':tracked'), 'working\n')
         self.assertEqual(next_snap['tree'], snap['tree'])
 
-    def test_chaining_delta_stability_and_reset(self):
-        self.write('tracked', 'first\n')
-        first = self.snapshot()['snapshot']
-        same = self.snapshot('--parent', first['head'])['snapshot']
-        self.assertEqual(same['tree'], first['tree'])
-        self.write('tracked', 'second\n')
-        second = self.snapshot('--parent', first['head'])['snapshot']
-        self.assertEqual(second['chain'], 'chained')
-        self.git('merge-base', '--is-ancestor', first['head'], second['head'])
-        self.assertEqual(self.git('diff', first['head'] + '...' + second['head']),
-                         self.git('diff', first['head'], second['head']))
-        self.assertIn('+second', self.git('diff', first['head'] + '...' + second['head']))
-        self.git('add', '.')
-        self.git('commit', '-qm', 'User commit')
-        moved = self.git('rev-parse', 'HEAD').strip()
-        reset = self.snapshot('--parent', second['head'])['snapshot']
-        self.assertEqual(reset['chain'], 'reset')
-        self.assertEqual(reset['parent'], moved)
-        self.assertEqual(reset['source_head'], moved)
-        self.assertEqual(self.git('rev-parse', reset['head'] + '^').strip(), moved)
+    def test_base_bootstrap_and_ref_resolution(self):
+        self.git('remote', 'add', 'origin', 'https://github.com/acme/demo.git')
+        self.git('branch', '-M', 'main')
+        self.git('checkout', '-qb', 'feature')
+        self.write('tracked', 'feature change\n')
+        self.git('add', 'tracked')
+        self.git('commit', '-qm', 'Add feature behavior')
+        feat_head = self.git('rev-parse', 'HEAD').strip()
+        store = Path(self.temp.name) / 'bootstrap.json'
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), '--base', 'main', '--head', 'feature', '--store', str(store)],
+            cwd=self.root, capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('## identity\n', result.stdout)
+        self.assertIn('## commits\n', result.stdout)
+        self.assertIn('Add feature behavior', result.stdout)
+        self.assertLess(result.stdout.index('## commits\n'), result.stdout.index('## diff\n'))
+        saved = json.loads(store.read_text(encoding='utf-8'))['context']
+        self.assertEqual(saved['head'], feat_head)
+        self.assertEqual(saved['base_ref'], 'main')
+        self.assertEqual(saved['base_sha'], self.head)
+        self.assertEqual(saved['merge_base'], self.head)
+        self.assertEqual(saved['target'], 'main...feature')
+        self.assertEqual(saved['repository'], 'acme/demo')
+        self.assertIn('Add feature behavior', saved['commit_messages'])
+        # Symbolic refs also resolve to full 40-hex SHAs with --merge-base/--head.
+        sym = subprocess.run(
+            [sys.executable, str(SCRIPT), '--merge-base', 'main', '--head', 'HEAD', '--json'],
+            cwd=self.root, capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(sym.returncode, 0, sym.stdout + sym.stderr)
+        parsed = json.loads(sym.stdout)
+        self.assertEqual(parsed['merge_base'], self.head)
+        self.assertEqual(parsed['head'], feat_head)
 
     def test_store_and_unborn_head(self):
         self.write('tracked', 'dirty\n')
@@ -111,46 +126,6 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(saved['manifest'][0]['path'], 'tracked')
         self.git('checkout', '--orphan', 'unborn')
         self.snapshot(code=2)
-
-    def test_recheck_context_preserves_state_and_reports_delta(self):
-        self.write('tracked', 'first\n')
-        first = self.snapshot()['snapshot']
-        self.write('tracked', 'staged\n')
-        self.git('add', 'tracked')
-        self.write('tracked', 'fixed\n')
-        self.write('untracked', 'new\n')
-        index = (self.root / '.git/index').read_bytes()
-        refs = self.git('show-ref')
-        store = Path(self.temp.name) / 'recheck.json'
-        self.snapshot('--parent', first['head'], '--prior-head', first['head'],
-                      '--merge-base', self.head, '--base-ref', self.head, '--store', str(store))
-        context = json.loads(store.read_text(encoding='utf-8'))['context']
-        self.assertEqual(context['snapshot']['chain'], 'chained')
-        self.assertEqual(context['delta']['conditions']['ancestor'], 'yes')
-        self.assertEqual(context['delta']['conditions']['merge-base-unchanged'], 'yes')
-        self.assertIn('-first', context['delta']['diff'])
-        self.assertIn('+fixed', context['delta']['diff'])
-        self.assertEqual({row['path'] for row in context['delta']['manifest']},
-                         {'tracked', 'untracked'})
-        self.assertEqual(index, (self.root / '.git/index').read_bytes())
-        self.assertEqual(refs, self.git('show-ref'))
-        self.assertEqual((self.root / 'tracked').read_text(encoding='utf-8'), 'fixed\n')
-        self.assertEqual((self.root / 'untracked').read_text(encoding='utf-8'), 'new\n')
-        second = context['snapshot']
-        same = self.snapshot('--parent', second['head'], '--prior-head', second['head'],
-                             '--merge-base', self.head, '--base-ref', self.head)
-        self.assertEqual(same['snapshot']['chain'], 'chained')
-        self.assertEqual(same['snapshot']['tree'], second['tree'])
-        self.assertEqual(same['delta']['manifest'], [])
-        self.assertEqual(same['delta']['diff'], '')
-        self.git('add', '.')
-        self.git('commit', '-qm', 'User commit')
-        self.write('tracked', 'after commit\n')
-        reset = self.snapshot('--parent', second['head'], '--prior-head', second['head'],
-                              '--merge-base', self.head, '--base-ref', self.head)
-        self.assertEqual(reset['snapshot']['chain'], 'reset')
-        self.assertEqual(reset['snapshot']['parent'], self.git('rev-parse', 'HEAD').strip())
-        self.assertIn('+after commit', reset['diff'])
 
     def test_session_ref_protects_snapshot_until_exit(self):
         self.write('tracked', 'reviewed\n')

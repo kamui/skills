@@ -363,7 +363,6 @@ def record_accounting() -> None:
         ("file-accounting", mutate(**{"record.files.1.path": "src/payments.ts"})),
         ("schema", mutate(**{"record.files.3.reason": None})),
         ("requirements", mutate(**{"record.requirements.0.class": "wish"})),
-        ("requirements", mutate(**{"record.requirements.0.class": "artifact"})),
         ("record-paths", mutate(**{"record.paths.store": "relative/store.json"})),
         ("schema", mutate(**{"record.verification": None})),
     ]
@@ -764,7 +763,8 @@ def main() -> int:
     assert f"— anchor [`src/payments.ts:42`]({BLOB}/src/payments.ts?plain=1#L42)\n" in payload["summary"]["body"]
     unnamed = base_composition()
     unnamed["findings"][0]["change"] = "Reuse one idempotency key across every attempt."
-    refused(unnamed, "fix-site", "fix site not named in change", needle="src/retry-policy.ts")
+    payload, _, _ = composed(unnamed, "unnamed cross-file fix auto-rendered into visible change")
+    assert "In `src/retry-policy.ts`: Reuse one idempotency key" in payload["items"][0]["markdown"]
     same_file = base_composition()
     same_file["findings"][0]["change"] = "Reuse one idempotency key across every attempt."
     same_file["findings"][0]["fix"] = {"path": "src/payments.ts", "start_line": 40, "end_line": 41}
@@ -779,7 +779,7 @@ def main() -> int:
     bad = base_composition()
     bad["findings"][0]["fix"] = {"path": "src/retry-policy.ts", "start_line": 20, "end_line": 18}
     refused(bad, "fix-coordinate", "reversed fix range")
-    print("ok fix sites: omitted, ranged, encoded, unnamed refused")
+    print("ok fix sites: omitted, ranged, encoded, cross-file auto-rendered")
 
     # Anchors: LEFT line, deleted file, unknown provenance, missing provenance.
     left_line = base_composition()

@@ -2,11 +2,11 @@
 """Measure runtime instructions and primary paths.
 
 Usage: python3 scripts/test_instruction_budget.py
-Counts UTF-8 bytes, including expanded help/examples on representative paths: a
-first review and a re-review of each target kind, pull request and local. A
-local re-review continues a local prior record. Evidence and code are excluded.
-The limits keep the skill small; before raising one, look for text to cut. Exit 0 within all limits,
-1 over budget, 2 when an instruction or helper output cannot be read.
+Counts UTF-8 bytes, including expanded help/examples on representative paths: an
+explicit local range review (`SKILL.md` alone), a full first review and re-review
+of each target kind (pull request and local). Evidence and code are excluded.
+The limits keep the skill small; before raising one, look for text to cut. Exit 0
+within all limits, 1 over budget, 2 when an instruction or helper output cannot be read.
 """
 from __future__ import annotations
 
@@ -15,12 +15,17 @@ import subprocess
 import sys
 
 SKILL = Path(__file__).resolve().parent.parent
-ALWAYS_LOADED = ("SKILL.md", "references/rubric.md", "references/output.md")
-# Each target kind reads its own reference and prints its own example.
+CORE_AND_REFS = ("SKILL.md", "references/rubric.md", "references/output.md")
 TARGETS = {"pull request": ("pull-request.md", "pull-request"), "local": ("local.md", "range")}
-LIMITS = {"runtime total": 37_500, "always loaded": 20_500,
-          "review, pull request": 31_000, "review, local": 33_000,
-          "re-review, pull request": 39_000, "re-review, local": 41_000}
+LIMITS = {
+    "runtime total": 32_000,
+    "explicit local range": 12_500,
+    "core + rubric + output": 21_200,
+    "review, pull request": 30_500,
+    "review, local": 31_500,
+    "re-review, pull request": 36_000,
+    "re-review, local": 36_500,
+}
 
 
 def output(script, *args):
@@ -31,10 +36,13 @@ def output(script, *args):
 def measurements():
     references = {p.name: p.read_bytes() for p in sorted((SKILL / "references").glob("*.md"))}
     skill = (SKILL / "SKILL.md").read_bytes()
-    always = b"".join((SKILL / name).read_bytes() for name in ALWAYS_LOADED)
-    values = {"runtime total": skill + b"".join(references.values()), "always loaded": always}
-    # Every path builds context once; the rubric carries changed tests and supplied checks.
-    common = always + output("review_context.py", "--help")
+    core_refs = b"".join((SKILL / name).read_bytes() for name in CORE_AND_REFS)
+    values = {
+        "runtime total": skill + b"".join(references.values()),
+        "explicit local range": skill,
+        "core + rubric + output": core_refs,
+    }
+    common = core_refs + output("review_context.py", "--help")
     for kind, (reference, example) in TARGETS.items():
         review = common + references[reference] + output("render_review.py", "--example", example)
         values[f"review, {kind}"] = review
