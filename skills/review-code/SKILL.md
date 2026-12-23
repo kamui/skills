@@ -6,7 +6,7 @@ compatibility: Requires git and Python 3.9+ on macOS or Linux
 
 # Review code
 
-Decide whether a change fulfills its intent and is safe to merge. Give the author every defect you can prove, the questions that could change that decision, and an honest account of coverage.
+Decide whether a change fulfills its intent and is safe to merge. Give the author every defect the evidence shows, the questions that could change that decision, and an honest account of coverage.
 
 ## Inputs
 
@@ -41,21 +41,24 @@ Leave reviewed source and the forge unchanged. Execute only focused checks withi
 
 ## Discovery
 
-Choose the investigation, tools, and depth, and spend effort where a wrong conclusion would matter. List before you prove: one proven blocker is one defect, not a finished review. Read every hunk with the code around it, follow affected behavior wherever it lives, and list each distinct way the change can fail. At each hunk, ask:
+Choose the investigation, tools, and depth, and spend effort where a wrong conclusion would matter. List before you prove: one proven blocker is one defect, not a finished review. Read every hunk with the function around it, follow affected behavior wherever it lives, and list each distinct way the code can fail. At each hunk, ask:
 
+- What input, state, timing, or platform makes this line wrong? Try a value that is empty, missing, repeated, very long, or in another format, and check what the library or platform does with it.
 - What did the removed or replaced code guarantee, and what provides that now?
 - Who calls this, or receives what it returns, stores, or passes on, and what do they get now that they did not before?
 - What is left behind when a step fails, or when another actor runs between two steps?
-- Where else must the same rule hold, and do those places agree on the same input, including an empty, repeated, or oddly formatted one?
+- Where else must the same rule hold, and do those places agree on the same input?
 - What does the description promise that the code does not do?
 
-Settle the whole list. Then return once to the hunks and branches no finding touches, ask again, and settle what that adds.
+Then print again the hunks no candidate touches, ask the same questions, and add what the list lacks.
 
 ## Proof
 
-Try to disprove each candidate, then prove what survives. Run it at the head, and at the merge-base when you call it a regression. Where it cannot run, trace every step through code you opened. Record that proof as the `demonstrated` task a mandatory finding needs: every `must-fix`, and every security or compatibility finding. A claim you cannot settle is a question or outstanding work, never a finding.
+Try to disprove each candidate with the cheapest check that settles it. A complete trace through code you opened is proof. Where a trace leaves doubt, run those candidates together in one script, at the head and, for a regression, at the merge-base. Record the proof as the `demonstrated` task a mandatory finding needs: every `must-fix`, and every security or compatibility finding.
 
-Before concluding that a change involving security, data integrity, destructive migration, released compatibility, concurrency, or failover is safe, name the premises the conclusion depends on and try to break them. A condition you add to keep a premise true is itself a candidate: settle whether supported use can violate it. A failed premise is a finding; an unsettled one is a material question or outstanding work.
+Then report every survivor with the input and wrong result you traced, and every wrong result a check showed, unless the rubric puts it outside the change. Matching the base is no reason to leave one out. If you showed the behavior and only its reach depends on a platform you cannot run, publish the finding with that condition in its trigger. If the behavior itself is unsettled, it is a question or outstanding work, never a finding.
+
+Before concluding that a change involving security, data integrity, destructive migration, released compatibility, concurrency, or failover is safe, name the premises the conclusion depends on and try to break them. A condition you add to keep a premise true is itself a candidate: settle whether supported use can violate it. A failed premise is recorded only as its finding; an unsettled one is a material question or outstanding work.
 
 Dispatch no verifier unless independent verification is `on`. Then read [`verification.md`](references/verification.md), which sends the mandatory claims to a fresh-context verifier and governs its rulings.
 

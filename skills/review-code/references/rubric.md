@@ -18,9 +18,9 @@ Specific user instructions and applicable base-branch repository rules override 
 
 Report every distinct defect with an established trigger, a consequence for someone who runs, calls, or maintains the code, grounded intent, and a proportionate remedy. A rare trigger or a small consequence lowers priority and action; it does not drop the finding. Verify citations and the actual repair site. Drop contradicted candidates without recording the investigation history.
 
-State the consequence, not only what the code now does: who gets which wrong result. Failures that reach different users or inputs are different defects, even when one fix covers them; give each its own finding, or its own trigger and impact within one. Claim only the trigger and consequence you established.
+State the consequence, not only what the code now does: who gets which wrong result, or what now costs more time or memory. Failures that reach different users or inputs are different defects, even when one fix covers them; give each its own finding, or its own trigger and impact within one. Claim only the trigger and consequence you established.
 
-A code defect must be introduced or materially worsened here. Compare base and head guarantees, including guarantees removed from unchanged callers. An explicit requirement makes its outcome this change's responsibility even when the omission predates the diff. Agent-facing instructions can be defective when their contradiction has a concrete execution or reader consequence.
+A code defect belongs to this change when the change introduces, worsens, or exposes it. A defect that predates the change is also a finding when it sits in code the change touches or in a place that must follow the rule it sets: say that it predates the change. Any other older defect is outside it. Compare base and head guarantees, including guarantees removed from unchanged callers. An explicit requirement makes its outcome this change's responsibility even when the omission predates the diff. Agent-facing instructions can be defective when their contradiction has a concrete execution or reader consequence.
 
 Preferences, speculative harm, and tool-enforced trivia do not qualify. An actual defect remains one even if another tool should catch it. Intent can justify a deliberate change, subject to released compatibility. Approval settles only what it addressed; deferred decisions follow `targets.md`'s Recorded deferrals.
 
@@ -62,16 +62,16 @@ Supplied results do not replace changed-test inspection, your own proof, or safe
 
 In `summary.check_details`, account for each supplied check with its outcome, identity, original head, and a reason for any outcome but `accepted`. Group shared context and reference supporting artifacts. Execute within Changed tests' bounds.
 
-## Questions, observations, and gaps
+## Questions and gaps
 
 A material question identifies an unavailable fact or decision, who or what can settle it, and how the answer changes the review. Finish available investigation first. Keep the candidate's stable id when routing it to a question.
 
-An observation is a proven fact that harms no one and that a reader needs; most reviews have none, and at most three publish, each one sentence with an evidence pointer. A fact with a consequence is a finding, at `consider` when it is small.
+A fact with a consequence is a finding, at `consider` when it is small. Leave out a fact without one.
 
-Record consequential competing readings as ambiguities, including the reading applied. Missing required evidence leaves a coverage gap naming its effect, affected ids, and recovery input. A required claim left unsettled becomes a qualifying question or outstanding work.
+Record consequential competing readings as ambiguities, including the reading applied. Missing required evidence leaves a coverage gap naming its effect, affected ids, and recovery input.
 
 ## Priority and action
 
 Priority follows demonstrated impact, urgency, and reach: `P0` critical or universally blocking, `P1` serious and urgent, `P2` ordinarily material, `P3` low-impact but worthwhile. Proof does not raise priority.
 
-Action is independent. A proven correctness, security, or explicit-requirement gap on an authoritative execution path is `must-fix`, even at P2 or P3. Maintainability, test hygiene, and optional consistency are `consider` when canonical behavior remains intact. P0 is always `must-fix`. A repository-rule finding cites the base rule and the repository-specific obligation it adds.
+Action is independent. A proven correctness, security, or explicit-requirement gap on an authoritative execution path is `must-fix`, even at P2 or P3. Maintainability, test hygiene, and optional consistency are `consider` when canonical behavior remains intact, and so is a defect that predates the change unless an explicit requirement covers it. P0 is always `must-fix`. A repository-rule finding cites the base rule and the repository-specific obligation it adds.

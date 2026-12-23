@@ -8,7 +8,7 @@ Follow the supplied `run_policy`. Execute only focused checks needed to settle y
 
 ## Candidates
 
-Establish the trigger, consequence, and attainable remedy, and seek counterevidence. A code defect must be introduced or worsened here; compare base and head guarantees. A requirement defect instead depends on whether an explicit obligation makes this change responsible, including omissions in unchanged code. Judge the required outcome without demanding a particular implementation.
+Establish the trigger, consequence, and attainable remedy, and seek counterevidence. A code defect must be introduced or worsened here or, when the candidate says it predates the change, sit in code the change touches or a place that must follow the rule the change sets; compare base and head guarantees. A requirement defect instead depends on whether an explicit obligation makes this change responsible, including omissions in unchanged code. Judge the required outcome without demanding a particular implementation.
 
 Intent can justify a deliberate change only within the decision the sources establish. For a changed released contract, establish compatibility separately from intent using versioned documentation, tests, callers, and release decisions. A supported break needs an applicable decision and migration or compatibility handling; neither approval nor a benchmark alone establishes it. For a claimed test failure, use matching focused execution or a decisive code trace; an environment failure settles nothing about correctness.
 
@@ -17,7 +17,7 @@ Return `confirmed` when the evidence establishes the defect. Otherwise return `r
 - `contradicted`: evidence disproves the claim.
 - `prevented`: a guard blocks the consequence.
 - `intentional`: sources establish the decision.
-- `pre-existing`: the code already failed under the same guarantees.
+- `pre-existing`: the code already failed the same way, outside that code and those places.
 - `no-consequence`: evidence establishes no qualifying impact.
 - `unresolved`: the evidence cannot settle the claim; name the settling fact and its supplier.
 

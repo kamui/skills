@@ -156,7 +156,7 @@ from build_verifier_prompt import MANIFEST_FORMAT
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-37"
+WORKFLOW = "v5b-38"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -491,7 +491,8 @@ def run_identity(summary: dict[str, Any], run_fields: dict[str, str]) -> dict[st
 def check_summary_references(report: Report, body: str, summary: dict[str, Any], run_fields: dict[str, str], items: Any) -> None:
     """The one rule that ties the rendered summary to the structured items.
 
-    Every finding and question item's rendered fragment appears exactly once;
+    Every finding and question item's rendered fragment appears once per item
+    that renders it, so distinct defects may share a coordinate;
     the body renders exactly one ``anchor `` entry per such item and one
     ``; fix `` per item with a fix, where an entry is the word followed by a
     coordinate in backticks or a link (prose may use the word freely); and
@@ -504,28 +505,27 @@ def check_summary_references(report: Report, body: str, summary: dict[str, Any],
         return  # the trailer rules already reported the unusable head
     referenced = referenced_items(items)
     expected_fixes = 0
-    remainder = body
+    fragments = {index: render_reference(item, run) for index, item in referenced}
+    rendered = [fragment for fragment in fragments.values() if fragment is not None]
     for index, item in referenced:
         location = f"summary.body[items[{index}]]"
-        fragment = render_reference(item, run)
+        fragment = fragments[index]
         if fragment is None:
             continue  # anchor-shape, fix-coordinate, or the trailer rules report the malformed input
         count = body.count(fragment)
+        expected = sum(other.count(fragment) for other in rendered)
+        with_fix = f"{fragment}; fix "
         if count == 0:
-            detail = f"expected the rendered fragment `{fragment}` exactly once; not found"
+            detail = f"expected the rendered fragment `{fragment}`; not found"
             if run["repository_url"] is not None:
                 plain = render_reference(item, {"head": run["head"], "merge_base": run["merge_base"], "repository_url": None})
                 if plain is not None and plain in body:
                     detail += "; the body carries its bare code-span form, so let the composer render the fragment"
             report.add(location, SUMMARY_REFERENCE, detail)
-        elif count > 1:
-            report.add(location, SUMMARY_REFERENCE, f"the rendered fragment `{fragment}` appears {count} times; expected once")
-        else:
-            remainder = remainder.replace(fragment, "", 1)
-            if item.get("fix") is None:
-                after = body[body.index(fragment) + len(fragment):]
-                if after.startswith("; fix "):
-                    report.add(location, SUMMARY_REFERENCE, "the summary renders a fix but the item has none")
+        elif count != expected:
+            report.add(location, SUMMARY_REFERENCE, f"the rendered fragment `{fragment}` appears {count} times; expected {expected}")
+        elif item.get("fix") is None and body.count(with_fix) > sum(other.startswith(with_fix) for other in rendered):
+            report.add(location, SUMMARY_REFERENCE, "the summary renders a fix but the item has none")
         if item.get("fix") is not None:
             expected_fixes += 1
     anchors = len(SUMMARY_ANCHOR_ENTRY_RE.findall(body))
@@ -543,6 +543,9 @@ def check_summary_references(report: Report, body: str, summary: dict[str, Any],
             f"the body renders {fixes} `; fix ` entries for {expected_fixes} items with a fix",
         )
     if run["repository_url"] is not None:
+        remainder = body
+        for fragment in sorted(rendered, key=len, reverse=True):
+            remainder = remainder.replace(fragment, "", 1)
         for match in BLOB_LINK_RE.finditer(remainder):
             revision = match.group("revision")
             if revision != run["head"]:
@@ -986,6 +989,8 @@ def plural(count: int, noun: str) -> str:
 
 def read_text(report: Report, location: str, obj: dict[str, Any], key: str, required: bool = True) -> str | None:
     value = obj.get(key)
+    if not required and isinstance(value, str) and not value.strip():
+        return None
     if value is None:
         if required:
             report.add(location, "schema", f"`{key}` is required and must be a non-empty string")
@@ -1546,21 +1551,11 @@ def compose_body(
 ) -> str:
     identity = {"head": run["head"], "merge_base": run["merge_base"], "repository_url": run["repository_url"]}
     fragments: dict[str, str] = {}
-    owners: dict[str, str] = {}
     for location, item, _title in findings + questions:
         fragment = render_reference(item, identity)
         if fragment is None:
             report.add(f"{location}.anchor", "anchor-shape", "cannot render a coordinate fragment from this anchor or fix")
             fragment = ""
-        elif fragment in owners:
-            report.add(
-                location,
-                SUMMARY_REFERENCE,
-                f"renders the same anchor and fix fragment as {owners[fragment]}; the summary carries each fragment once, "
-                "so two distinct defects need distinct anchors or fix sites",
-            )
-        else:
-            owners[fragment] = location
         fragments[location] = fragment
 
     must_fix = sum(1 for _l, f, _t in findings if f["action"] == "must-fix")
@@ -2115,6 +2110,9 @@ def read_verification(
             continue
         if batch is None and task["ruling"] in ("pending", REVIEWER_RULINGS[task["type"]]):
             pass
+        elif batch is None and task["ruling"] == "fails":
+            report.add(location, "verification", f"premise `{identity}` fails with no batch: a premise the reviewer broke is recorded as "
+                       "its finding, with that finding's own proof, and not as a task; only a verifier's `fails` names a batch")
         elif batch not in names:
             report.add(location, "verification", f"task `{identity}` names batch {json.dumps(batch)}, which is not recorded; only a "
                        f"`pending` task or the reviewer's own `{REVIEWER_RULINGS[task['type']]}` has none")
@@ -2413,8 +2411,6 @@ def example_composition(target: str = "pull-request") -> dict[str, Any]:
                        "why_it_matters": "The answer determines whether this is a merge-blocking regression.",
                        "answer": "Confirm whether retry order is part of the contract; the maintainer answer settles whether the candidate should re-open as a finding.",
                        "anchor": {"type": "file", "path": "src/queue.ts", "side": "RIGHT"}}],
-        "observations": [{"fact": "The first configuration sentence covers same-shard re-points more broadly than the implementation does.",
-                          "evidence": "`redis.conf:1903`, `src/replication.c:2701`."}],
     }
     composition["prior_items"] = [{"id": "queue/drop-on-full", "classification": "fixed", "action": "must-fix",
                                    "note": "The queue now blocks when full.", "reply": "Fixed: a full queue now blocks instead of dropping the charge.",

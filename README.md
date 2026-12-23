@@ -83,7 +83,7 @@ A missing issue required by the repository workflow produces a `[Question]` inst
 
 Each finding carries an impact priority and an independent action: `must-fix` blocks the merge, while `consider` is optional. The review reaches `Changes Requested`, `Incomplete`, `Needs Information`, or `Approved`, and reports its coverage. Publication is atomic against a freshly checked head; findings without an honest line anchor remain complete in the review body rather than being attached to unrelated code.
 
-Findings, questions, and observations are separate channels, so uncertainty routes to a question instead of becoming a finding an agent would dutifully "fix". A run trailer records the workflow version and a context digest, so an unchanged pull request is reported rather than re-reviewed. This workflow was evaluated through successive prototypes before becoming the current review publisher.
+Findings and questions are separate channels: behavior the review could not establish routes to a question instead of becoming a finding an agent would dutifully "fix", while a defect it showed whose reach depends on a platform publishes as a finding that states the condition. A run trailer records the workflow version and a context digest, so an unchanged pull request is reported rather than re-reviewed. This workflow was evaluated through successive prototypes before becoming the current review publisher.
 
 It activates when a caller asks to review an issue-linked pull request and intends to post comments or a review to that pull request. Read-only review requests do not activate it. You can also invoke it directly:
 

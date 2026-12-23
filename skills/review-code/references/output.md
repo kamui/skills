@@ -10,15 +10,15 @@ Read when your judgments are settled. You write one input file of judgments and 
 
 **Ids and anchors.** A stable id names the path and the defect, never a line, and survives across heads. Anchor on the smallest changed range that honestly shows the defect, or on the file when no changed line does. Never attach a finding to unrelated code to get a line comment. When the repair belongs somewhere else, name that site in `fix` and in the prose.
 
-**Questions and observations.** A question states the evidence, how the answer changes the decision, and who or what can supply it, and asks for no code change. An observation states its fact in one sentence without `should` or `must`.
+**Questions.** A question states the evidence, how the answer changes the decision, and who or what can supply it, and asks for no code change.
 
 **Summary.** State the intent, how the change fits its issues, what you covered, and how each check was settled. Without an issue, say alignment was unavailable and name the intent source. Every unmet requirement has a finding or a question. The example omits two optional `summary` keys. `coverage_gaps` holds one line for each unreviewed file with what would recover it, and `ambiguities` holds entries of `term`, two or more `readings`, and the reading `applied`. Keep the summary short. The finalizer leads with status and findings and collapses routine detail.
 
-**The private record.** `record` holds the accounting behind the review: each requirement with its disposition, each changed file's state, each check, each proof and settled premise as a verification task, and what stays open. It is how a later run or a caller audits this one.
+**The private record.** `record` holds the accounting behind the review: each requirement with its disposition, each changed file's state, each check, the verification tasks, and what stays open. It is how a later run or a caller audits this one. Write a task for each finding that needs one and each premise that holds. A premise that failed is its finding, not a task.
 
 ## Identity
 
-`workflow=v5b-37` versions review behavior for the duplicate-review shortcut. Raise it in `render_review.py` and here whenever admission, verification, rendering, or prior-state rules change. List caller-supplied issues and specs in `run.specs`. The finalizer derives the rest of the run trailer.
+`workflow=v5b-38` versions review behavior for the duplicate-review shortcut. Raise it in `render_review.py` and here whenever admission, verification, rendering, or prior-state rules change. List caller-supplied issues and specs in `run.specs`. The finalizer derives the rest of the run trailer.
 
 ## Finalize
 
@@ -30,4 +30,4 @@ python3 scripts/render_review.py --store <store> <private-dir>
 
 Success prints the status, coverage, and each artifact's path, `report.md` last. A refusal names its stage, location, and rule. Repair the composition and rerun. Never edit generated output, and never drop a verified finding to get past validation. If a refusal contradicts these instructions, record an ambiguity and keep the judgment. When a publisher reports that the forge rejected a comment as malformed, repair that item's anchor or give it a file anchor, then finalize again.
 
-The finalizer checks consistency, not truth. Before you return, reread the report for what it cannot check: that each finding clears the rubric, each cited line says what you claim, and the status follows from the evidence.
+The finalizer checks consistency, not truth. Before you run it, check what it cannot: that each finding clears the rubric, each cited line says what you claim, and the status follows from the evidence. The report renders what you wrote, so don't print it back in one-shot.

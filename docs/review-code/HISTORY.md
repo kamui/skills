@@ -1540,6 +1540,32 @@ The transcripts of the Fable 5.2 run also show what the effort displaced. Review
 
 **Finalizer.** `--example` takes the target kind and prints each vocabulary after the composition. The Fable 5.2 reviews read about 42 KB of script source each to find the local-target fields and the allowed values.
 
-**Not measured.** No paid run has tested this workflow. Its effect on detection, on refuted claims and on a reader's load is a prediction until one does. If it fails, restore the first two rules before the others: they carry the only independent check on a false `must-fix`.
+**Measured on 2026-12-22, unofficially.** One review each of three pull requests on Fable 5.2 cost $4.45 on average, against $7.69 for the filed reviews of the same cells, and caught 4 of 17 known problems against 3. The rule written beforehand needed 6, so listing before proving did not close the gap to the built-in. The lower cost held. The effect on refuted claims and on a reader's load is still unmeasured. If a false `must-fix` reaches an author, restore the first two rules before the others: they carry the only independent check on one.
 
 **Budget.** No limit changes. The always-loaded set falls from 21,208 to 20,359 bytes, a first review from 39,969 to 39,595, the runtime total from 56,964 to 56,766 and a re-review from 49,382 to 49,263. The path with independent verification on rises from 47,836 to 47,963.
+
+## Older defects in touched code, and no observations, 2026-12-22
+
+Workflow `v5b-37` was measured on three pull requests with Fable 5.2, Opus 5.6 and Sonnet 5.6, one review each, and graded blind against their 17 known problems beside the built-in `/code-review`. The figures are informal and are not scorecard rows.
+
+| Model | `v5b-37` | Built-in, mean of three reviews | `v5b-37` cost | Built-in cost |
+| --- | --- | --- | --- | --- |
+| Opus 5.6 | 9 of 17, 5 of 8 serious | 12.7 of 17, 7.7 of 8 serious | $1.58 | $0.73 |
+| Sonnet 5.6 | 6 of 17, 5 of 8 serious | 10.3 of 17, 7.3 of 8 serious | $0.88 | $0.22 |
+
+On both 5.6 models every serious miss was a defect older than the change, in code that the change rewrote. The built-in reports that class under its own `pre_existing` label. Two causes are mixed. The Fable 5.2 review ran the failing input on two of those problems, got the wrong result, and left both out because the merge-base gave the same result; it also showed a regression from the merge-base and did not report it. That is admission dropping what the review found, shown for those problems on that model. On the 5.6 models the failing input never reached the rewritten code, so most of their misses were never examined: by one count 8 of 10, by the other 11 of 24 across all three models. The change below treats both, with an admission rule and a discovery question.
+
+**Replaced rules.** These governed until workflow `v5b-37`:
+
+- "A code defect must be introduced or materially worsened here." It now also covers a defect that predates the change in code the change touches or in a place that must follow the rule the change sets, at `consider` unless an explicit requirement covers it. The verifier's `pre-existing` refutation narrows to match. This scope comes from the review transcripts. It is wider than the benchmark's own rule on older defects, which stops at the lines a change rewrites and the thing it says it fixes.
+- "An observation is a proven fact that harms no one and that a reader needs; most reviews have none, and at most three publish." Reviews used the channel for a defect without its consequence, and seven of the twelve refuted or unproven claims in the filed runs were observations. The finalizer still reads the list for older records.
+- "A claim you cannot settle is a question or outstanding work, never a finding." It now applies to the behavior. When the behavior is shown and only its reach through a platform is unknown, the finding states that condition.
+- "Run it at the head, and at the merge-base when you call it a regression. Where it cannot run, trace every step through code you opened." A complete trace is now proof, and a run settles what a trace leaves open.
+- "Then return once to the hunks and branches no finding touches, ask again, and settle what that adds." The second look now prints those hunks again.
+- "Before you return, reread the report for what it cannot check." The check moves before finalization, because rereading the rendered report put about 13 KB back into context.
+
+**Finalizer.** It refused at least one record in eight of the nine reviews, each time over bookkeeping, and each refusal cost a request with the whole context. Distinct defects may now share an anchor and a fix site, and a blank optional `source` counts as absent. Six of the nine reviews recorded a premise they had broken as a `fails` task with no batch, which `v5b-37` refused with a message about the missing batch. The rule stays: a premise the reviewer broke is recorded only as its finding. `SKILL.md` and `output.md` now say so, and the refusal names that repair. Accepting the task instead would let a failed security premise close against an unrelated finding and finish `Approved`.
+
+**Budget.** The runtime total rises from 56,766 to 57,443 bytes and the path with independent verification on from 47,963 to 48,258, so those two limits rise to 58,000 and 49,000. The always-loaded set is 21,096 bytes, a first review 39,921 and a re-review 49,589, inside their limits. Three duplicated sentences in `rubric.md` and `targets.md` are removed.
+
+**Measured on 2026-12-22, unofficially.** On the same three pull requests `v5b-38` caught 11.0 of 17 known problems a set on Opus 5.6 (14 of 16 serious over two reviews of each, $1.56 a review) and 11.0 on Sonnet 5.6 (20 of 24 serious over three, $0.79), against 8.3 and 6.3 for `v5b-37`. The built-in caught 12.7 at $0.76 and 10.3 at $0.22. Those pull requests supplied the diagnosis, so this shows that the rules work and not that they generalize.

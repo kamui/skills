@@ -22,8 +22,8 @@ import build_verifier_prompt as builder
 SKILL = Path(__file__).resolve().parent.parent
 ALWAYS_LOADED = ("SKILL.md", "references/rubric.md", "references/output.md")
 BUDGET = 22_000
-LIMITS = {"runtime total": 57_000, "always loaded": BUDGET, "review": 40_000,
-          "required verifier": 48_000, "re-review": 50_000,
+LIMITS = {"runtime total": 58_000, "always loaded": BUDGET, "review": 40_000,
+          "required verifier": 49_000, "re-review": 50_000,
           "verifier instructions": 10_000, "verifier example brief": 13_000}
 
 

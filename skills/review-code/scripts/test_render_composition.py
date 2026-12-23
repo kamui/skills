@@ -126,12 +126,14 @@ def composed(composition: dict, name: str, *args: str) -> tuple[dict, dict, str]
     assert batch["commit_id"] == composition["run"]["head"] and batch["body"] == payload["summary"]["body"], name
     inline = [item for item in payload["items"] if item["type"] != "observation" and item["anchor"]["type"] == "line"]
     assert len(batch["comments"]) == len(inline), (name, batch["comments"])
+    identity = {"head": composition["run"]["head"], "merge_base": composition["run"]["merge_base"], "repository_url": REPO}
+    fragments = [vr.render_reference(item, identity) for item in payload["items"] if item["type"] != "observation"]
     for item in payload["items"]:
         if item["type"] == "observation":
             assert item["markdown"] in payload["summary"]["body"], (name, item)
             continue
-        fragment = vr.render_reference(item, {"head": composition["run"]["head"], "merge_base": composition["run"]["merge_base"], "repository_url": REPO})
-        assert payload["summary"]["body"].count(fragment) == 1, (name, fragment)
+        fragment = vr.render_reference(item, identity)
+        assert payload["summary"]["body"].count(fragment) == sum(other.count(fragment) for other in fragments), (name, fragment)
         if item["anchor"]["type"] != "line":
             # A body-carried item keeps its complete prose and trailer in the body, once.
             assert payload["summary"]["body"].count(item["markdown"]) == 1, (name, item["id"])
@@ -473,8 +475,10 @@ def record_accounting() -> None:
                         findings=copy.deepcopy(composition["findings"])), rule, f"demonstrated finding {name}", needle=needle)
     refused(outcome("Changes Requested", [candidate_task(batch=None)], [], findings=copy.deepcopy(composition["findings"])),
             "verification", "a verifier's confirmation with no batch", needle="names batch null")
-    refused(outcome("Approved", [premise_task(ruling="fails", batch=None, reopened_as="payments/retry-idempotency")], []),
-            "verification", "a failed premise with no batch", needle="names batch null")
+    broken = premise_task(ruling="fails", batch=None, reopened_as="payments/retry-idempotency")
+    for name, value in (("beside its finding", outcome("Changes Requested", [proven, broken], [], findings=copy.deepcopy(composition["findings"]))),
+                        ("alone", outcome("Approved", [broken], []))):
+        refused(value, "verification", f"a premise the reviewer broke, recorded as a task {name}", needle="is recorded as its finding")
     assert "independent" not in record["record"]["verification"]
     # With independent verification on, only a verifier's confirmation publishes a blocker, and the record says it is on.
     strict = outcome("Changes Requested", [proven], [], findings=copy.deepcopy(composition["findings"]))
@@ -485,6 +489,9 @@ def record_accounting() -> None:
     strict = outcome("Changes Requested", [candidate_task()], [batch_paths("initial")], findings=copy.deepcopy(composition["findings"]))
     strict["record"]["verification"]["independent"] = True
     record, _ = gate(strict, "confirmed blocker under independent verification")
+    alone = copy.deepcopy(strict)
+    alone["record"]["verification"]["tasks"].append(broken)
+    refused(alone, "verification", "a premise the reviewer broke under independent verification", needle="is recorded as its finding")
     assert record["record"]["verification"]["independent"] is True
     # A refuted candidate is dropped; an unresolved one is dropped only when optional.
     gate(outcome("Approved", [candidate_task(ruling="refuted"), candidate_task("queue/empty-pop", "optional", ruling="unresolved")],
@@ -829,11 +836,28 @@ def main() -> int:
     assert item["markdown"].startswith("**[P3] [consider] Name the retry budget constant**") and item["blocking"] is False
     assert item["markdown"].endswith(f"Issue #123, acceptance criterion 2.\n\n{vr.PERMISSION_SENTENCE}"), item["markdown"]
     assert item["trailer"].endswith("blocking=false kind=maintainability -->") and len(batch["comments"]) == 2
-    shared = base_composition()
-    shared["findings"].append(consider(anchor=finding()["anchor"], fix=finding()["fix"], change=finding()["change"]))
-    refused(shared, "summary-reference", "two findings sharing one anchor and fix", needle="findings[1]")
     assert "— 1 must-fix finding, 1 optional improvement, 1 open question." in payload["summary"]["body"]
     assert "- [P3] [consider] Name the retry budget constant — " in payload["summary"]["body"]
+    shared = base_composition()
+    shared["findings"].append(consider(anchor=finding()["anchor"], fix=finding()["fix"], change=finding()["change"]))
+    payload, batch, _ = composed(shared, "two findings sharing one anchor and fix")
+    assert payload["summary"]["body"].count(FINDING_FRAGMENT) == 2 and len(batch["comments"]) == 2
+    unfixed = base_composition()
+    unfixed["findings"].append(consider(anchor=finding()["anchor"]))
+    payload, _, _ = composed(unfixed, "two findings sharing one anchor, one with a fix")
+    first, second = payload["summary"]["body"].split("## Findings\n\n", 1)[1].splitlines()[:2]
+    assert "; fix " in first and "; fix " not in second and vr.validate(payload) == []
+    invented = copy.deepcopy(payload)
+    invented["summary"]["body"] = invented["summary"]["body"].replace(second, second + "; fix " + first.split("; fix ")[1])
+    assert any("the summary renders a fix but the item has none" in line for line in vr.validate(invented)), vr.validate(invented)
+    dropped = copy.deepcopy(payload)
+    dropped["summary"]["body"] = dropped["summary"]["body"].replace(second + "\n", "")
+    assert any("appears 1 times; expected 2" in line for line in vr.validate(dropped)), vr.validate(dropped)
+    blank = base_composition()
+    blank["findings"][0]["source"] = ""
+    payload, _, _ = composed(blank, "a blank optional source is an absent one")
+    assert "criterion 2" not in payload["items"][0]["markdown"]
+    refused({**blank, "findings": [finding(impact=" ")]}, "schema", "a blank required field", needle="`impact`")
     refused({**optional, "findings": [finding(), consider(blocking=True)]}, "priority-action", "consider marked blocking")
     refused({**optional, "findings": [finding(blocking=False)]}, "priority-action", "must-fix marked non-blocking")
     refused({**optional, "findings": [finding(), consider(priority="P0")]}, "priority-action", "P0 consider")
