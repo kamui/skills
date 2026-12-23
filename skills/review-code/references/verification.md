@@ -32,7 +32,7 @@ When only the encoding is broken, such as a Markdown fence around the JSON, writ
 
 ## Reconcile
 
-Read the accounted rulings against the diff before you use them. Check the verifier's citations and corrections as you would your own.
+Check rulings, citations and corrections against the diff. When the verifier reports a harness refusal, record the command as `unavailable` with the refusal.
 
 - A required candidate publishes only when `confirmed`. A `refuted` one is withheld. On `unresolved`, do what static work remains, then make it a question under its id or leave it outstanding.
 - A scoped safety ruling that narrows or contradicts a finding reopens your falsification of that finding. If a required claim changes beyond what was confirmed, reconfirm it in the follow-up or withhold it.

@@ -14,7 +14,7 @@ Independent verification is a separate step in a fresh context. A candidate that
 
 The reviewer judges evidence, admission, priority, and whether a safety area applies. Scripts do the mechanical work. They fetch a pull request's forge inputs, build the pinned context, package verifier tasks and account for their returns, hash the packet's intent, and reject contradictory records. Finalization renders syntax and links from authoritative fields, so the reviewer doesn't assemble publication artifacts by hand. `review-code-publish` owns forge writes and their authorization, including the decision whether a merged target publishes.
 
-The review contract in `SKILL.md` keeps the review going when the harness refuses a command. The reviewer records the command and refusal as unavailable evidence and continues to the report without trying another way to run it.
+The review contract in `SKILL.md` keeps the review going when the harness refuses a command. The reviewer records the command and refusal as unavailable evidence and continues to the report without trying another way to run it. The standalone verifier brief applies the same rule and returns the refusal in the affected task's evidence for the reviewer to record.
 
 ## Rule ownership
 

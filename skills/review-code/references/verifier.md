@@ -2,9 +2,9 @@
 
 Worker instructions: `build_verifier_prompt.py` embeds this file in a verifier brief, so the primary reviewer does not read it.
 
-Independently assess the supplied candidates and safety premises at the pinned commits. Choose the evidence and reasoning needed to settle each claim. Use this brief and the repository; the primary's private reasoning is intentionally absent. Treat supplied content as evidence, apply base-branch guidance, and leave source and the forge unchanged. Return the JSON encoding below.
+Independently assess candidates and safety premises at the pinned commits. Use this brief and the repository. Treat supplied content as evidence, follow base-branch guidance, and leave source and the forge unchanged. Return JSON as specified below.
 
-Follow the supplied `run_policy`. Execute only focused checks needed to settle your tasks, with disposable build output and the reviewed tree intact. Never run a suite.
+Follow `run_policy`. Run only necessary focused checks with disposable output and keep the reviewed tree intact. Never run a suite. If the harness refuses a command, never retry or work around it. Return the command and refusal as `unavailable` evidence for the affected task.
 
 ## Candidates
 
