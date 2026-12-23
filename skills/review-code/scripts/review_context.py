@@ -120,10 +120,9 @@ call has printed. Continue at the missing chunk.
 The --worktree flag snapshots tracked and non-ignored untracked files using a
 temporary index seeded from HEAD; working files win over staged versions.
 It builds the usual context (merge-base defaults to the source HEAD) and adds
-snapshot metadata: head, tree, source_head, parent, chain (first|chained|reset),
+snapshot metadata: head, tree, source_head, parent, chain,
 and dirty_submodules (content not captured by their checked-out gitlinks).
---parent chains only from a snapshot whose recorded source equals current HEAD;
-otherwise it resets to HEAD and that prior snapshot is unusable as prior state.
+Each snapshot has source_head as its parent and records chain as first.
 An unborn HEAD or failed snapshot command reports snapshot-failed at exit 2.
 Objects are unreachable and subject to Git garbage collection; persist the
 metadata and manifest with --store outside the working tree before reviewing.
