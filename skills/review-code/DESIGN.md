@@ -20,7 +20,7 @@ No second reviewer rules on a finding. A fresh-context verifier did until [2026-
 
 The reviewer judges evidence, admission, priority, and whether a safety area applies. Scripts do the mechanical work. They fetch a pull request's forge inputs, build the pinned context, hash the packet's intent, and reject contradictory records. Finalization renders syntax and links from authoritative fields, so the reviewer doesn't assemble publication artifacts by hand. `review-code-publish` owns forge writes and their authorization, including the decision whether a merged target publishes.
 
-The always-loaded boundary rule keeps a review going after a command is denied or refused. The reviewer tries an allowed alternative, or it records the missing evidence and continues to the report. Without this rule, some reviews stopped after one sandbox denial. The rule grants no execution permission and adds no phase.
+The review contract in `SKILL.md` keeps the review going when the harness refuses a command. The reviewer records the command and refusal as unavailable evidence and continues to the report without trying another way to run it.
 
 ## Rule ownership
 
