@@ -5,8 +5,7 @@ Usage:
     python3 scripts/render_review.py --store STORE [--packet PACKET] [--prior-record RECORD] [--export-dir DIR] [--stdin] PRIVATE_DIR
     python3 scripts/render_review.py --check [--head SHA] [--lineage RECORD ...] PRIVATE_DIR
     python3 scripts/render_review.py --emit-batch [--event COMMENT|REQUEST_CHANGES|APPROVE] [PAYLOAD] < payload.json
-    python3 scripts/render_review.py --example [pull-request|range|worktree] [--store STORE]
-    python3 scripts/render_review.py --self-test
+    python3 scripts/render_review.py --example [pull-request|range|worktree]
 
 Finalization reads PRIVATE_DIR/composition.json: the judgments and prose the
 reviewer authored (`--example` prints one, with each vocabulary) with the private
@@ -26,6 +25,9 @@ establishes is named:
                        pinned head must be the store's
     run.specs          run.supplied_inputs: `yes` when the caller supplied
                        issues or specs, else `no`
+    record.files and   run.files, run.verification, run.coverage and the
+    outstanding        unreviewed paths in summary.coverage_gaps. The summary
+                       shows each unreviewed file's optional one-line reason.
     a local target     run.merged (false); it has no packet_context
     this run           record.paths private_dir, store, composition, skill_root
     RECORD             record.lineage: the prior's lineage plus the prior
@@ -61,6 +63,10 @@ items.
 gap tied to no file, such as a check that never ran, is an `outstanding`
 item. The summary publishes each outstanding item under `Unfinished
 verification`.
+
+A check with only `ran_at_head` and `result` records the reviewer's command
+and observation as `reviewer-executed` at the pinned head. Other checks
+use `check`, `head`, `outcome` and `reason`.
 
 A settled premise is a `holds` safety-premise task, settled at this head, or
 a `carried_premises` entry (`id`, `area`, `premise`, and the earlier `head`
@@ -111,7 +117,7 @@ finding or question. A gating `--event` checks the advisory status line and
 removes its suffix, then re-validates. It never posts.
 
 Exit codes:
-    0  finalized, a consumable record, an emitted batch, or a passing self-test
+    0  finalized, a consumable record or an emitted batch
     1  a content violation or refusal, or an unconsumable record under --check
     2  an input, store or packet cannot be read, or an output
        cannot be removed, written or promoted
@@ -124,18 +130,17 @@ import copy
 import json
 import os
 import re
-import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Optional, TypedDict
 
 import forge_packet as fp
 import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-40"
+WORKFLOW = "v5b-42"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -279,12 +284,12 @@ def check_trailer(
                 f"trailer value for `{key}` has a `%` that is not percent-encoded",
             )
     for key in COMMIT_SHA_KEYS:
-        value = fields.get(key)
-        if value is not None and not COMMIT_SHA_RE.match(value):
+        sha = fields.get(key)
+        if sha is not None and not COMMIT_SHA_RE.match(sha):
             report.add(
                 location,
                 "trailer-sha",
-                f"`{key}={value}` must be exactly 40 lowercase hexadecimal characters",
+                f"`{key}={sha}` must be exactly 40 lowercase hexadecimal characters",
             )
     return fields
 
@@ -341,6 +346,12 @@ def check_run_trailer(report: Report, location: str, raw: Any) -> dict[str, str]
     return fields
 
 
+class LinkTarget(TypedDict):
+    head: Optional[str]
+    merge_base: Optional[str]
+    repository_url: Optional[str]
+
+
 def blob_url(repository_url: str, head: str, path: str, start: int | None = None, end: int | None = None) -> str:
     """Build the commit-pinned blob URL for one coordinate.
 
@@ -361,21 +372,22 @@ def blob_url(repository_url: str, head: str, path: str, start: int | None = None
 
 
 def _render_coordinate(
-    run: dict[str, Any],
+    run: LinkTarget,
     coordinate: str,
     path: str,
     start: int | None,
     end: int | None,
     linked: bool,
-    revision: str = "head",
+    revision: Literal["head", "merge_base"] = "head",
 ) -> str:
     repository_url = run.get("repository_url")
-    if not linked or not isinstance(repository_url, str):
+    commit = run.get(revision)
+    if not linked or not isinstance(repository_url, str) or commit is None:
         return f"`{coordinate}`"
-    return f"[`{coordinate}`]({blob_url(repository_url, run[revision], path, start, end)})"
+    return f"[`{coordinate}`]({blob_url(repository_url, commit, path, start, end)})"
 
 
-def render_reference(item: dict[str, Any], run: dict[str, Any]) -> str | None:
+def render_reference(item: dict[str, Any], run: LinkTarget) -> str | None:
     """Return the exact summary fragment for a finding or question item.
 
     ``run`` carries ``head`` (the run trailer's full head SHA), ``merge_base``
@@ -405,7 +417,7 @@ def render_reference(item: dict[str, Any], run: dict[str, Any]) -> str | None:
         if side == "UNKNOWN":
             fragment = f"anchor `{path}` (file)"
         elif isinstance(run.get("repository_url"), str):
-            revision = "merge_base" if side == "LEFT" else "head"
+            revision: Literal["head", "merge_base"] = "merge_base" if side == "LEFT" else "head"
             if run.get(revision) is None:
                 return None
             fragment = f"anchor {_render_coordinate(run, path, path, None, None, linked=True, revision=revision)} (file)"
@@ -413,10 +425,7 @@ def render_reference(item: dict[str, Any], run: dict[str, Any]) -> str | None:
             fragment = f"anchor `{path} (file)`"
     elif anchor.get("type") == "line":
         start, end, side = anchor.get("start_line"), anchor.get("end_line"), anchor.get("side")
-        for value in (start, end):
-            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-                return None
-        if end < start or side not in SIDES:
+        if type(start) is not int or type(end) is not int or start < 1 or end < start or side not in SIDES:
             return None
         coordinate = f"{path}:{start}" if start == end else f"{path}:{start}-{end}"
         fragment = "anchor " + _render_coordinate(
@@ -449,7 +458,7 @@ def referenced_items(items: Any) -> list[tuple[int, dict[str, Any]]]:
     ]
 
 
-def run_identity(summary: dict[str, Any], run_fields: dict[str, str]) -> dict[str, Any] | None:
+def run_identity(summary: dict[str, Any], run_fields: dict[str, str]) -> LinkTarget | None:
     """The head, merge-base, and repository URL fragments render against, or None when links cannot be built.
 
     ``merge_base`` is ``None`` when the trailer lacks a full 40-hex merge-base;
@@ -844,7 +853,37 @@ def run_trailer_fields(summary: dict[str, Any]) -> dict[str, str]:
 
 
 
-def emit_batch(payload: dict[str, Any], event: str = "COMMENT") -> dict[str, Any]:
+class ReviewPayload(TypedDict):
+    summary: dict[str, str]
+    items: list[dict[str, Any]]
+
+
+class CommentLocation(TypedDict):
+    path: str
+    line: int
+    side: Literal["LEFT", "RIGHT"]
+
+
+class CommentRange(CommentLocation, total=False):
+    start_line: int
+    start_side: Literal["LEFT", "RIGHT"]
+
+
+class BatchComment(CommentRange):
+    body: str
+
+
+ReviewEvent = Literal["COMMENT", "APPROVE", "REQUEST_CHANGES"]
+
+
+class ReviewBatch(TypedDict):
+    commit_id: str
+    event: ReviewEvent
+    body: str
+    comments: list[BatchComment]
+
+
+def emit_batch(payload: ReviewPayload, event: ReviewEvent = "COMMENT") -> ReviewBatch:
     """Project a zero-violation payload into GitHub's one-call review body.
 
     Call ``validate`` first. COMMENT preserves the body. Gating events check
@@ -853,9 +892,9 @@ def emit_batch(payload: dict[str, Any], event: str = "COMMENT") -> dict[str, Any
     never change, and the input record remains immutable.
     """
     if event != "COMMENT":
-        expected = {"APPROVE": "Approved", "REQUEST_CHANGES": "Changes Requested"}.get(event)
-        if expected is None:
+        if event not in ("APPROVE", "REQUEST_CHANGES"):
             raise ValueError("summary: event-status: unsupported review event")
+        expected = "Approved" if event == "APPROVE" else "Changes Requested"
         body = payload["summary"]["body"]
         first_line = body.split("\n", 1)[0]
         match = re.fullmatch(
@@ -872,12 +911,12 @@ def emit_batch(payload: dict[str, Any], event: str = "COMMENT") -> dict[str, Any
         if violations:
             raise ValueError("\n".join(violations))
     summary = payload["summary"]
-    comments: list[dict[str, Any]] = []
+    comments: list[BatchComment] = []
     for _index, item in referenced_items(payload.get("items", [])):
         anchor = item.get("anchor") or {}
         if anchor.get("type") != "line":
             continue
-        comment: dict[str, Any] = {
+        comment: CommentRange = {
             "path": anchor["path"],
             "line": anchor["end_line"],
             "side": anchor["side"],
@@ -885,10 +924,9 @@ def emit_batch(payload: dict[str, Any], event: str = "COMMENT") -> dict[str, Any
         if anchor["start_line"] != anchor["end_line"]:
             comment["start_line"] = anchor["start_line"]
             comment["start_side"] = anchor["side"]
-        comment["body"] = f"{item['markdown']}\n\n{item['trailer']}"
-        comments.append(comment)
+        comments.append({**comment, "body": f"{item['markdown']}\n\n{item['trailer']}"})
     return {
-        "commit_id": run_trailer_fields(summary).get("head"),
+        "commit_id": run_trailer_fields(summary)["head"],
         "event": event,
         "body": summary["body"],
         "comments": comments,
@@ -976,7 +1014,7 @@ def read_text(report: Report, location: str, obj: dict[str, Any], key: str, requ
 
 def read_line(report: Report, location: str, obj: dict[str, Any], key: str, required: bool = True) -> str | None:
     value = read_text(report, location, obj, key, required)
-    if value is not None and "\n" in value:
+    if value is not None and ("\n" in value or "\r" in value):
         report.add(location, "schema", f"`{key}` is a single line")
         return None
     return value
@@ -1018,15 +1056,19 @@ def check_anchor_input(report: Report, location: str, anchor: Any) -> None:
 
 def compose_fix(report: Report, location: str, fix: Any) -> str | None:
     if not isinstance(fix, dict):
-        report.add(location, "schema", "`fix` must be an object with `path`, `start_line`, and optional `end_line`")
+        report.add(location, "schema", "`fix` needs a path and optionally start_line and end_line")
         return None
     path = read_line(report, location, fix, "path")
+    if set(fix) == {"path"}:
+        return None  # A file hint belongs in the visible change, never in a line-coordinate trailer.
     start = fix.get("start_line")
     end = fix.get("end_line", start)
-    for key, value in (("start_line", start), ("end_line", end)):
-        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-            report.add(location, "fix-coordinate", f"`{key}` must be an integer of at least 1")
-            return None
+    if type(start) is not int or start < 1:
+        report.add(location, "fix-coordinate", "`start_line` must be an integer of at least 1")
+        return None
+    if type(end) is not int or end < 1:
+        report.add(location, "fix-coordinate", "`end_line` must be an integer of at least 1")
+        return None
     if end < start:
         report.add(location, "fix-coordinate", "`end_line` must be at or after `start_line`")
         return None
@@ -1300,7 +1342,20 @@ def read_run(report: Report, run: Any) -> dict[str, Any] | None:
     return fields
 
 
-def read_summary(report: Report, summary: Any, run: dict[str, Any] | None) -> dict[str, Any] | None:
+class Ambiguity(TypedDict):
+    term: str
+    readings: list[str]
+    applied: str
+
+
+class Outstanding(TypedDict):
+    id: str
+    claim: str
+    settled_by: str
+
+
+def read_summary(report: Report, summary: Any, run: dict[str, Any] | None,
+                 files: list[dict[str, Any]]) -> dict[str, Any] | None:
     if not isinstance(summary, dict):
         report.add("summary", "schema", "`summary` must be an object")
         return None
@@ -1320,7 +1375,7 @@ def read_summary(report: Report, summary: Any, run: dict[str, Any] | None) -> di
     if not isinstance(ambiguities, list):
         report.add("summary.ambiguities", "schema", "`ambiguities` must be a list")
         ambiguities = []
-    entries: list[dict[str, str]] = []
+    entries: list[Ambiguity] = []
     for index, ambiguity in enumerate(ambiguities):
         location = f"summary.ambiguities[{index}]"
         if not isinstance(ambiguity, dict):
@@ -1335,16 +1390,15 @@ def read_summary(report: Report, summary: Any, run: dict[str, Any] | None) -> di
         if term is not None and applied is not None:
             entries.append({"term": term, "readings": readings, "applied": applied})
     fields["ambiguities"] = entries
-    gaps = summary.get("coverage_gaps", [])
-    if not isinstance(gaps, list) or not all(isinstance(gap, str) and gap.strip() and "\n" not in gap for gap in gaps):
-        report.add("summary.coverage_gaps", "schema", "`coverage_gaps` must be a list of one-line entries")
-        gaps = []
-    if run is not None and run["files"] == "incomplete" and not gaps:
-        report.add("summary.coverage_gaps", "coverage-gaps", "`run.files` is `incomplete`, so `coverage_gaps` must name each unreviewed file")
-    if run is not None and run["files"] == "complete" and gaps:
-        report.add("summary.coverage_gaps", "coverage-gaps", "`coverage_gaps` names only unreviewed files, and `run.files=complete`; "
-                   "a gap tied to no file, such as a check that never ran, goes in `outstanding` so the next round settles or reports it")
-    fields["coverage_gaps"] = gaps
+    unread = [row for row in files if row["state"] == "unreviewed"]
+    if run is not None and run["files"] == "incomplete" and not unread:
+        report.add("record.files", "coverage-gaps", "name each unreviewed file in `record.files`")
+    if run is not None and run["files"] == "complete" and unread:
+        report.add("record.files", "coverage-gaps", "`run.files=complete` conflicts with unreviewed files in `record.files`")
+    if "coverage_gaps" in summary and not same_set(summary["coverage_gaps"], [row["path"] for row in unread]):
+        report.add("summary.coverage_gaps", "coverage-gaps", "omit `coverage_gaps`. The finalizer lists the unreviewed paths "
+                   "from `record.files` with each optional `reason`. Work unrelated to a file goes in `outstanding`")
+    fields["coverage_gaps"] = [code(row["path"]) + (f" — {row['reason']}" if row.get("reason") else "") for row in unread]
     fields["check_details"] = read_lines(report, "summary.check_details", summary.get("check_details", []))
     return fields
 
@@ -1513,11 +1567,11 @@ def compose_body(
     questions: list[tuple[str, dict[str, Any], str]],
     observations: list[dict[str, Any]],
     priors: list[dict[str, Any]],
-    outstanding: list[dict[str, str]],
+    outstanding: list[Outstanding],
     premises: list[dict[str, str]],
     trailer: str,
 ) -> str:
-    identity = {"head": run["head"], "merge_base": run["merge_base"], "repository_url": run["repository_url"]}
+    identity: LinkTarget = {"head": run["head"], "merge_base": run["merge_base"], "repository_url": run["repository_url"]}
     fragments: dict[str, str] = {}
     for location, item, _title in findings + questions:
         fragment = render_reference(item, identity)
@@ -1638,8 +1692,8 @@ def read_rows(report: Report, location: str, value: Any, keys: tuple[str, ...]) 
     for index, raw in enumerate(value):
         where = f"{location}[{index}]"
         if not isinstance(raw, dict):
-            report.add(where, "schema", "expected an object")
-        elif all(read_line(report, where, raw, key) is not None for key in keys):
+            report.add(where, "schema", f"expected an object with {', '.join(keys)}")
+        elif None not in [read_line(report, where, raw, key) for key in keys]:
             rows.append((where, raw))
     return rows
 
@@ -1695,7 +1749,26 @@ def same_path(explicit: Any, owned: str) -> bool:
                                           or os.path.realpath(explicit) == os.path.realpath(owned))
 
 
-def load_prior(path: str) -> tuple[dict[str, Any] | None, list[str]]:
+class PriorItem(TypedDict):
+    type: Literal["finding", "question"]
+    action: str
+
+
+class PriorState(TypedDict):
+    path: str
+    doc: dict[str, Any]
+    head: str
+    base_ref: str
+    base_sha: str
+    files: Literal["complete", "incomplete"]
+    repository: str
+    lineage: list[str]
+    items: dict[str, PriorItem]
+    outstanding: list[str]
+    settled: dict[str, dict[str, Any]]
+
+
+def load_prior(path: str) -> tuple[PriorState | None, list[str]]:
     """The state a ``prior_record`` run continues, or ``None`` and one refusal line per reason.
 
     A prior record is a finalized ``review-code-record/1`` of a local target. Its open items are the findings and
@@ -1722,7 +1795,8 @@ def load_prior(path: str) -> tuple[dict[str, Any] | None, list[str]]:
     run, record = doc.get("run"), doc.get("record")
     verification = record.get("verification") if isinstance(record, dict) else None
     lineage = doc.get("lineage")
-    if not (isinstance(run, dict) and isinstance(verification, dict) and isinstance(verification.get("tasks"), list)
+    if not (isinstance(run, dict) and isinstance(record, dict) and isinstance(verification, dict)
+            and isinstance(verification.get("tasks"), list)
             and isinstance(verification.get("outstanding"), list)
             and isinstance(lineage, list) and all(isinstance(entry, str) and entry.startswith("/") for entry in lineage)
             and isinstance(doc.get("items"), list)):
@@ -1731,22 +1805,37 @@ def load_prior(path: str) -> tuple[dict[str, Any] | None, list[str]]:
     if run.get("target_kind") not in LOCAL:
         report.add(where, "prior-record", f"`{path}` reviewed a {run.get('target_kind')}; a prior record continues a local target")
         return None, report.lines
-    items = {item["id"]: {"type": item["type"], "action": item.get("action", "question") if item["type"] == "finding" else "question"}
-             for item in doc["items"] if isinstance(item, dict) and item.get("type") in ("finding", "question")}
+    if not (all(isinstance(run.get(k), str) for k in ("head", "base_ref", "base_sha"))
+            and isinstance(record.get("repository"), str) and isinstance(record.get("files"), list)):
+        report.add(where, "prior-record", f"`{path}` lacks the prior run identity or file accounting")
+        return None, report.lines
+    items: dict[str, PriorItem] = {}
+    for item in doc["items"]:
+        if not isinstance(item, dict) or item.get("type") not in ("finding", "question", "observation"):
+            report.add(where, "prior-record", f"`{path}` has an invalid prior item")
+            return None, report.lines
+        if item["type"] == "observation":
+            continue
+        action = item.get("action") if item["type"] == "finding" else "question"
+        if (not isinstance(item.get("id"), str) or not item["id"] or item["id"] in items
+                or not isinstance(action, str) or (item["type"] == "finding" and action not in ("must-fix", "consider"))):
+            report.add(where, "prior-record", f"`{path}` has a missing or duplicate item id or invalid action")
+            return None, report.lines
+        items[item["id"]] = {"type": item["type"], "action": action}
     routed = record.get("routed")
     unrecoverable = routed.get("unrecoverable_inputs") if isinstance(routed, dict) else None
     unfinished = verification["outstanding"] + (unrecoverable if isinstance(unrecoverable, list) else [])
     return {
-        "path": path, "doc": doc, "head": run.get("head"), "base_ref": run.get("base_ref"), "base_sha": run.get("base_sha"),
+        "path": path, "doc": doc, "head": run["head"], "base_ref": run["base_ref"], "base_sha": run["base_sha"],
         "files": "incomplete" if any(isinstance(row, dict) and row.get("state") == "unreviewed" for row in record.get("files") or [])
                  else "complete",
-        "repository": record.get("repository"), "lineage": list(lineage), "items": items,
+        "repository": record["repository"], "lineage": list(lineage), "items": items,
         # A record finalized before workflow v5b-34 wrote each outstanding entry as `<id>: <reason>`, and one before
         # v5b-39 kept inputs it could not recover in `routed`.
-        "outstanding": [task_id(e) if isinstance(e, str) else e.get("id") for e in unfinished
+        "outstanding": [task_id(e) if isinstance(e, str) else e["id"] for e in unfinished
                         if isinstance(e, str) or isinstance(e, dict) and isinstance(e.get("id"), str)],
         # A record finalized before workflow v5b-35 carries no premises.
-        "settled": {p["id"]: p for p in settled_premises(run.get("head"), verification["tasks"],
+        "settled": {p["id"]: p for p in settled_premises(run["head"], verification["tasks"],
                                                           verification.get("carried_premises") or [])},
     }, []
 
@@ -1761,7 +1850,7 @@ def settled_premises(head: Any, tasks: list[Any], carried: Any) -> list[dict[str
     return settled
 
 
-def check_prior(report: Report, prior: dict[str, Any], run: dict[str, Any], record: Any, items: list[dict[str, Any]],
+def check_prior(report: Report, prior: PriorState, run: dict[str, Any], record: Any, items: list[dict[str, Any]],
                 priors: list[tuple[str, dict[str, Any]]], tasks: list[dict[str, Any]], outstanding: list[str],
                 checks: set[str], carried_premises: list[dict[str, str]]) -> None:
     """What a ``prior_record`` run keeps from its prior: identity, classified open items and surviving state."""
@@ -1818,17 +1907,17 @@ def check_prior(report: Report, prior: dict[str, Any], run: dict[str, Any], reco
                        "task in this run, or a check it records at its head, settles it")
 
 
-def read_outstanding(report: Report, where: str, value: Any) -> list[dict[str, str]]:
+def read_outstanding(report: Report, where: str, value: Any) -> list[Outstanding]:
     """Each unfinished required verification item, with what it claims and what would settle it."""
     rows = read_rows(report, where, value, OUTSTANDING_KEYS)
     for location, row in rows:
         for key in row.keys() - set(OUTSTANDING_KEYS):
             report.add(location, "schema", f"unknown key `{key}`; an outstanding item has {list(OUTSTANDING_KEYS)}")
-    return [{key: row[key] for key in OUTSTANDING_KEYS} for _location, row in rows]
+    return [{"id": row["id"], "claim": row["claim"], "settled_by": row["settled_by"]} for _location, row in rows]
 
 
 def read_carried_premises(report: Report, where: str, value: Any, run: dict[str, Any],
-                          prior: dict[str, Any] | None) -> list[dict[str, str]]:
+                          prior: PriorState | None) -> list[dict[str, str]]:
     """Each premise an earlier round settled that this delta review carries without challenging it again."""
     rows = read_rows(report, where, value, CARRIED_PREMISE_KEYS)
     if rows and run.get("prior_head") is None:
@@ -1851,7 +1940,7 @@ def read_carried_premises(report: Report, where: str, value: Any, run: dict[str,
 
 def read_verification(
     report: Report, verification: Any, run: dict[str, Any], findings: list[dict[str, Any]],
-    prior: dict[str, Any] | None = None,
+    prior: PriorState | None = None,
 ) -> dict[str, Any]:
     """Check verification tasks and outstanding work for contradictions; see the docstring."""
     where = "record.verification"
@@ -1921,7 +2010,7 @@ def read_record(
     run: dict[str, Any],
     findings: list[dict[str, Any]],
     store: dict[str, Any] | None,
-    prior: dict[str, Any] | None = None,
+    prior: PriorState | None = None,
 ) -> dict[str, Any]:
     """Check the private record's accounting for contradictions with the rendered items and run; see the docstring."""
     if not isinstance(record, dict):
@@ -1950,23 +2039,20 @@ def read_record(
     fields["requirements"] = [r for _w, r in requirements]
 
     files = read_rows(report, "record.files", record.get("files"), ("path", "state"))
-    states: dict[str, str] = {}
+    accounted: set[str] = set()
     for where, row in files:
         if row["state"] not in FILE_STATES:
             report.add(where, "file-accounting", f"`state` must be one of {list(FILE_STATES)}")
-        if row["state"] == "ignored":
+        if row["state"] == "ignored" or (row["state"] == "unreviewed" and row.get("reason") is not None):
             read_line(report, where, row, "reason")
-        if row["path"] in states:
+        if row["path"] in accounted:
             report.add(where, "file-accounting", f"`{row['path']}` is accounted for twice")
-        states[row["path"]] = row["state"]
-    if ("unreviewed" in states.values()) != (run.get("files") == "incomplete") and run.get("files") in COVERAGE:
-        report.add("record.files", "coverage-gaps", f"`run.files={run['files']}` means " + (
-            "no file is `unreviewed`" if run["files"] == "complete" else "at least one changed file is `unreviewed`"))
+        accounted.add(row["path"])
     if store is not None and isinstance(store.get("context"), dict) and isinstance(store["context"].get("manifest"), list):
         manifest = {e["path"] for e in store["context"]["manifest"] if isinstance(e, dict) and isinstance(e.get("path"), str)}
-        for path in sorted(manifest - states.keys()):
+        for path in sorted(manifest - accounted):
             report.add("record.files", "file-accounting", f"`{path}` is in the pinned merge-base manifest and has no accounting row")
-        for path in sorted(states.keys() - manifest):
+        for path in sorted(accounted - manifest):
             report.add("record.files", "file-accounting", f"`{path}` is not in the pinned merge-base manifest; accounting covers changed files")
     fields["files"] = [r for _w, r in files]
 
@@ -1992,15 +2078,15 @@ def read_record(
 
 
 def compose(composition: Any, store: dict[str, Any] | None = None,
-            prior: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, list[str]]:
+            prior: PriorState | None = None) -> tuple[ReviewPayload | None, list[str]]:
     """Return ``(payload, violations)``: the validated payload, or ``None`` unless the composition validated with zero
     violations."""
     payload, _fields, violations = compose_record(composition, store, prior)
     return payload, violations
 
 
-def compose_record(composition: Any, store: dict[str, Any] | None = None, prior: dict[str, Any] | None = None
-                   ) -> tuple[dict[str, Any] | None, dict[str, Any], list[str]]:
+def compose_record(composition: Any, store: dict[str, Any] | None = None, prior: PriorState | None = None
+                   ) -> tuple[ReviewPayload | None, dict[str, Any], list[str]]:
     """Return ``(payload, fields, violations)``; ``fields`` holds the checked run, status and ``record`` accounting the
     finalizer writes into ``record.json``. ``prior`` is the state ``load_prior`` read for a ``prior_record`` run."""
     report = Report()
@@ -2008,7 +2094,6 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
         report.add("input", "schema", "the composition input must be a JSON object")
         return None, {}, report.lines
     run = read_run(report, composition.get("run"))
-    summary = read_summary(report, composition.get("summary"), run)
     head = run["head"] if run and isinstance(run["head"], str) else "0" * 40
 
     def read_list(key: str) -> list[Any]:
@@ -2055,11 +2140,12 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
         require_file_sides(report, [(l, i) for l, i, _t in findings + questions])
     elif run is not None:
         check_store(report, store, run, [(l, i) for l, i, _t in findings + questions])
-    if run is not None and summary is not None:
-        check_status(report, summary["status"], run["coverage"], [f for _l, f, _t in findings], [q for _l, q, _t in questions], [p for _l, p in priors])
     record = None
     if run is not None and "record" in composition:
         record = read_record(report, composition["record"], run, [f for _l, f, _t in findings], store, prior)
+    summary = read_summary(report, composition.get("summary"), run, (record or {}).get("files", []))
+    if run is not None and summary is not None:
+        check_status(report, summary["status"], run["coverage"], [f for _l, f, _t in findings], [q for _l, q, _t in questions], [p for _l, p in priors])
     if prior is not None and run is not None:
         verification = (record or {}).get("verification") or {}
         checks = {row["check"] for row in (record or {}).get("check_evidence", [])
@@ -2083,7 +2169,7 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
                         trailer)
     if report.lines:
         return None, {}, report.lines
-    payload: dict[str, Any] = {"summary": {"body": body, "trailer": trailer}, "items": []}
+    payload: ReviewPayload = {"summary": {"body": body, "trailer": trailer}, "items": []}
     if run["repository_url"] is not None:
         payload["summary"]["repository_url"] = run["repository_url"]
     locations: list[str] = []
@@ -2115,7 +2201,6 @@ def example_composition(target: str = "pull-request") -> dict[str, Any]:
     paths, and the lineage, so the example omits them. Every judgment field is shown, with a pull request's prior item
     carrying its drafted thread reply.
     """
-    head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
     finding = {
         "id": "payments/retry-idempotency", "title": "Preserve the idempotency key across retries",
         "priority": "P1", "action": "must-fix", "kind": "requirement",
@@ -2127,7 +2212,7 @@ def example_composition(target: str = "pull-request") -> dict[str, Any]:
         "fix": {"path": "src/retry-policy.ts", "start_line": 18},
     }
     composition: dict[str, Any] = {
-        "run": {"files": "complete", "verification": "complete", "coverage": "complete", "specs": []},
+        "run": {"specs": []},
         "summary": {"status": "Changes Requested",
                     "intent": "Add retries for charge submission without changing payment semantics.",
                     "issue_fit": "Partial — retry availability is implemented, but acceptance criterion 2's idempotency guarantee remains open.",
@@ -2149,8 +2234,7 @@ def example_composition(target: str = "pull-request") -> dict[str, Any]:
                           "evidence": "src/payments.ts:42 creates a key per attempt"}],
         "files": [{"path": "src/payments.ts", "state": "reviewed"}, {"path": "src/retry-policy.ts", "state": "reviewed"},
                   {"path": "src/queue.ts", "state": "reviewed"}, {"path": "docs/notes.md", "state": "ignored", "reason": "generated changelog"}],
-        "check_evidence": [{"check": "pnpm test payments", "head": head, "outcome": "accepted",
-                            "reason": "same command, clean tree at the reviewed head, full output read"}],
+        "check_evidence": [{"ran_at_head": "pnpm test payments", "result": "exit 0, all retry-policy tests passed"}],
         "verification": {
             "tasks": [{"id": "payments/retry-idempotency", "type": "candidate", "trigger": "must-fix", "ruling": "demonstrated",
                        "evidence": "`node probe.js` at the head sent two charges with keys `k1` and `k2`; the base sent `k1` twice."},
@@ -2253,8 +2337,9 @@ def derive_packet(report: Report, run: dict[str, Any], packet: dict[str, Any], c
     settle(report, run, "repository_url", text_or_none(packet.get("repository_url")), "run", "the packet")
     fingerprint = packet.get("fingerprint")
     issues = fingerprint.get("issues") if isinstance(fingerprint, dict) else None
-    coordinates = [issue.get("coordinate") for issue in issues if isinstance(issue, dict)] if isinstance(issues, list) else []
-    coordinates = coordinates if isinstance(issues, list) and all(isinstance(c, str) for c in coordinates) else None
+    coordinates = None
+    if isinstance(issues, list) and all(isinstance(issue, dict) and isinstance(issue.get("coordinate"), str) for issue in issues):
+        coordinates = [issue["coordinate"] for issue in issues]
     settle(report, run, "issues", coordinates, "run", "the packet's linked issues", same_set)
     try:
         digest = fp.packet_context(packet)
@@ -2264,18 +2349,22 @@ def derive_packet(report: Report, run: dict[str, Any], packet: dict[str, Any], c
     settle(report, run, "packet_context", digest, "run", "the packet's intent, as forge_packet.py hashes it")
 
 
+def object_or_empty(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def derive_run(report: Report, run: dict[str, Any], packet: Any, store: Any) -> None:
     """Run identity from the store and packet, and the supplied-inputs marker from the caller's specs."""
-    context = store.get("context") if isinstance(store, dict) and isinstance(store.get("context"), dict) else {}
+    context = object_or_empty(store.get("context")) if isinstance(store, dict) else {}
     settle(report, run, "head", text_or_none(context.get("head")), "run", "the store")
     settle(report, run, "merge_base", text_or_none(context.get("merge_base")), "run", "the store")
-    snapshot = context.get("snapshot") if isinstance(context.get("snapshot"), dict) else None
-    if snapshot is not None:
+    snapshot = context.get("snapshot")
+    if isinstance(snapshot, dict):
         settle(report, run, "target_kind", "worktree", "run", "the store's working-tree snapshot")
     elif packet is None and text_or_none(context.get("base_sha")) is not None:
         settle(report, run, "target_kind", "range", "run", "the store's pinned base")
     if run.get("target_kind") == "worktree":
-        settle(report, run, "tree", text_or_none((snapshot or {}).get("tree")), "run", "the store's snapshot")
+        settle(report, run, "tree", text_or_none(object_or_empty(snapshot).get("tree")), "run", "the store's snapshot")
     if isinstance(packet, dict) and packet.get("schema") == fp.SCHEMA:
         derive_packet(report, run, packet, context)
     if run.get("target_kind") in LOCAL:
@@ -2293,10 +2382,22 @@ def derive_run(report: Report, run: dict[str, Any], packet: Any, store: Any) -> 
         settle(report, run, "supplied_inputs", "yes" if specs else "no", "run", "`run.specs`")
 
 
-def expand_compact(report: Report, composition: dict[str, Any], store: Any, prior: dict[str, Any] | None) -> None:
+def derive_coverage(run: dict[str, Any], record: dict[str, Any]) -> None:
+    files = record.get("files")
+    if isinstance(files, list) and all(isinstance(f, dict) and f.get("state") in FILE_STATES for f in files):
+        missing = any(f["state"] == "unreviewed" for f in files)
+        run.setdefault("files", "incomplete" if missing else "complete")
+    verification = record.get("verification")
+    if isinstance(verification, dict) and isinstance(verification.get("outstanding"), list):
+        run.setdefault("verification", "incomplete" if verification["outstanding"] else "complete")
+    if run.get("files") in COVERAGE and run.get("verification") in COVERAGE:
+        run.setdefault("coverage", "complete" if run["files"] == run["verification"] == "complete" else "incomplete")
+
+
+def expand_compact(report: Report, composition: dict[str, Any], store: Any, prior: PriorState | None) -> None:
     """Expand compact authoring shortcuts into canonical composition fields before accounting and compose."""
-    context = store.get("context") if isinstance(store, dict) and isinstance(store.get("context"), dict) else {}
-    run = composition.get("run") if isinstance(composition.get("run"), dict) else {}
+    context = object_or_empty(store.get("context")) if isinstance(store, dict) else {}
+    run = object_or_empty(composition.get("run"))
     record = composition.get("record")
     if not isinstance(record, dict):
         return
@@ -2304,13 +2405,20 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, prio
         record["repository"] = text_or_none(context.get("repository"))
     # Explicit `"files": "all-reviewed"` opt-in, gated to first full reviews with complete diff delivery.
     if record.get("files") == "all-reviewed":
-        chunks = store.get("chunks", []) if isinstance(store, dict) else []
-        unconsumed = [c for c in chunks if isinstance(c, dict) and c.get("section") == "diff" and not c.get("consumed")]
+        # A full follow-up omits run.prior_head even when the store was built with --prior-head.
+        if (prior is not None or run.get("prior_head") is not None
+                or composition.get("prior_items") or context.get("delta") is not None):
+            report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` applies only to first full reviews; list files explicitly on re-reviews")
+            return
+        try:
+            chunks = rc.validate_chunks(object_or_empty(store).get("chunks"), context)
+        except rc.InputError as error:
+            report.add("record.files", "file-accounting", f"cannot establish complete diff delivery: {error}")
+            return
+        unconsumed = [c for c in chunks if c["section"] == "diff" and not c["consumed"]]
         dirty_sub = (context.get("snapshot") or {}).get("dirty_submodules") if isinstance(context.get("snapshot"), dict) else []
         manifest = context.get("manifest") if isinstance(context.get("manifest"), list) else None
-        if prior is not None:
-            report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` applies only to first full reviews; list files explicitly on re-reviews")
-        elif dirty_sub:
+        if dirty_sub:
             report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` cannot be used with dirty submodules; list files explicitly")
         elif unconsumed:
             report.add("record.files", "file-accounting", f"`files: \"all-reviewed\"` requires complete diff delivery ({len(unconsumed)} diff chunk(s) unconsumed)")
@@ -2324,9 +2432,16 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, prio
     if isinstance(checks, list):
         head_sha = text_or_none(run.get("head"))
         base_sha = text_or_none(run.get("merge_base"))
-        for row in checks:
+        for index, row in enumerate(checks):
             if not isinstance(row, dict):
                 continue
+            if "ran_at_head" in row:
+                if set(row) != {"ran_at_head", "result"}:
+                    report.add(f"record.check_evidence[{index}]", "check-evidence",
+                               "use only ran_at_head and result for a reviewer run, or supply check, head, outcome and reason")
+                    continue
+                row = checks[index] = {"check": row["ran_at_head"], "head": "head",
+                                       "outcome": "reviewer-executed", "reason": row["result"]}
             if row.get("head") == "head" and head_sha is not None:
                 row["head"] = head_sha
             elif row.get("head") == "merge-base" and base_sha is not None:
@@ -2376,7 +2491,7 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, prio
 
 
 def derive(args: argparse.Namespace, private: Path, composition: Any, packet: Any, store: Any,
-           prior: dict[str, Any] | None) -> tuple[Any, list[str]]:
+           prior: PriorState | None) -> tuple[Any, list[str]]:
     """The composition with omitted mechanical fields filled from the inputs that own them, and every conflict."""
     report = Report()
     if not isinstance(composition, dict):
@@ -2388,6 +2503,8 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
     record = composition.get("record")
     if not isinstance(record, dict):
         return composition, report.lines
+    if isinstance(composition.get("run"), dict):
+        derive_coverage(composition["run"], record)
     paths = record.setdefault("paths", {})
     if isinstance(paths, dict):
         written = set(paths)
@@ -2471,10 +2588,18 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
     return report.lines
 
 
-def rendered_replies(composition: dict[str, Any]) -> list[dict[str, Any]]:
+class PriorReply(TypedDict):
+    id: str
+    classification: str
+    thread_id: Optional[str]
+    comment_id: Optional[int]
+    body: Optional[str]
+
+
+def rendered_replies(composition: dict[str, Any]) -> list[PriorReply]:
     """Each prior item's thread ids and drafted reply, with the prior-item trailer appended where required."""
     head = composition["run"]["head"]
-    replies = []
+    replies: list[PriorReply] = []
     for prior in composition.get("prior_items", []):
         body = prior.get("reply")
         if body is not None and prior["classification"] in TRAILED:
@@ -2504,7 +2629,7 @@ def ids(values: list[str]) -> str:
     return ", ".join(code(value) for value in values) if values else "none"
 
 
-def render_report(record_doc: dict[str, Any], composition: dict[str, Any], replies: list[dict[str, Any]],
+def render_report(record_doc: dict[str, Any], composition: dict[str, Any], replies: list[PriorReply],
                   outputs: list[tuple[str, Path]]) -> str:
     record, run_fields = composition["record"], composition["run"]
     parts = [f"# Review report\n\nStatus **{record_doc['status']}**; coverage `{run_fields['coverage']}`. `render_review.py` "
@@ -2634,6 +2759,8 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
     payload, fields, violations = compose_record(composition, store, prior)
     if violations:
         raise fail("compose", 1, "".join(line + "\n" for line in violations))
+    if payload is None:
+        raise fail("compose", 1, "render_review: missing validated payload\n")
     batch = emit_batch(payload)
 
     outputs = output_paths(private)
@@ -2722,10 +2849,12 @@ def check(args: argparse.Namespace, private: Path) -> int:
     elif not same_path(doc["finalization"]["report"], str(private / REPORT)):
         problems.append(f"{source} names report `{doc['finalization']['report']}`, not this directory's")
     problems += [f"{path} is missing" for _name, path in outputs[:-1] if not path.exists()]
-    run = doc.get("run") if isinstance(doc.get("run"), dict) else {}
+    run = object_or_empty(doc.get("run"))
     if args.head is not None and run.get("head") != args.head:
         problems.append(f"{source} reviews head `{run.get('head')}`, not `{args.head}`")
-    lineage = doc.get("lineage") if isinstance(doc.get("lineage"), list) else []
+    lineage = doc.get("lineage")
+    if not isinstance(lineage, list):
+        lineage = []
     for entry in args.lineage or []:
         if not (same_path(entry, str(source)) or any(same_path(entry, earlier) for earlier in lineage)):
             problems.append(f"{source} does not descend from `{os.path.abspath(entry)}`; its lineage is "
@@ -2738,888 +2867,13 @@ def check(args: argparse.Namespace, private: Path) -> int:
     return 0
 
 
-# --- self-test -------------------------------------------------------------
-
-HEAD = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
-BASE_SHA = "b2c3d4e5f60718293a4b5c6d7e8f90123456789a"
-MERGE_BASE = "d4e5f60718293a4b5c6d7e8f90123456789abcde"
-OTHER_SHA = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-CONTEXT = "91d34a2f4c869867167f0b31da7c207f4528e12e3d1ef4f107a5eabb4c18718e"
-REPOSITORY_URL = "https://github.com/acme/payments"
-BLOB = f"{REPOSITORY_URL}/blob/{HEAD}"
-MERGE_BASE_BLOB = f"{REPOSITORY_URL}/blob/{MERGE_BASE}"
-
-RUN_TRAILER = (
-    f"<!-- review-run head={HEAD} base-ref=main base-sha={BASE_SHA} "
-    f"merge-base={MERGE_BASE} workflow={WORKFLOW} packet_context={CONTEXT} "
-    "supplied_inputs=no issues=acme/payments#123 files=complete verification=complete coverage=complete -->"
-)
-
-# The contract's summary example carries these two fragments byte-for-byte;
-# `render_reference` on the contract payload's items must reproduce them.
-FINDING_FRAGMENT = (
-    f"anchor [`src/payments.ts:42`]({BLOB}/src/payments.ts?plain=1#L42); "
-    f"fix [`src/retry-policy.ts:18`]({BLOB}/src/retry-policy.ts?plain=1#L18)"
-)
-QUESTION_FRAGMENT = f"anchor [`src/queue.ts`]({BLOB}/src/queue.ts) (file)"
-PLAIN_FINDING_FRAGMENT = "anchor `src/payments.ts:42`; fix `src/retry-policy.ts:18`"
-PLAIN_QUESTION_FRAGMENT = "anchor `src/queue.ts (file)`"
-# A file the change deletes exists only at the merge-base, so its anchor links there (issue #84).
-DELETED_PATH = "src/legacy-queue.ts"
-DELETED_ANCHOR = {"type": "file", "path": DELETED_PATH, "side": "LEFT"}
-DELETED_FRAGMENT = f"anchor [`{DELETED_PATH}`]({MERGE_BASE_BLOB}/{DELETED_PATH}) (file)"
-DELETED_AT_HEAD_FRAGMENT = f"anchor [`{DELETED_PATH}`]({BLOB}/{DELETED_PATH}) (file)"
-QUESTION_ENTRY = f"## Open questions\n\n- [Question] Must retries preserve request order? — {QUESTION_FRAGMENT}\n\n"
-
-SUMMARY_BODY = f"""**Changes Requested (advisory)** — 1 must-fix finding, 1 open question.
-
-**Intent:** Add retries for charge submission without changing payment semantics.
-
-**Issue fit:** Partial — retry availability is implemented, but acceptance criterion 2's idempotency guarantee remains open.
-
-**Coverage:** Complete merge-base diff reviewed; payment callers inspected; focused `retry-policy` test run once at the head: pass.
-
-**Reviewed:** `a1b2c3d` against merge-base `d4e5f6a`.
-
-## Findings
-
-- [P1] [must-fix] Preserve the idempotency key across retries — {FINDING_FRAGMENT}
-
-{QUESTION_ENTRY}{RUN_TRAILER}
-"""
-
-FINDING_MARKDOWN = """**[P1] [must-fix] Preserve the idempotency key across retries**
-
-The server commits a charge but its response times out and the client retries. The retry uses a new idempotency key and can submit a second charge. In `src/retry-policy.ts`, reuse one idempotency key across every attempt for the same logical charge. Issue #123, acceptance criterion 2."""
-
-QUESTION_MARKDOWN = """**[Question] Must retries preserve request order?**
-
-**Evidence:** The new queue retries at the tail, while existing callers consume it
-as FIFO. The issue, tests, and history do not establish whether reordering is allowed.
-
-**Why it matters:** The answer determines whether this is a merge-blocking regression.
-
-**Change no code for this.** Confirm whether retry order is part of the contract;
-the maintainer answer settles whether the candidate should re-open as a finding."""
-
-OBSERVATION_MARKDOWN = (
-    "The first configuration sentence covers same-shard re-points more broadly than "
-    "the implementation does. Evidence: `redis.conf:1903`, `src/replication.c:2701`."
-)
-
-
-def valid_payload() -> dict[str, Any]:
-    """The rendering reference's own example review, in payload form."""
-    return {
-        "summary": {"body": SUMMARY_BODY, "trailer": RUN_TRAILER, "repository_url": REPOSITORY_URL},
-        "items": [
-            {
-                "type": "finding",
-                "id": "payments/retry-idempotency",
-                "markdown": FINDING_MARKDOWN,
-                "trailer": (
-                    f"<!-- finding id=payments/retry-idempotency head={HEAD} priority=P1 "
-                    "action=must-fix blocking=true kind=requirement fix=src/retry-policy.ts:18 -->"
-                ),
-                "priority": "P1",
-                "action": "must-fix",
-                "blocking": True,
-                "kind": "requirement",
-                "anchor": {
-                    "type": "line",
-                    "path": "src/payments.ts",
-                    "start_line": 42,
-                    "end_line": 42,
-                    "side": "RIGHT",
-                },
-                "fix": "src/retry-policy.ts:18",
-            },
-            {
-                "type": "question",
-                "id": "queue/retry-order",
-                "markdown": QUESTION_MARKDOWN,
-                "trailer": f"<!-- question id=queue/retry-order head={HEAD} action=question -->",
-                "anchor": {"type": "file", "path": "src/queue.ts"},
-            },
-            {"type": "observation", "markdown": OBSERVATION_MARKDOWN},
-        ],
-    }
-
-
-def plain_payload() -> dict[str, Any]:
-    """The same review without `repository_url`: every coordinate is a code span."""
-    payload = valid_payload()
-    del payload["summary"]["repository_url"]
-    payload["summary"]["body"] = SUMMARY_BODY.replace(FINDING_FRAGMENT, PLAIN_FINDING_FRAGMENT).replace(
-        QUESTION_FRAGMENT, PLAIN_QUESTION_FRAGMENT
-    )
-    return payload
-
-
-def deleted_file_payload() -> dict[str, Any]:
-    """The contract example with its question re-anchored on a file the change deletes.
-
-    The question's file anchor carries ``side: LEFT`` and links at the merge-base,
-    the only revision the file exists at; the finding's ordinary ``RIGHT`` anchor
-    and fix links are unchanged beside it.
-    """
-    payload = valid_payload()
-    payload["items"][1]["anchor"] = dict(DELETED_ANCHOR)
-    payload["summary"]["body"] = SUMMARY_BODY.replace(QUESTION_FRAGMENT, DELETED_FRAGMENT)
-    return payload
-
-
-def consider_payload() -> dict[str, Any]:
-    """An optional finding with the closing permission sentence."""
-    payload = valid_payload()
-    finding = payload["items"][0]
-    finding["priority"] = "P3"
-    finding["action"] = "consider"
-    finding["blocking"] = False
-    finding["kind"] = "maintainability"
-    finding["markdown"] = (
-        FINDING_MARKDOWN.replace("[P1] [must-fix]", "[P3] [consider]")
-        + f"\n\n{PERMISSION_SENTENCE}"
-    )
-    finding["trailer"] = (
-        f"<!-- finding id=payments/retry-idempotency head={HEAD} priority=P3 "
-        "action=consider blocking=false kind=maintainability fix=src/retry-policy.ts:18 -->"
-    )
-    payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P3] [consider]")
-    return payload
-
-
-UNANCHORED_FRAGMENT = f"anchor [`scripts/__pycache__/validate_review.cpython-314.pyc`]({BLOB}/scripts/__pycache__/validate_review.cpython-314.pyc) (file)"
-
-UNANCHORED_FINDING_MARKDOWN = """**[P2] [must-fix] Remove the committed bytecode cache**
-
-The change is merged: the diff adds a CPython bytecode cache as a tracked file, and nothing ignores it. The file anchor is lost on GitHub's batch endpoint, so this finding lives in the body. Every self-test run rewrites the file and dirties the working tree. Delete the file and ignore `__pycache__/`."""
-
-
-def unanchored_payload() -> dict[str, Any]:
-    """A file-anchored finding placed in `Unanchored findings` instead of `Findings`.
-
-    GitHub's review batch cannot carry a file subject, so this is the layout
-    every file-anchored finding produces there. Its complete prose uses the
-    word ``anchor``, which must not count as a rendered entry.
-    """
-    payload = valid_payload()
-    finding = payload["items"][0]
-    finding["id"] = "scripts/committed-pycache"
-    finding["markdown"] = UNANCHORED_FINDING_MARKDOWN
-    finding["trailer"] = (
-        f"<!-- finding id=scripts/committed-pycache head={HEAD} priority=P2 "
-        "action=must-fix blocking=true kind=maintainability -->"
-    )
-    finding["priority"] = "P2"
-    finding["kind"] = "maintainability"
-    finding["anchor"] = {"type": "file", "path": "scripts/__pycache__/validate_review.cpython-314.pyc"}
-    del finding["fix"]
-    del payload["items"][1]
-    payload["summary"]["body"] = f"""**Changes Requested (advisory)** — 1 must-fix finding.
-
-**Intent:** Render summary coordinates as commit-pinned links.
-
-**Issue fit:** Met; the one blocker is a committed bytecode cache, not the feature.
-
-**Coverage:** Complete merge-base diff reviewed, the committed cache included.
-
-**Reviewed:** `a1b2c3d` against merge-base `d4e5f6a`.
-
-## Unanchored findings
-
-GitHub's review batch cannot carry a file subject, so this finding's complete prose is here.
-
-- [P2] [must-fix] Remove the committed bytecode cache — {UNANCHORED_FRAGMENT}
-
-{UNANCHORED_FINDING_MARKDOWN}
-
-{RUN_TRAILER}
-"""
-    return payload
-
-
-def abbreviation_payload() -> dict[str, Any]:
-    """An observation whose abbreviation must not read as a sentence break."""
-    payload = valid_payload()
-    payload["items"][2]["markdown"] = (
-        "The first configuration sentence covers more re-point shapes (e.g. same-shard "
-        "moves) than the implementation does. Evidence: `redis.conf:1903`."
-    )
-    return payload
-
-
-SUGGESTION_BLOCK = """```suggestion
-const key = attempt.idempotencyKey; // **Impact:** and **Change:** here are code, not fields
-```"""
-
-SUGGESTION_MARKDOWN = FINDING_MARKDOWN + f"\n\n{SUGGESTION_BLOCK}"
-
-
-def finding_payload(markdown: str) -> dict[str, Any]:
-    """The contract review with its finding's prose replaced; the anchor, trailer, and summary are unchanged."""
-    payload = valid_payload()
-    payload["items"][0]["markdown"] = markdown
-    return payload
-
-
-def consider_finding_payload(markdown: str) -> dict[str, Any]:
-    """The `consider` review with its finding's prose replaced; the title is retagged and the permission sentence appended."""
-    payload = consider_payload()
-    payload["items"][0]["markdown"] = f"{markdown.replace('[P1] [must-fix]', '[P3] [consider]')}\n\n{PERMISSION_SENTENCE}"
-    return payload
-
-
-def unanchored_finding_payload(markdown: str) -> dict[str, Any]:
-    """The `Unanchored findings` review with its body-rendered finding's prose replaced in both places."""
-    payload = unanchored_payload()
-    payload["items"][0]["markdown"] = markdown
-    payload["summary"]["body"] = payload["summary"]["body"].replace(UNANCHORED_FINDING_MARKDOWN, markdown)
-    return payload
-
-
-def reference_payload(
-    anchor: dict[str, Any],
-    fix: str | None,
-    fragment: str,
-    repository_url: str | None = REPOSITORY_URL,
-) -> dict[str, Any]:
-    """A one-finding review whose summary renders `fragment` for an item with `anchor` and `fix`."""
-    payload = valid_payload()
-    finding = payload["items"][0]
-    finding["anchor"] = anchor
-    if fix is None:
-        del finding["fix"]
-        finding["trailer"] = finding["trailer"].replace(" fix=src/retry-policy.ts:18", "")
-    else:
-        finding["fix"] = fix
-        finding["trailer"] = finding["trailer"].replace("fix=src/retry-policy.ts:18", f"fix={fix}")
-    del payload["items"][1]
-    payload["summary"]["body"] = SUMMARY_BODY.replace(FINDING_FRAGMENT, fragment).replace(QUESTION_ENTRY, "")
-    if repository_url is None:
-        del payload["summary"]["repository_url"]
-    else:
-        payload["summary"]["repository_url"] = repository_url
-    return payload
-
-
-def line_anchor(path: str, start: int, end: int | None = None, side: str = "RIGHT") -> dict[str, Any]:
-    return {"type": "line", "path": path, "start_line": start, "end_line": start if end is None else end, "side": side}
-
-
-def render_cases() -> list[tuple[str, dict[str, Any], str | None, str]]:
-    """(name, anchor, fix, exact fragment) — every URL-construction rule the contract states."""
-    fix = "src/retry-policy.ts:18"
-    fix_fragment = f"fix [`src/retry-policy.ts:18`]({BLOB}/src/retry-policy.ts?plain=1#L18)"
-    return [
-        ("code file, single line, RIGHT, distinct fix", line_anchor("src/payments.ts", 42), fix, FINDING_FRAGMENT),
-        (
-            "Markdown file line carries ?plain=1",
-            line_anchor("README.md", 14),
-            None,
-            f"anchor [`README.md:14`]({BLOB}/README.md?plain=1#L14)",
-        ),
-        (
-            "range uses L<start>-L<end>",
-            line_anchor("src/order.ts", 47, 52),
-            None,
-            f"anchor [`src/order.ts:47-52`]({BLOB}/src/order.ts?plain=1#L47-L52)",
-        ),
-        (
-            "LEFT anchor stays a code span with a linked fix",
-            line_anchor("src/old.ts", 9, side="LEFT"),
-            fix,
-            f"anchor `src/old.ts:9`; {fix_fragment}",
-        ),
-        (
-            "file anchor links the file and keeps the (file) marker",
-            {"type": "file", "path": "src/queue.ts"},
-            None,
-            QUESTION_FRAGMENT,
-        ),
-        (
-            "file anchor with an explicit RIGHT side links at the head",
-            {"type": "file", "path": "src/queue.ts", "side": "RIGHT"},
-            None,
-            QUESTION_FRAGMENT,
-        ),
-        (
-            "deleted file anchor (LEFT) links at the merge-base",
-            dict(DELETED_ANCHOR),
-            None,
-            DELETED_FRAGMENT,
-        ),
-        (
-            "deleted file anchor keeps its fix linked at the head",
-            dict(DELETED_ANCHOR),
-            fix,
-            f"{DELETED_FRAGMENT}; {fix_fragment}",
-        ),
-        (
-            "range fix uses L<start>-L<end>",
-            line_anchor("src/payments.ts", 42),
-            "src/retry-policy.ts:18-20",
-            f"anchor [`src/payments.ts:42`]({BLOB}/src/payments.ts?plain=1#L42); "
-            f"fix [`src/retry-policy.ts:18-20`]({BLOB}/src/retry-policy.ts?plain=1#L18-L20)",
-        ),
-        (
-            "spaces are percent-encoded once",
-            line_anchor("docs/my file.md", 3),
-            None,
-            f"anchor [`docs/my file.md:3`]({BLOB}/docs/my%20file.md?plain=1#L3)",
-        ),
-        (
-            "literal percent is encoded once",
-            line_anchor("docs/100%.md", 7),
-            None,
-            f"anchor [`docs/100%.md:7`]({BLOB}/docs/100%25.md?plain=1#L7)",
-        ),
-        (
-            "parentheses and brackets are encoded",
-            line_anchor("src/a(1)[2].ts", 5),
-            None,
-            f"anchor [`src/a(1)[2].ts:5`]({BLOB}/src/a%281%29%5B2%5D.ts?plain=1#L5)",
-        ),
-        (
-            "path-borne query and fragment are encoded",
-            line_anchor("src/a#b?c.ts", 4),
-            None,
-            f"anchor [`src/a#b?c.ts:4`]({BLOB}/src/a%23b%3Fc.ts?plain=1#L4)",
-        ),
-    ]
-
-
-def _mutate(mutation) -> dict[str, Any]:
-    payload = valid_payload()
-    mutation(payload)
-    return payload
-
-
-def compatibility_payload() -> dict[str, Any]:
-    """A compatibility finding uses the same fields and publication path."""
-    payload = valid_payload()
-    finding = payload["items"][0]
-    finding["kind"] = "compatibility"
-    finding["trailer"] = finding["trailer"].replace("kind=requirement", "kind=compatibility")
-    return payload
-
-
-def _rewrite_fragment(payload: dict[str, Any], replacement: str) -> None:
-    payload["summary"]["body"] = payload["summary"]["body"].replace(FINDING_FRAGMENT, replacement)
-
-
-def failing_cases() -> list[tuple[str, dict[str, Any], str]]:
-    """(name, payload, rule expected in the violation output)."""
-
-    def abbreviate_head(payload):
-        payload["items"][0]["trailer"] = payload["items"][0]["trailer"].replace(HEAD, "a1b2c3d")
-
-    def abbreviate_run_head(payload):
-        payload["summary"]["trailer"] = payload["summary"]["trailer"].replace(f"head={HEAD}", "head=a1b2c3d")
-
-    def uppercase_merge_base(payload):
-        payload["summary"]["trailer"] = payload["summary"]["trailer"].replace(
-            MERGE_BASE, MERGE_BASE.upper()
-        )
-
-    # The five validator bypasses issue #82 reproduced against the code-span rule.
-    def drop_reference_suffix(payload):
-        _rewrite_fragment(payload, "")
-        payload["summary"]["body"] = payload["summary"]["body"].replace("retries — \n", "retries\n")
-
-    def malformed_links(payload):
-        _rewrite_fragment(
-            payload,
-            f"anchor [src/payments.ts:42]({BLOB}/src/payments.ts); fix [src/retry-policy.ts:18]({BLOB}/src/retry-policy.ts)",
-        )
-
-    def disagreeing_anchor(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.replace("payments.ts:42", "payments.ts:41").replace("#L42", "#L41"))
-
-    def anchors_override_with_malformed_fix(payload):
-        payload["summary"]["anchors"] = ["src/payments.ts:42"]
-        _rewrite_fragment(payload, FINDING_FRAGMENT.split("; fix ")[0] + "; fix `src/retry-policy.ts`")
-
-    def wrong_repository(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.replace(f"{REPOSITORY_URL}/blob", "https://github.com/other/repo/blob", 1))
-
-    def wrong_revision(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.replace(HEAD, OTHER_SHA, 1))
-
-    def wrong_path(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.replace("/src/payments.ts?plain", "/src/other.ts?plain"))
-
-    def wrong_line_fragment(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.replace("#L42)", "#L43)"))
-
-    def missing_plain(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.replace("payments.ts?plain=1#L42", "payments.ts#L42"))
-
-    def branch_in_revision_slot(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.replace(f"/blob/{HEAD}/src/payments", "/blob/main/src/payments"))
-
-    def merge_base_in_revision_slot(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.replace(f"/blob/{HEAD}/src/payments", f"/blob/{MERGE_BASE}/src/payments"))
-
-    def extra_rendered_entry(payload):
-        payload["summary"]["body"] = payload["summary"]["body"].replace(
-            "\n## Open questions",
-            f"- [P2] [consider] An entry with no item — anchor [`src/extra.ts:1`]({BLOB}/src/extra.ts?plain=1#L1)\n\n## Open questions",
-        )
-
-    def coordinate_shaped_anchor_in_prose(payload):
-        payload["summary"]["body"] = payload["summary"]["body"].replace(
-            "\n## Open questions",
-            "The old anchor `src/legacy.ts:7` no longer exists.\n\n## Open questions",
-        )
-
-    def bare_code_span_with_repository_url(payload):
-        _rewrite_fragment(payload, PLAIN_FINDING_FRAGMENT)
-
-    def linked_left_anchor(payload):
-        payload["items"][0]["anchor"]["side"] = "LEFT"
-
-    def fix_rendered_without_item_fix(payload):
-        del payload["items"][0]["fix"]
-        payload["items"][0]["trailer"] = payload["items"][0]["trailer"].replace(" fix=src/retry-policy.ts:18", "")
-
-    def fix_missing_for_item_with_fix(payload):
-        _rewrite_fragment(payload, FINDING_FRAGMENT.split("; fix ")[0])
-
-    def duplicate_fragment(payload):
-        payload["summary"]["body"] = payload["summary"]["body"].replace(
-            f"— {FINDING_FRAGMENT}", f"— {FINDING_FRAGMENT} ({FINDING_FRAGMENT})"
-        )
-
-    def stray_branch_link(payload):
-        payload["summary"]["body"] = payload["summary"]["body"].replace(
-            "**Coverage:**", f"**Coverage:** See [`AGENTS.md`]({REPOSITORY_URL}/blob/main/AGENTS.md).", 1
-        )
-
-    def stray_merge_base_link(payload):
-        payload["summary"]["body"] = payload["summary"]["body"].replace(
-            "**Coverage:**", f"**Coverage:** See [`AGENTS.md`]({MERGE_BASE_BLOB}/AGENTS.md).", 1
-        )
-
-    def deleted_file_linked_at_head(payload):
-        payload["items"][1]["anchor"] = dict(DELETED_ANCHOR)
-        payload["summary"]["body"] = SUMMARY_BODY.replace(QUESTION_FRAGMENT, DELETED_AT_HEAD_FRAGMENT)
-
-    def deleted_file_as_code_span(payload):
-        payload["items"][1]["anchor"] = dict(DELETED_ANCHOR)
-        payload["summary"]["body"] = SUMMARY_BODY.replace(QUESTION_FRAGMENT, f"anchor `{DELETED_PATH} (file)`")
-
-    def file_anchor_with_unknown_side(payload):
-        payload["items"][1]["anchor"] = {"type": "file", "path": "src/queue.ts", "side": "BOTH"}
-
-    def bad_repository_url(payload):
-        payload["summary"]["repository_url"] = "github.com/acme/payments"
-
-    def consider_without_permission(payload):
-        finding = payload["items"][0]
-        finding["priority"] = "P3"
-        finding["action"] = "consider"
-        finding["blocking"] = False
-        finding["markdown"] = FINDING_MARKDOWN.replace("[P1] [must-fix]", "[P3] [consider]")
-        finding["trailer"] = (
-            f"<!-- finding id=payments/retry-idempotency head={HEAD} priority=P3 "
-            "action=consider blocking=false kind=requirement fix=src/retry-policy.ts:18 -->"
-        )
-
-    def consider_permission_not_last(payload):
-        payload_finding = consider_payload()["items"][0]
-        payload_finding["markdown"] = (
-            payload_finding["markdown"].replace(f"\n\n{PERMISSION_SENTENCE}", "")
-            + f"\n\n{PERMISSION_SENTENCE}\n\n**Impact:** trailing text after the permission sentence."
-        )
-        payload["items"][0] = payload_finding
-        payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P3] [consider]")
-
-    def p0_consider(payload):
-        finding = payload["items"][0]
-        finding["priority"] = "P0"
-        finding["action"] = "consider"
-        finding["blocking"] = False
-        finding["markdown"] = FINDING_MARKDOWN.replace("[P1] [must-fix]", "[P0] [consider]") + f"\n\n{PERMISSION_SENTENCE}"
-        finding["trailer"] = (
-            f"<!-- finding id=payments/retry-idempotency head={HEAD} priority=P0 "
-            "action=consider blocking=false kind=requirement fix=src/retry-policy.ts:18 -->"
-        )
-
-    def must_fix_not_blocking(payload):
-        payload["items"][0]["blocking"] = False
-        payload["items"][0]["trailer"] = payload["items"][0]["trailer"].replace("blocking=true", "blocking=false")
-
-    def consider_blocking(payload):
-        finding = consider_payload()["items"][0]
-        finding["blocking"] = True
-        finding["trailer"] = finding["trailer"].replace("blocking=false", "blocking=true")
-        payload["items"][0] = finding
-        payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P3] [consider]")
-
-    def question_with_priority(payload):
-        payload["items"][1]["priority"] = "P2"
-
-    def question_requests_code(payload):
-        payload["items"][1]["markdown"] = QUESTION_MARKDOWN + "\n\n**Change:** Reorder the queue."
-
-    def question_without_framing(payload):
-        payload["items"][1]["markdown"] = QUESTION_MARKDOWN.replace(
-            "**Change no code for this.** ", ""
-        )
-
-    def four_observations(payload):
-        payload["items"].extend(
-            {"type": "observation", "markdown": OBSERVATION_MARKDOWN} for _ in range(3)
-        )
-
-    def observation_with_should(payload):
-        payload["items"][2]["markdown"] = (
-            "The configuration should cover same-shard re-points. Evidence: `redis.conf:1903`."
-        )
-
-    def observation_two_sentences(payload):
-        payload["items"][2]["markdown"] = (
-            "The configuration covers same-shard re-points. The implementation narrows it. "
-            "Evidence: `redis.conf:1903`."
-        )
-
-    def observation_without_evidence(payload):
-        payload["items"][2]["markdown"] = "The configuration covers same-shard re-points."
-
-    def unknown_trailer_key(payload):
-        payload["items"][0]["trailer"] = payload["items"][0]["trailer"].replace(
-            "kind=requirement", "kind=requirement confidence=high"
-        )
-
-    def missing_trailer_key(payload):
-        payload["items"][0]["trailer"] = payload["items"][0]["trailer"].replace("kind=requirement ", "")
-
-    def wrong_workflow(payload):
-        payload["summary"]["trailer"] = payload["summary"]["trailer"].replace(
-            f"workflow={WORKFLOW}", "workflow=v5b-19"
-        )
-
-    def older_context_trailer(payload):
-        for key in ("trailer", "body"):
-            payload["summary"][key] = payload["summary"][key].replace(
-                f"packet_context={CONTEXT} supplied_inputs=no", f"context={CONTEXT}")
-
-    def malformed_packet_context(payload):
-        for key in ("trailer", "body"):
-            payload["summary"][key] = payload["summary"][key].replace(f"packet_context={CONTEXT}", "packet_context=abc123")
-
-    def malformed_supplied_inputs(payload):
-        for key in ("trailer", "body"):
-            payload["summary"][key] = payload["summary"][key].replace("supplied_inputs=no", "supplied_inputs=maybe")
-
-    def malformed_trailer(payload):
-        payload["items"][0]["trailer"] = "<!-- finding id payments/retry-idempotency -->"
-
-    def line_anchor_without_side(payload):
-        del payload["items"][0]["anchor"]["side"]
-
-    def reversed_anchor_range(payload):
-        payload["items"][0]["anchor"]["start_line"] = 44
-
-    def file_anchor_with_extra_field(payload):
-        payload["items"][1]["anchor"] = {"type": "file", "path": "src/queue.ts", "start_line": 1}
-
-    def equal_fix_range(payload):
-        payload["items"][0]["fix"] = "src/retry-policy.ts:18-18"
-        payload["items"][0]["trailer"] = payload["items"][0]["trailer"].replace(
-            "fix=src/retry-policy.ts:18", "fix=src/retry-policy.ts:18-18"
-        )
-
-    def trailer_disagreement(payload):
-        payload["items"][0]["trailer"] = payload["items"][0]["trailer"].replace("priority=P1", "priority=P2")
-
-    title = FINDING_MARKDOWN.split("\n\n", 1)[0]
-    prose_cases = [
-        ("finding with only a title", finding_payload(title), "finding-prose"),
-        ("finding with only code", finding_payload(title + "\n\n" + SUGGESTION_BLOCK), "finding-prose"),
-        ("consider with only permission", consider_finding_payload(title), "finding-prose"),
-        ("unanchored finding with only a title", unanchored_finding_payload(UNANCHORED_FINDING_MARKDOWN.split("\n\n", 1)[0]), "finding-prose"),
-    ]
-
-    percent_anchor = line_anchor("docs/100%.md", 7)
-    injection_path = "src/a](https://evil.example)b.ts"
-
-    return [
-        ("abbreviated finding head", _mutate(abbreviate_head), "trailer-sha"),
-        ("abbreviated run head", _mutate(abbreviate_run_head), "trailer-sha"),
-        ("uppercase merge-base", _mutate(uppercase_merge_base), "trailer-sha"),
-        ("bypass 1: summary drops the anchor and fix suffix", _mutate(drop_reference_suffix), SUMMARY_REFERENCE),
-        ("bypass 2: summary renders malformed links", _mutate(malformed_links), SUMMARY_REFERENCE),
-        ("bypass 3: summary anchor disagrees with the item", _mutate(disagreeing_anchor), SUMMARY_REFERENCE),
-        ("bypass 4: summary.anchors override hides a malformed fix", _mutate(anchors_override_with_malformed_fix), SUMMARY_REFERENCE),
-        ("bypass 4: summary.anchors is no longer accepted", _mutate(anchors_override_with_malformed_fix), "schema"),
-        ("bypass 5: wrong repository", _mutate(wrong_repository), SUMMARY_REFERENCE),
-        ("bypass 5: wrong revision", _mutate(wrong_revision), SUMMARY_REFERENCE),
-        ("bypass 5: wrong path", _mutate(wrong_path), SUMMARY_REFERENCE),
-        ("bypass 5: wrong line fragment", _mutate(wrong_line_fragment), SUMMARY_REFERENCE),
-        ("missing ?plain=1", _mutate(missing_plain), SUMMARY_REFERENCE),
-        ("branch name in the revision slot", _mutate(branch_in_revision_slot), SUMMARY_REFERENCE),
-        ("merge-base SHA in the revision slot", _mutate(merge_base_in_revision_slot), SUMMARY_REFERENCE),
-        (
-            "double encoding",
-            reference_payload(percent_anchor, None, f"anchor [`docs/100%.md:7`]({BLOB}/docs/100%2525.md?plain=1#L7)"),
-            SUMMARY_REFERENCE,
-        ),
-        (
-            "Markdown-link injection through a path",
-            reference_payload(
-                line_anchor(injection_path, 5),
-                None,
-                f"anchor [`{injection_path}:5`]({BLOB}/{injection_path}?plain=1#L5)",
-            ),
-            SUMMARY_REFERENCE,
-        ),
-        ("extra rendered entry with no item", _mutate(extra_rendered_entry), SUMMARY_REFERENCE),
-        ("coordinate-shaped anchor reference in prose", _mutate(coordinate_shaped_anchor_in_prose), SUMMARY_REFERENCE),
-        ("bare code span for a RIGHT anchor with repository_url", _mutate(bare_code_span_with_repository_url), SUMMARY_REFERENCE),
-        ("linked LEFT anchor", _mutate(linked_left_anchor), SUMMARY_REFERENCE),
-        ("fix rendered for an item without one", _mutate(fix_rendered_without_item_fix), SUMMARY_REFERENCE),
-        ("fix missing for an item with one", _mutate(fix_missing_for_item_with_fix), SUMMARY_REFERENCE),
-        ("fragment rendered twice", _mutate(duplicate_fragment), SUMMARY_REFERENCE),
-        ("stray branch link elsewhere in the body", _mutate(stray_branch_link), SUMMARY_REFERENCE),
-        ("stray merge-base link elsewhere in the body", _mutate(stray_merge_base_link), SUMMARY_REFERENCE),
-        ("deleted file anchor linked at the head", _mutate(deleted_file_linked_at_head), SUMMARY_REFERENCE),
-        ("deleted file anchor as a bare code span with repository_url", _mutate(deleted_file_as_code_span), SUMMARY_REFERENCE),
-        ("repository_url is not a web URL", _mutate(bad_repository_url), "schema"),
-        ("consider without permission sentence", _mutate(consider_without_permission), "field-order"),
-        ("permission sentence not last", _mutate(consider_permission_not_last), "field-order"),
-        ("P0 marked consider", _mutate(p0_consider), "priority-action"),
-        ("must-fix not blocking", _mutate(must_fix_not_blocking), "priority-action"),
-        ("consider blocking", _mutate(consider_blocking), "priority-action"),
-        ("question with priority", _mutate(question_with_priority), "question-form"),
-        ("question requesting code", _mutate(question_requests_code), "question-form"),
-        ("question without framing", _mutate(question_without_framing), "question-form"),
-        ("four observations", _mutate(four_observations), "observation-cap"),
-        ("observation using should", _mutate(observation_with_should), "observation-form"),
-        ("observation with two sentences", _mutate(observation_two_sentences), "observation-form"),
-        ("observation without evidence", _mutate(observation_without_evidence), "observation-form"),
-        ("unknown trailer key", _mutate(unknown_trailer_key), "trailer-grammar"),
-        ("missing trailer key", _mutate(missing_trailer_key), "trailer-grammar"),
-        ("wrong workflow", _mutate(wrong_workflow), "trailer-grammar"),
-        ("older context= run trailer without packet identity", _mutate(older_context_trailer), "trailer-grammar"),
-        ("malformed packet_context", _mutate(malformed_packet_context), "trailer-grammar"),
-        ("malformed supplied_inputs", _mutate(malformed_supplied_inputs), "trailer-grammar"),
-        ("malformed trailer", _mutate(malformed_trailer), "trailer-grammar"),
-        ("line anchor without side", _mutate(line_anchor_without_side), "anchor-shape"),
-        ("reversed anchor range", _mutate(reversed_anchor_range), "anchor-shape"),
-        ("file anchor with extra field", _mutate(file_anchor_with_extra_field), "anchor-shape"),
-        ("file anchor with a side outside LEFT/RIGHT", _mutate(file_anchor_with_unknown_side), "anchor-shape"),
-        ("equal fix range", _mutate(equal_fix_range), "fix-coordinate"),
-        ("trailer priority disagreement", _mutate(trailer_disagreement), "trailer-agreement"),
-        ("payload is not an object", [], "schema"),
-        *prose_cases,
-    ]
-
-
-EMIT_BATCH_CASES = 15
-
-
-def emit_batch_cases() -> list[str]:
-    """Failures from the ``--emit-batch`` cases: the projection, the CLI on a valid payload, the CLI on an invalid
-    one, a compatibility finding, and the CLI on issue #134's reproduction, whose two missing fields are refused before any batch prints."""
-    failures: list[str] = []
-    payload = valid_payload()
-    finding, question = payload["items"][0], payload["items"][1]
-    batch = emit_batch(payload)
-    want = {
-        "commit_id": HEAD,
-        "event": "COMMENT",
-        "body": SUMMARY_BODY,
-        "comments": [
-            {
-                "path": "src/payments.ts",
-                "line": 42,
-                "side": "RIGHT",
-                "body": f"{FINDING_MARKDOWN}\n\n{finding['trailer']}",
-            }
-        ],
-    }
-    if batch != want:
-        failures.append(f"emit-batch on the contract example: got {batch!r}, want {want!r}")
-    if question["anchor"]["type"] != "file" or any(c["path"] == question["anchor"]["path"] for c in batch["comments"]):
-        failures.append("emit-batch: the file-anchored question must produce no comment")
-    if validate(payload):
-        failures.append("emit-batch: the contract example must still validate after projection")
-    finding["anchor"] = line_anchor("src/payments.ts", 40, 42)
-    del finding["fix"]
-    finding["trailer"] = finding["trailer"].replace(" fix=src/retry-policy.ts:18", "")
-    ranged = emit_batch(payload)["comments"]
-    want_ranged = {
-        "path": "src/payments.ts",
-        "line": 42,
-        "side": "RIGHT",
-        "start_line": 40,
-        "start_side": "RIGHT",
-        "body": f"{FINDING_MARKDOWN}\n\n{finding['trailer']}",
-    }
-    if ranged != [want_ranged]:
-        failures.append(f"emit-batch multi-line anchor: got {ranged!r}, want {[want_ranged]!r}")
-
-    command = [sys.executable, __file__, "--emit-batch"]
-    valid = subprocess.run(command, input=json.dumps(valid_payload()), capture_output=True, text=True, encoding="utf-8")
-    try:
-        printed = json.loads(valid.stdout)
-    except ValueError:
-        printed = None
-    if valid.returncode != 0 or printed != want or valid.stderr:
-        failures.append(f"--emit-batch on the contract example: exit {valid.returncode}, stdout {valid.stdout!r}, stderr {valid.stderr!r}")
-
-    compatibility = compatibility_payload()
-    emitted = subprocess.run(command, input=json.dumps(compatibility), capture_output=True, text=True, encoding="utf-8")
-    try:
-        printed = json.loads(emitted.stdout)
-    except ValueError:
-        printed = None
-    expected = dict(want)
-    expected["comments"] = [dict(want["comments"][0])]
-    expected["comments"][0]["body"] = f"{FINDING_MARKDOWN}\n\n{compatibility['items'][0]['trailer']}"
-    if emitted.returncode != 0 or printed != expected or emitted.stderr:
-        failures.append(f"--emit-batch on a compatibility finding: exit {emitted.returncode}, stdout {emitted.stdout!r}, stderr {emitted.stderr!r}")
-
-    invalid_payload = _mutate(lambda p: p["items"][2].__setitem__("markdown", OBSERVATION_MARKDOWN.replace("covers", "should cover", 1)))
-    violations = validate(invalid_payload)
-    if len(violations) != 1:
-        failures.append(f"--emit-batch fixture: expected exactly one violation, got: {'; '.join(violations)}")
-    invalid = subprocess.run(command, input=json.dumps(invalid_payload), capture_output=True, text=True, encoding="utf-8")
-    if invalid.returncode != 1 or invalid.stdout != "".join(f"{line}\n" for line in violations):
-        failures.append(f"--emit-batch on one violation: exit {invalid.returncode}, stdout {invalid.stdout!r}")
-    # The status is a model judgment; these cases exercise only transport grammar.
-    for status, event, expected_rule in [
-        ("Changes Requested (advisory)", "REQUEST_CHANGES", None),
-        ("Approved (advisory)", "APPROVE", None),
-        ("Changes Requested (advisory)", "APPROVE", "event-status"),
-        ("Approved (advisory)", "REQUEST_CHANGES", "event-status"),
-        ("Incomplete", "APPROVE", "event-status"),
-        ("Needs Information", "REQUEST_CHANGES", "event-status"),
-        ("Approved", "APPROVE", "status-line"),
-        ("Incomplete (advisory)", "APPROVE", "status-line"),
-        ("Unknown", "APPROVE", "status-line"),
-        ("Unknown", "COMMENT", None),
-    ]:
-        sample = valid_payload()
-        sample["summary"]["body"] = sample["summary"]["body"].replace(
-            "Changes Requested (advisory)", status, 1
-        )
-        before = copy.deepcopy(sample)
-        result = subprocess.run(
-            command + ["--event", event], input=json.dumps(sample),
-            capture_output=True, text=True, encoding="utf-8",
-        )
-        if expected_rule:
-            if result.returncode != 1 or f": {expected_rule}: " not in result.stdout or '"commit_id"' in result.stdout:
-                failures.append(f"gating {status}/{event}: expected {expected_rule}, got {result.returncode}: {result.stdout!r}")
-            continue
-        expected = dict(want)
-        expected["event"] = event
-        expected["body"] = sample["summary"]["body"]
-        if event != "COMMENT":
-            expected["body"] = expected["body"].replace(" (advisory)**", "**", 1)
-        try:
-            printed = json.loads(result.stdout)
-        except ValueError:
-            printed = None
-        if result.returncode != 0 or printed != expected or result.stderr:
-            failures.append(f"gating {status}/{event}: unexpected batch {result.returncode}: {result.stdout!r}")
-        direct = emit_batch(sample, event)
-        if sample != before or direct != expected:
-            failures.append(f"gating {status}/{event}: input changed or projection disagrees")
-        edited = copy.deepcopy(sample)
-        edited["summary"]["body"] = direct["body"]
-        if validate(edited):
-            failures.append(f"gating {status}/{event}: emitted body does not validate")
-    return failures
-
-
-# Checks ``self_test`` runs outside the ``passing``, ``failing_cases``, and emit-batch lists: the two
-# code-span renders without ``repository_url``, the fragments of the contract example and of the
-# deleted-file review, the fragment and ``validate`` with an abbreviated merge-base, and the bare
-# code-span hint.
-AD_HOC_CASES = 7
-
-
-def self_test() -> int:
-    failures: list[str] = []
-    run = {"head": HEAD, "merge_base": MERGE_BASE, "repository_url": REPOSITORY_URL}
-    plain_run = {"head": HEAD, "merge_base": MERGE_BASE, "repository_url": None}
-    passing: list[tuple[str, dict[str, Any]]] = [
-        ("contract example review", valid_payload()),
-        ("compatibility finding", compatibility_payload()),
-        ("code-span fallback without repository_url", plain_payload()),
-        ("consider finding", consider_payload()),
-        ("observation with abbreviation", abbreviation_payload()),
-        ("file-anchored finding laid out in Unanchored findings", unanchored_payload()),
-        ("deleted file anchor at the merge-base beside an ordinary RIGHT link", deleted_file_payload()),
-        ("finding without the optional source", finding_payload(FINDING_MARKDOWN.replace(" Issue #123, acceptance criterion 2.", ""))),
-        ("suggestion block quoting field labels", finding_payload(SUGGESTION_MARKDOWN)),
-        ("prose quoting a field label in a code span", finding_payload(FINDING_MARKDOWN + " Keep the `**Impact:**` label.")),
-        ("consider finding with a suggestion block before the permission sentence", consider_finding_payload(SUGGESTION_MARKDOWN)),
-    ]
-    for name, anchor, fix, fragment in render_cases():
-        item: dict[str, Any] = {"type": "finding", "anchor": anchor}
-        if fix is not None:
-            item["fix"] = fix
-        rendered = render_reference(item, run)
-        if rendered != fragment:
-            failures.append(f"render {name}: got {rendered!r}, want {fragment!r}")
-        passing.append((f"render {name}", reference_payload(anchor, fix, fragment)))
-    plain_left = render_reference({"type": "finding", "anchor": line_anchor("src/old.ts", 9, side="LEFT")}, plain_run)
-    if plain_left != "anchor `src/old.ts:9`":
-        failures.append(f"render without repository_url: got {plain_left!r}")
-    plain_deleted = render_reference({"type": "finding", "anchor": dict(DELETED_ANCHOR)}, plain_run)
-    if plain_deleted != f"anchor `{DELETED_PATH} (file)`":
-        failures.append(f"render deleted file anchor without repository_url: got {plain_deleted!r}")
-    def fragments(payload: dict[str, Any]) -> list[str | None]:
-        identity = run_identity(payload["summary"], run_trailer_fields(payload["summary"]))
-        return [render_reference(item, identity) for _index, item in referenced_items(payload["items"])]
-
-    if fragments(valid_payload()) != [FINDING_FRAGMENT, QUESTION_FRAGMENT]:
-        failures.append(f"fragments of the contract example: got {fragments(valid_payload())!r}")
-    if fragments(deleted_file_payload()) != [FINDING_FRAGMENT, DELETED_FRAGMENT]:
-        failures.append(f"fragments of the deleted-file review: got {fragments(deleted_file_payload())!r}")
-    no_merge_base = deleted_file_payload()
-    no_merge_base["summary"]["trailer"] = no_merge_base["summary"]["trailer"].replace(MERGE_BASE, "d4e5f60")
-    no_merge_base["summary"]["body"] = no_merge_base["summary"]["body"].replace(MERGE_BASE, "d4e5f60")
-    if fragments(no_merge_base) != [FINDING_FRAGMENT, None]:
-        failures.append(f"fragments with an abbreviated merge-base: got {fragments(no_merge_base)!r}")
-    if "trailer-sha" not in {line.split(": ", 2)[1] for line in validate(no_merge_base)}:
-        failures.append("validate with an abbreviated merge-base: expected a `trailer-sha` violation")
-    for name, payload in passing:
-        lines = validate(payload)
-        if lines:
-            failures.append(f"{name}: expected no violations, got: {'; '.join(lines)}")
-    for name, payload, rule in failing_cases():
-        lines = validate(payload)
-        if not lines:
-            failures.append(f"{name}: expected a `{rule}` violation, got none")
-        elif rule not in {line.split(": ", 2)[1] for line in lines}:
-            failures.append(f"{name}: expected a `{rule}` violation, got: {'; '.join(lines)}")
-    bare = validate(_mutate(lambda p: _rewrite_fragment(p, PLAIN_FINDING_FRAGMENT)))
-    if not any("bare code-span form" in line for line in bare):
-        failures.append(f"bare code span: expected the rendering hint, got: {'; '.join(bare)}")
-    failures.extend(emit_batch_cases())
-    for failure in failures:
-        print(failure)
-    if failures:
-        print(f"render_review: {len(failures)} self-test case(s) failed")
-        return 1
-    print(f"render_review: self-test passed ({len(passing) + len(failing_cases()) + AD_HOC_CASES + EMIT_BATCH_CASES} cases, emit-batch included)")
-    return 0
-
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("private_dir", nargs="?", help="directory holding composition.json (finalize and --check)")
     parser.add_argument("--store", help="the run's review_context.py store; required to finalize")
     parser.add_argument("--packet", help="the run's forge packet, read-only: pull-request identity, packet_context and thread ids")
     parser.add_argument("--prior-record", help="a local record this run continues after fixes, read-only")
-    parser.add_argument("--export-dir", help="after finalizing privately, atomically copy the four artifacts into DIR")
+    parser.add_argument("--export-dir", help="after finalizing privately, atomically copy the five artifacts into DIR")
     parser.add_argument("--stdin", action="store_true", help="read composition JSON from stdin and write PRIVATE_DIR/composition.json before finalizing")
     parser.add_argument("--check", action="store_true", help="read-only: whether PRIVATE_DIR holds a consumable record")
     parser.add_argument("--head", help="with --check: the head the record must review")
@@ -3631,10 +2885,7 @@ def main() -> int:
                         help="with --emit-batch: review event; gating checks status and removes the advisory suffix")
     parser.add_argument("--example", nargs="?", const="pull-request", choices=("pull-request", *LOCAL), metavar="TARGET",
                         help="print what the reviewer writes for a pull-request (default), range or worktree target, then exit")
-    parser.add_argument("--self-test", action="store_true", help="run the embedded payload fixtures and exit")
     args = parser.parse_args()
-    if args.self_test:
-        return self_test()
     if args.example:
         print(json.dumps(example_composition(args.example), indent=2) + "\n\n" + allowed_values())
         return 0

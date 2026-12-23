@@ -49,7 +49,7 @@ Compute `packet_context` from the packet's normalized PR title/body and linked-i
 | File | Replaces | Loaded |
 | --- | --- | --- |
 | `SKILL.md` ([draft](SKILL.draft.md)) | `SKILL.md` | Always |
-| `rubric.md` ([draft](rubric.draft.md)) | `review-rubric.md`, `conformance.md`, `released-compatibility.md`, `changed-tests.md`, `check-evidence.md` | Always |
+| `rubric.md` (draft retired) | `review-rubric.md`, `conformance.md`, `released-compatibility.md`, `changed-tests.md`, `check-evidence.md` | Always |
 | `targets.md` | `pull-request-target.md`, `local-targets.md` | Step 1 |
 | `prior-state.md` | `re-review.md`, `continuation-addendum.md` | A re-review |
 | `verification.md` | `verifier-handoff.md` | A batch |

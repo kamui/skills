@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure runtime instructions and primary paths.
 
-Usage: python3 scripts/test_instruction_budget.py
+Usage: python3 tests/review-code/test_instruction_budget.py
 Counts UTF-8 bytes, including expanded help/examples on representative paths: an
 explicit local range review (`SKILL.md` alone), a full first review and re-review
 of each target kind (pull request and local). Evidence and code are excluded.
@@ -14,13 +14,13 @@ from pathlib import Path
 import subprocess
 import sys
 
-SKILL = Path(__file__).resolve().parent.parent
-CORE_AND_REFS = ("SKILL.md", "references/rubric.md", "references/output.md")
+SKILL = Path(__file__).resolve().parents[2] / "skills" / "review-code"
+CORE_AND_REFS = ("SKILL.md", "references/review-evidence.md", "references/output.md")
 TARGETS = {"pull request": ("pull-request.md", "pull-request"), "local": ("local.md", "range")}
 LIMITS = {
     "runtime total": 32_000,
     "explicit local range": 12_500,
-    "core + rubric + output": 21_200,
+    "core + evidence + output": 21_200,
     "review, pull request": 30_500,
     "review, local": 31_500,
     "re-review, pull request": 36_000,
@@ -40,7 +40,7 @@ def measurements():
     values = {
         "runtime total": skill + b"".join(references.values()),
         "explicit local range": skill,
-        "core + rubric + output": core_refs,
+        "core + evidence + output": core_refs,
     }
     common = core_refs + output("review_context.py", "--help")
     for kind, (reference, example) in TARGETS.items():

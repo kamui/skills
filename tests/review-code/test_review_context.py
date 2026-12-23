@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise working-tree snapshots through the review_context.py CLI.
 
-Usage: python3 scripts/test_review_context.py
+Usage: python3 tests/review-code/test_review_context.py
 Inputs: disposable local repositories, with no network access.
 Exit 0: checks pass; 1: assertion failure; 2: a subprocess cannot run.
 """
@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).with_name('review_context.py').resolve()
+SCRIPT = Path(__file__).resolve().parents[2] / "skills" / "review-code" / "scripts" / "review_context.py"
 
 
 class SnapshotTests(unittest.TestCase):
@@ -166,6 +167,100 @@ class SnapshotTests(unittest.TestCase):
         snap = self.snapshot()['snapshot']
         self.assertEqual(self.git('show', snap['head'] + ':new'), 'LOWERCASE\n')
         self.assertEqual((self.root / 'new').read_text(encoding='utf-8'), 'lowercase\n')
+
+    def read_store(self, store, *args, code=0):
+        result = subprocess.run([sys.executable, str(SCRIPT), '--from', str(store), *args],
+                                cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result
+
+    def test_invalid_store_never_advances_delivery(self):
+        store = Path(self.temp.name) / 'batch.json'
+        self.write('file', 'changed\n')
+        self.snapshot('--store', str(store), '--chunk-bytes', '1024')
+        good = store.read_bytes()
+        for name, mutate in (
+            ('chunk_bytes', lambda s: s.update(chunk_bytes=True)),
+            ('chunks', lambda s: s.update(chunks=[])),
+            ('metadata', lambda s: s['chunks'][0].update(consumed='false')),
+            ('manifest', lambda s: s['context']['manifest'][0].update(path=None)),
+            ('notes', lambda s: s['context'].update(notes=[None])),
+            ('ranges', lambda s: s['context']['ranges'][0].update(start=True)),
+            ('history', lambda s: s['context']['history'][0].update(commits='invalid')),
+            ('snapshot', lambda s: s['context']['snapshot'].update(dirty_submodules=[{}])),
+        ):
+            with self.subTest(name):
+                data = json.loads(good)
+                mutate(data)
+                store.write_text(json.dumps(data), encoding='utf-8')
+                before = store.read_bytes()
+                result = self.read_store(store, '--next', code=2)
+                self.assertIn(name.encode(), result.stderr)
+                self.assertNotIn(b'Traceback', result.stderr)
+                self.assertEqual(result.stdout, b'')
+                self.assertEqual(store.read_bytes(), before)
+
+    def test_next_batches_reconstruct_both_sections_without_repeating_chunks(self):
+        store = Path(self.temp.name) / "reviewer's batch.json"
+        bound = 8192
+        for n in range(12):
+            self.write(f'part {n}.txt', 'quoted "π"\t\n' * 12)
+        self.write('large.txt', ''.join(f'line {n}: café\n' for n in range(3500)))
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Add files')
+        result = subprocess.run([sys.executable, str(SCRIPT), '--merge-base', self.head, '--head', 'HEAD',
+                                 '--prior-head', self.head, '--base-ref', self.head, '--store', str(store),
+                                 '--chunk-bytes', str(bound)], cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"--from {shlex.quote(str(store))} --section delta-diff --next".encode(), result.stdout)
+        saved = json.loads(store.read_bytes())
+        self.assertFalse(any(c['consumed'] for c in saved['chunks']))
+        for section in ('diff', 'delta-diff'):
+            chunks = [c for c in saved['chunks'] if c['section'] == section]
+            expected = [(c['path'], c['index']) for c in chunks]
+            results = {}
+            single = self.read_store(store, '--section', section, '--path', 'large.txt', '--chunk', '2', '--json')
+            results['large.txt', 2] = json.loads(single.stdout)[section]['text']
+            calls = 0
+            while len(results) < len(expected):
+                data = self.read_store(store, '--section', section, '--next', '--json').stdout
+                self.assertLessEqual(len(data), bound)
+                batch = json.loads(data)
+                self.assertTrue(batch['chunks'])
+                for c in batch['chunks']:
+                    key = c['path'], c['index']
+                    self.assertNotIn(key, results)
+                    results[key] = c['text']
+                self.assertEqual(batch['remaining'], len(expected) - len(results))
+                calls += 1
+            self.assertLess(calls, len(expected) - 1)
+            text = ''.join(results[key] for key in expected)
+            self.assertEqual(text, (saved['context'] if section == 'diff' else saved['context']['delta'])['diff'])
+            before = store.read_bytes()
+            self.assertIn(b'0 remaining', self.read_store(store, '--next', '--section', section).stdout)
+            self.assertEqual(store.read_bytes(), before)
+        self.assertTrue(all(c['consumed'] for c in json.loads(store.read_bytes())['chunks']))
+
+    def test_next_markdown_and_oversized_line(self):
+        store = Path(self.temp.name) / 'batch.json'
+        self.write('a', 'one\n')
+        self.write('b', 'two\n')
+        self.write('c', 'x' * 2500 + '\n')
+        self.snapshot('--store', str(store), '--chunk-bytes', '2048')
+        self.read_store(store, '--next', '--path', 'b', code=2)
+        batch = self.read_store(store, '--next').stdout
+        self.assertLessEqual(len(batch), 2048)
+        self.assertIn(b'+one\n', batch)
+        self.assertIn(b'+two\n', batch)
+        before = store.read_bytes()
+        blocked = self.read_store(store, '--next', code=2)
+        self.assertIn(b'--path=c --chunk', blocked.stderr)
+        self.assertEqual(store.read_bytes(), before)
+        missing = [c for c in json.loads(before)['chunks'] if not c['consumed']]
+        self.assertEqual(len(missing), 1)
+        self.assertTrue(missing[0]['oversized'])
+        self.read_store(store, '--path', 'c', '--chunk', str(missing[0]['index']))
+        self.assertIn(b'0 remaining', self.read_store(store, '--next').stdout)
 
 
 if __name__ == '__main__':

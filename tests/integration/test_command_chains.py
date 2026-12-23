@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the documented one-invocation command chains against local fixtures.
 
-Usage: python3 scripts/test_command_chains.py
+Usage: python3 tests/integration/test_command_chains.py
 Inputs: output.md's `render_review.py` command, implement-publish's prior-record
 continuation, record check and approval gate, the pull-request target's fetch
 command, the publisher's freshness and review-submission block, its dismissal command,
@@ -42,12 +42,15 @@ import sys
 import tempfile
 import unittest
 
-import forge_packet
-import render_review
-import test_render_composition as fixtures
+SKILL = Path(__file__).resolve().parents[2] / "skills" / "review-code"
+SCRIPTS = SKILL / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "review-code"))
 
-SCRIPTS = Path(__file__).resolve().parent
-SKILL = SCRIPTS.parent
+import forge_fixtures
+import render_review
+import review_fixtures as fixtures
+
 TARGET = SKILL / "references" / "pull-request.md"
 PUBLICATION = SKILL.parent / "review-code-publish" / "references" / "publication.md"
 SHELLS = [shell for shell in ("sh", "bash", "zsh", "dash") if shutil.which(shell)]
@@ -345,7 +348,7 @@ class Chains(unittest.TestCase):
         return json.loads((private / "packet.json").read_text(encoding="utf-8"))
 
     def test_fetch_saves_the_response_and_packet_and_builds_no_context(self):
-        page = forge_packet.sample_root()
+        page = forge_fixtures.sample_root()
         for shell in SHELLS:
             with self.subTest(shell=shell):
                 result, private = self.fetch(shell, page)
@@ -359,15 +362,15 @@ class Chains(unittest.TestCase):
     def test_fetch_keeps_failures_and_gaps_visible(self):
         for shell in SHELLS:
             with self.subTest(case="root query failure", shell=shell):
-                result, private = self.fetch(shell, forge_packet.sample_root(), root_rc=1)
+                result, private = self.fetch(shell, forge_fixtures.sample_root(), root_rc=1)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn("HTTP 502", result.stderr)
                 self.assertIn("no root page", result.stderr)
                 self.assertTrue((private / "forge-1.json").exists(), "a failed call is saved too")
                 self.assertFalse((private / "packet.json").exists())
-        page = forge_packet.sample_root()
+        page = forge_fixtures.sample_root()
         pr = page["data"]["repository"]["pullRequest"]
-        pr["reviews"] = forge_packet.connection(pr["reviews"]["nodes"], len(pr["reviews"]["nodes"]) + 1, True)
+        pr["reviews"] = forge_fixtures.connection(pr["reviews"]["nodes"], len(pr["reviews"]["nodes"]) + 1, True)
         with self.subTest(case="failed continuation"):
             result, private = self.fetch("sh", page)
             self.assertEqual(result.returncode, 0, result.stderr)

@@ -32,7 +32,7 @@ GraphQL queries and pin what issues #132 and #357 require of it:
   digest `normalize` derives from its saved responses; a partial fetch cannot
   pass the shortcut, and the caller's supplied-inputs marker still decides it.
 
-Run with ``python3 scripts/test_forge_packet.py``. Exit 0 when every case
+Run with ``python3 tests/review-code/test_forge_packet.py``. Exit 0 when every case
 passes; exit 1 after printing one line per failed case. Standard library only;
 no network or git access beyond invoking the scripts under test.
 """
@@ -48,9 +48,10 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[2] / "skills" / "review-code" / "scripts"
 SCRIPT = HERE / "forge_packet.py"
 sys.path.insert(0, str(HERE))
+from forge_fixtures import connection, sample_root
 import forge_packet  # noqa: E402  the digest the shortcut and the finalizer both derive
 import render_review  # noqa: E402
 
@@ -105,10 +106,6 @@ def digest(case: str, directory: Path, packet: dict[str, Any]) -> Optional[str]:
 T0 = "2026-09-01T09:00:00Z"  # the candidate review's submission time
 BEFORE = "2026-08-30T10:00:00Z"
 AFTER = "2026-09-02T12:00:00Z"
-
-
-def connection(nodes: list[Any], total: int, has_next: bool, cursor: Optional[str] = "cur") -> dict[str, Any]:
-    return {"totalCount": total, "pageInfo": {"hasNextPage": has_next, "endCursor": cursor}, "nodes": nodes}
 
 
 def issue_comment(number: int, created: str = BEFORE, edited: Optional[str] = None, body: str = "comment") -> dict[str, Any]:
@@ -686,9 +683,72 @@ def case_shape_errors(directory: Path) -> None:
     packet = normalize(case, directory, {"legacy.json": legacy})
     if packet is not None and sorted(c["id"] for c in packet["issues"][0]["comments"]) != ["42", "7"]:
         fail(case, "integer databaseId did not normalize to the same id text")
-    result = run("--self-test")
-    if result.returncode != 0:
-        fail(case, f"--self-test exited {result.returncode}: {result.stdout} {result.stderr}")
+
+
+def case_normalization(directory: Path) -> None:
+    def check(name: str, condition: bool, detail: str = "") -> None:
+        if not condition:
+            fail("packet normalization", f"{name}: {detail}".rstrip(": "))
+
+    packet = forge_packet.normalize([("root", sample_root())])
+    check("complete packet", packet["complete"], str(packet["gaps"]))
+    check("issue id normalized", packet["issues"][0]["comments"][0]["id"] == "42")
+    check("fingerprint issue", packet["fingerprint"]["issues"][0]["coordinate"] == "acme/payments#123")
+    check("no truncation marker", "comments_complete" not in packet["fingerprint"]["issues"][0])
+
+    truncated = copy.deepcopy(sample_root())
+    truncated["data"]["repository"]["pullRequest"]["reviews"]["pageInfo"]["hasNextPage"] = True
+    truncated["data"]["repository"]["pullRequest"]["reviews"]["totalCount"] = 3
+    packet = forge_packet.normalize([("root", truncated)])
+    check("truncated is incomplete", not packet["complete"])
+    check("gap names reviews", any(gap.startswith("reviews: 1 of 3") for gap in packet["gaps"]), str(packet["gaps"]))
+
+    lines = forge_packet.later_state(forge_packet.normalize([("root", sample_root())]), "900", None)
+    check("clean later-state", lines == [], str(lines))
+
+    reopened = copy.deepcopy(sample_root())
+    thread = reopened["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"][0]
+    thread["comments"]["nodes"][0]["pullRequestReview"]["fullDatabaseId"] = "800"
+    lines = forge_packet.later_state(forge_packet.normalize([("root", reopened)]), "900", None)
+    check(
+        "pre-existing unresolved thread",
+        any(line.startswith("thread-state thread=PRRT_1") and "unresolved" in line for line in lines),
+        str(lines),
+    )
+
+    published = copy.deepcopy(reopened)
+    pr = published["data"]["repository"]["pullRequest"]
+    thread = pr["reviewThreads"]["nodes"][0]
+    thread["isResolved"] = True
+    reply = copy.deepcopy(thread["comments"]["nodes"][0])
+    reply.update({
+        "fullDatabaseId": "5001", "replyTo": {"fullDatabaseId": "5000"},
+        "pullRequestReview": {"fullDatabaseId": "901"},
+        "createdAt": "2026-09-01T09:01:00Z", "updatedAt": "2026-09-01T09:01:00Z",
+        "body": "Fixed.\n<!-- prior-item id=bug/retry classification=fixed head=" + "a" * 40 + " -->",
+    })
+    thread["comments"] = connection([thread["comments"]["nodes"][0], reply], 2, False)
+    container = copy.deepcopy(pr["reviews"]["nodes"][0])
+    container.update({"fullDatabaseId": "901", "body": "", "submittedAt": reply["createdAt"], "updatedAt": reply["createdAt"]})
+    pr["reviews"] = connection([pr["reviews"]["nodes"][0], container], 2, False)
+    lines = forge_packet.later_state(forge_packet.normalize([("root", published)]), "900", None)
+    check("publication leaves thread-state", lines == [
+        "thread-state thread=PRRT_1 path=src/retry.ts resolved: no timestamp; "
+        "settle against the candidate review's recorded prior-item classification or treat as later state"
+    ], str(lines))
+
+    http_error = forge_packet.normalize([("root", sample_root()), ("page2", {"message": "rate limited"})])
+    check("http error body is a gap", not http_error["complete"], str(http_error["gaps"]))
+    check(
+        "http error body is named",
+        any("HTTP error: rate limited" in gap for gap in http_error["gaps"]),
+        str(http_error["gaps"]),
+    )
+    try:
+        forge_packet.normalize([("root", {"data": {"repository": {}}})])
+        check("unknown shape rejected", False)
+    except forge_packet.PageError:
+        pass
 
 
 def case_packet_context_sensitivity(directory: Path) -> None:
@@ -920,6 +980,35 @@ def case_fetch_single_page(directory: Path) -> None:
         fail(case, f"expected a complete packet, got {packet['gaps']}")
 
 
+def case_invalid_saved_records(directory: Path) -> None:
+    """Reject damaged input before reusing a review or extending a fetch."""
+    case = "invalid saved records"
+    packet = normalize(case, directory, {"root.json": simple_root()})
+    if packet is None:
+        return
+    for name, change in (
+        ("reviews", {"reviews": [None]}),
+        ("comments", {"threads": [{"id": "t", "path": "a.py", "comments": ["malformed"]}]}),
+        ("gaps", {"gaps": False}),
+    ):
+        path = write(directory, f"{name}.json", {**packet, **change})
+        result = run("later-state", path, "--review", "900")
+        if result.returncode != 2 or name not in result.stderr or "Traceback" in result.stderr:
+            fail(case, f"malformed {name}: {result.returncode} {result.stderr}")
+
+    result, private, _ = fetch(directory, "saved", {"root": ok(simple_root())})
+    if result.returncode:
+        fail(case, result.stderr)
+        return
+    manifest = json.loads((private / "fetch.json").read_bytes())
+    manifest["responses"][0]["exit"] = False
+    write(private, "fetch.json", manifest)
+    before = (private / "packet.json").read_bytes()
+    result, _, log = fetch(directory, "saved", {}, "--issue", "321")
+    if result.returncode != 2 or "saved response" not in result.stderr or log or before != (private / "packet.json").read_bytes():
+        fail(case, f"bad fetch manifest was reused: {result.stderr} {log}")
+
+
 def case_fetch_continuations(directory: Path) -> None:
     """Every connection, outer and nested, is followed through its cursors until its last page."""
     case = "fetch continuations"
@@ -1097,9 +1186,11 @@ CASES = (
     case_publication_artifacts,
     case_explicit_issue_page,
     case_shape_errors,
+    case_normalization,
     case_packet_context_sensitivity,
     case_shortcut,
     case_fetch_single_page,
+    case_invalid_saved_records,
     case_fetch_continuations,
     case_fetch_failures,
     case_fetch_referenced_issues,

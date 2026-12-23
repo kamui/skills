@@ -23,7 +23,7 @@ Work on a branch suitable as a pull-request head, never the base. Leave issue st
 
 Complete the requested behavior and commit it. Run the repository's documented checks for affected behavior and its dependents. Choose further checks and acceptance exercises by the change's risks, verifying more broadly where impact is uncertain.
 
-Keep a compact evidence summary under the Supplied checks section of `review-code`'s `references/rubric.md`, which owns its form and reuse rules. Add each acceptance exercise's criterion, method, and observation, and any required work that is missing and why. After a change, update it with which evidence still applies and which was replaced. Never rerun a check only to fill the summary.
+Keep a compact evidence summary under the Supplied checks section of `review-code`'s `references/review-evidence.md`, which owns its form and reuse rules. Add each acceptance exercise's criterion, method, and observation, and any required work that is missing and why. After a change, update it with which evidence still applies and which was replaced. Never rerun a check only to fill the summary.
 
 ## Review locally
 
