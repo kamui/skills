@@ -155,7 +155,9 @@ $find-medical-specialist
 
 ### `unslop-revise`
 
-Runs `unslop` on the given text, then revises the result: it fixes wrong statements, rewrites ambiguous ones, and cuts claims the original doesn't support. It returns only the revised text. It requires `unslop` from [`michael-denyer/pstack-claude`](https://github.com/michael-denyer/pstack-claude) and stops with `missing-dependency: unslop` when it is absent.
+Runs `unslop`, then compares the revision with your original. It restores lost meaning, corrects verifiable errors and keeps the wording that best suits your voice and audience. By default, it returns only the finished text.
+
+Requires `unslop` from [`michael-denyer/pstack-claude`](https://github.com/michael-denyer/pstack-claude). If it's missing, the skill stops with `missing-dependency: unslop`.
 
 ```text
 $unslop-revise

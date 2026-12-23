@@ -1,12 +1,24 @@
 ---
 name: unslop-revise
-description: Run unslop on text, then fix any statement in the result that is wrong, ambiguous, or unsupported. Use for /unslop-revise.
+description: Refine writing with unslop, preserve the author's intent and combine the strongest parts of the original and revision. Use for /unslop-revise.
 ---
 
 # Unslop revise
 
-If the `unslop` skill is not installed, stop and report `missing-dependency: unslop`.
+If the `unslop` skill is not installed, stop and report
+`missing-dependency: unslop`.
 
-1. Run `unslop` on the user's text.
-2. Revise that result. Check each claim against the original text and anything you can verify, such as code, files, or sources. Fix any statement that is wrong, rewrite any a reader could take two ways, and cut any the original doesn't support. Keep unslop's rules while you revise.
-3. Return only the revised text.
+1. Run `unslop` on the text. Respect its purpose, audience
+   and voice.
+
+2. Check the revision against the original. Restore lost
+   meaning, nuance and important details. Correct factual
+   errors where verifiable. Resolve unintended ambiguity.
+   Preserve deliberate stylistic choices.
+
+3. Compare both versions. Keep or combine the wording that
+   best serves the piece. Retain original passages that work
+   better. Read the result as a whole for consistency, rhythm
+   and flow.
+
+Return only the finished text unless the user requests otherwise.
