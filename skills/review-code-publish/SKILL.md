@@ -18,6 +18,8 @@ This workflow is one-shot: finish without pausing for reviewer preferences.
 If `review-code` is not among the installed skills, stop with `missing-dependency: review-code`.
 `review-bot` is optional. Its absence falls back to the authenticated user, records the reason in the report, and withholds gating; it never produces a missing-dependency stop.
 
+If the harness refuses a command, stop that action and report the exact command and refusal. Do not retry, change paths or wrappers, or edit the command to get past the refusal. For a forge write, end the step with `blocked: <command>`.
+
 ## Inspect
 
 Invoke `review-code` with `mode: one-shot`, the explicit pull-request target (coordinate, URL, or current branch's open pull request), any user-supplied issues or spec, the user's review instructions verbatim, such as a full re-review or a named risk, and the duplicate-review shortcut on only when the user gave no review instructions.

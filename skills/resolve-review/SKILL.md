@@ -12,6 +12,8 @@ Invocation authorizes commits and pushes to the pull request's existing head bra
 
 Read the repository's `docs/agents/issue-tracker.md` when present. Use [the addressing protocol](references/addressing-protocol.md) for feedback identities, the reply shape, disposition and verdict vocabulary, thread state, check evidence, summaries, and forge operations. Read the sections needed for the current action, including its input and failure contracts. Use each operation's documented invocation from the target checkout. Collection, check-run reads, and thread writes have launcher commands using absolute installed paths; their executable bodies need not be loaded into model context. The new-since-inventory command has its own invocation. A non-zero result requires the documented failure handling, never an assumption of success.
 
+If the harness refuses a command, stop that action and report the exact command and refusal. Do not retry, change paths or wrappers, or edit the command to get past the refusal. For a forge write, end the step with `blocked: <command>`.
+
 ## 1. Inventory
 
 Identify the target pull request before editing, and ask when it is ambiguous. Collect its metadata and all pages of reviews, inline comments, general comments, and thread states using the protocol's collection block. Record the initial head, branch, collection directory, and every feedback item's stable id or comment id. Include human feedback and review-body feedback that adds something beyond its threads. Skip status-only automation messages.
