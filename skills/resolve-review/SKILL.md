@@ -1,61 +1,49 @@
 ---
 name: resolve-review
-description: Address pull-request review feedback, make warranted changes, and reply to every item. Use when working through review comments or as the addressing step of a review loop.
+description: Address pull request review feedback, make warranted changes and reply to every item. Use for review comments or the addressing step of a review loop.
 compatibility: Requires git and Python 3.9+ on macOS or Linux
 ---
 
 # Resolve code review
 
-Bring every review item to an evidence-backed disposition and a confirmed reply, or report what prevents it. Evaluate the concern against the code and the intended change. A reviewer can identify a valid problem while proposing the wrong fix. Choose the investigation, implementation, and verification methods that fit the work; the obligations below define what must be established before publication.
+Work as the authenticated addresser on the existing PR. Invocation allows commits and pushes to its head branch, replies, thread actions, necessary title and description edits, one summary and a review request. Never merge, dismiss reviews or act as a reviewing app under this grant.
 
-Invocation authorizes commits and pushes to the pull request's existing head branch, replies, thread actions, necessary title and description edits, one addressing summary, and a re-review request. Follow repository conventions and write as the addresser's authenticated identity. Keep this work on the existing pull request. Merging, dismissing reviews, and acting as a reviewing app require separate authorization.
+Follow repository conventions and `docs/agents/issue-tracker.md` if present. The [protocol](references/addressing-protocol.md) defines terms, failure rules and manual operations. Run `python3 <absolute skill path>/scripts/round.py ...` from the target checkout. `inventory` prints routine instructions and ready-to-run commands. Read other sections only when named or on failure. Skip the script source.
 
-Read the repository's `docs/agents/issue-tracker.md` when present. Use [the addressing protocol](references/addressing-protocol.md) for feedback identities, the reply shape, disposition and verdict vocabulary, thread state, check evidence, summaries, and forge operations. Read the sections needed for the current action, including its input and failure contracts. Use each operation's documented invocation from the target checkout. Collection, check-run reads, and thread writes have launcher commands using absolute installed paths; their executable bodies need not be loaded into model context. The new-since-inventory command has its own invocation. A non-zero result requires the documented failure handling, never an assumption of success.
+Batch independent work. Aim for five turns per routine round — inventory, change and check, draft and review, publish, report.
 
 If the harness refuses a command, stop that action and report the exact command and refusal. Do not retry, change paths or wrappers, or edit the command to get past the refusal. For a forge write, end the step with `blocked: <command>`.
 
 ## 1. Inventory
 
-Identify the target pull request before editing, and ask when it is ambiguous. Collect its metadata and all pages of reviews, inline comments, general comments, and thread states using the protocol's collection block. Record the initial head, branch, collection directory, and every feedback item's stable id or comment id. Include human feedback and review-body feedback that adds something beyond its threads. Skip status-only automation messages.
+Identify the PR before edits and ask if it is ambiguous. On GitHub run `inventory OWNER REPO NUMBER`, reading the spec and repository instructions in the same turn. It prints all feedback, the commented and changed code and which instruction files exist. Keep its directory. Exit 1 means incomplete collection: report the gaps and address only fetched items. On exit 2 report and stop the step.
 
-Keep a ledger of each item's concern, prior discussion, disposition, and reply under its stable identity so feedback is neither lost nor answered twice. Apply the protocol's blocking and optional classifications. Report incomplete collection coverage and address only what was fetched. Missing feedback cannot receive a disposition or count as addressed.
+Track every concern by finding id or comment id through its confirmed reply. Include humans and distinct review-body concerns. Skip status-only automation. Apply Reading a finding, including its blocking defaults.
 
 ## 2. Address
 
-Make the changes the evidence warrants and prepare one reply per item in the protocol's shape. Follow a user-named implementation skill; otherwise choose the implementation approach. Weigh optional suggestions under the optional-finding default in the protocol's Questions section. Answer questions, explain disagreements, and use `needs-info` or `blocked` when the work cannot be settled. Ask a focused question after available evidence fails to answer it, through the session or the pull request as the caller permits.
+Investigate shared causes together. Check each concern against intent, code and callers. Choose the smallest sound fix, even if it differs from the proposal. Add a test that fails without the fix where feasible. Follow any user-named implementation skill. Optional suggestions, disputes and unanswerable items follow Questions and Verdicts. Ask only after the available evidence fails, in session or on the PR as permitted.
 
-A finding declined earlier that the original reviewer verdicts `not-fixed` is disputed. Answer the reviewer's counter-argument; where neither side moves, say it needs a human decision under the protocol's two-round cap.
+Edit, commit and verify in one turn. `check --before <fixed source file> DIR COMMAND` runs the check on the commit and again without the fix. Select, reuse and invalidate results under the protocol's Check evidence section.
 
-Commit the fixes and verify under the protocol's Check evidence section. Select checks for the changed behavior and its dependencies. Reuse valid evidence rather than repeating a check; record its command or CI identity, head, input state, result, and coverage. Apply the protocol's Invalidating rule after further changes. Earlier-head evidence remains attributed to that head and cannot meet an explicit check obligation at a different head.
-
-Hold pushes, disposition replies, and thread resolutions until the independent review below completes. Questions needed to unblock the work may be asked earlier.
+Hold pushes, disposition replies and thread actions until review passes. Unblocking questions may go earlier.
 
 ## 3. Review before publication
 
-Use an isolated, read-only reviewer that receives the original concerns, initial and final committed heads, relevant spec and repository instructions, and check evidence, without the implementation conversation. Respect a caller-specified reviewer tier and repository model-selection rules.
+Every round needs an isolated read-only review, even without code changes. Before dispatch confirm the host can wait for it, or stop with `review-wait-unavailable`, the missing operation and pending work. Honor caller tier and repository rules.
 
-The reviewer records its own evidence-backed assessment before seeing the proposed replies and dispositions, then checks their claims. This ordering also applies when no code changed. Retain the assessment and any coverage gaps. Approval covers the head and drafts actually inspected.
+Dispatch a fresh reviewer as soon as the checks pass. Tell it only to run `brief DIR` from the checkout and follow the result, plus the location of the spec and repository instructions. `brief` supplies the concerns, both heads, evidence, code, diff and procedure. Do not describe the fix or your reasoning.
 
-Wait for the completed review using a supported host operation. If none exists, stop before dispatch with `review-wait-unavailable`, naming the missing operation and any pending work. A pending reviewer or a partial assessment does not satisfy this gate. Fresh reviewers may replace completed phases only; pending work gets no competing replacement, and failed or partial phases stop publication. If isolation is unavailable, material coverage is missing, or a blocking defect introduced by the fixes remains, stop before pushing or publishing dispositions and report the reason.
+Run it in the background and, in the same turn, write `round.json` with the exact replies, summary and any title or description correction (see Writing review activity). Then wait for its result. Where the host cannot run it in the background, write the file before dispatch. The drafts open only after it submits an assessment, and `publish` refuses a packet without one.
 
-Evaluate the first assessment's findings and commit warranted fixes. Correct unsupported claims and obtain review coverage of the final head and drafts. Choose continued, fresh, delta, or full assessment according to the changes and available host operations; preserve the assessment-before-drafts ordering and prior coverage. Starting with the first re-verification, further commits in this round are for blocking defects introduced by the fixes or unsupported reply claims. Report accepted optional follow-ups instead of extending the round.
+Evaluate its findings and batch corrections to code and claims. After a code correction commit, recheck under the protocol's Invalidating rule, update `round.json` and have the reviewer run `brief` and `drafts` again. If only the drafts changed, `drafts` alone suffices. From then on commit only for blockers the fixes introduced or unsupported claims, and report accepted optional follow-ups. Replace only completed reviewers. Stop and report if isolation is missing, the review failed or is partial, or a blocker from the fixes remains. This review cannot settle disputes.
 
-This review does not settle a disagreement on the original reviewer's behalf or replace the re-review request.
+## 4. Publish
 
-## 4. Publish replies
+In one call push to the existing branch and run `publish DIR DIGEST` with the approved digest. It verifies heads and feedback, posts the replies, thread actions and summary, requests review and reconciles. It lists feedback that arrived meanwhile as unaddressed and reopens its threads. Its receipt is confirmed state, so go straight to the report. If the head or feedback changed first, it stops before writing: reconcile the drift and repeat review.
 
-Push any commits to the existing head branch. Confirm the live head equals the reviewed head before publishing dispositions. If it moved, reconcile the change and obtain review coverage of the resulting head first.
+On any other failure follow Manual steps. Never repeat confirmed writes. For ambiguous non-thread writes confirm absence before at most one retry. Manual steps also cover a rerun at the same head and feedback without a thread. After manual writes run `reconcile DIR [--created ID ...]` and mark new feedback unaddressed in the summary.
 
-Publish the reviewed thread replies and actions through the protocol's `writes.jsonl` write loop. Preserve its exact reply bodies, confirmed-write reconciliation, and retry limits. Resolve only after the required replies and work are confirmed; leave `declined`, `needs-info`, and `blocked` items open. Reopen a prematurely resolved thread and explain why. Follow the protocol's routes for feedback without a thread and whole-change questions. Report every unresolved write and any permission that prevented a thread action.
+## 5. Report
 
-## 5. Close out
-
-Reconcile the title and description with the final change, preserving issue links and valid context. Post or update one addressing summary in the protocol's shape, including the `<!-- addressed head=<full SHA> -->` trailer at the pushed head, which equals the local head. Update the existing same-head summary on a rerun. Index the items, include each check with the head and input state it establishes, and say what still needs someone. Use immutable links for named file coordinates.
-
-Request re-review from the identity whose feedback was addressed. Use the protocol's routing rules for a user, the pull request's own author, or an app reviewer. An app reviewer receives neither a request nor a mention.
-
-## 6. Reconcile and report
-
-Collect review activity again and compare it with the inventory using the protocol's New since inventory command, excluding this round's confirmed write ids and their generated empty reviews. Report new feedback as unaddressed and update the summary. An incomplete read prevents a claim of complete reconciliation. For writes outside the thread loop, reconcile an ambiguous result against the target before at most one retry.
-
-Finish with the addressed head, summary link, disposition counts, changes and checks, independent review outcome, thread actions, re-review route, and links to remaining work or failures. Include the supported host operation used to await review. A round waiting on information or blocked work is waiting, not finished. Report cost measurements when requested and available, distinguishing measured runs from reused evidence and unavailable metrics.
+The summary holds the detail, so keep this short: head, summary link, disposition counts, each check with the head and input state it establishes, review outcome and wait operation, re-review route, and links to open work, permission gaps and unresolved writes. Say the round is waiting when items are blocked, unanswered or newly arrived. For requested costs separate measured runs, reuse and unavailable metrics.

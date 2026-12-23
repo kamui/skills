@@ -1,19 +1,14 @@
 # Addressing protocol
 
-The addresser's side of the review protocol: how to read a finding, the reply shape and its dispositions, questions, thread state, the round cap, the addressing summary, and the `gh` verbs a round needs. The reviewer's side ships with the reviewing skill.
-
 ## Reading a finding
 
-A reviewer's finding is one comment: a bold title line, evidence with `file:line`, a **Change**: line naming the concrete edit, and an HTML-comment trailer that is invisible in the rendered view and present in the raw body via `gh api`. The trailer's `id` is the finding's stable identity across rounds; key the ledger by it, and fall back to the comment id where there is no trailer.
+Key the ledger by the raw HTML trailer's stable `id`, falling back to the comment id. A finding's bold title and `file:line` evidence describe the concern. Evaluate the proposed **Change** independently.
 
-- `review-code-publish` labels findings `[P0]` through `[P3]` and then `[must-fix]` or `[consider]`; its trailers carry matching `priority`, `action`, and `blocking` fields. `[must-fix]` or `action=must-fix blocking=true` is blocking; `[consider]` or `action=consider blocking=false` is optional. A visible action/trailer mismatch is malformed feedback to clarify rather than silently choosing one.
-- Anything without one of those optional markers is blocking, a human's comment included.
-
-A **Change**: line names what the reviewer would do; whether it should be done here is the addresser's to settle.
+`review-code-publish` pairs [P0]–[P3] with [must-fix] (`action=must-fix blocking=true`) or [consider] (`action=consider blocking=false`). Either optional marker suffices. Clarify visible/trailer conflicts. Everything else blocks, including unmarked human feedback.
 
 ## Reply comments
 
-`resolve-review` replies once per item:
+Reply once per item. Use a bold disposition and a raw trailer.
 
 ```markdown
 **Implemented** in `9f1e0aa` — extracted `assertOrderShape`; both call sites use it. `pnpm test` green at `9f1e0aa`.
@@ -34,125 +29,86 @@ The bold word is the disposition:
 
 ## Questions
 
-Ask rather than guess, and ask only after the legwork fails — the answer is not in the code, the spec, the standards, or the history. A question that reading would have answered costs a round and buys nothing. Where a user is in the session, ask them directly; otherwise the pull request is the channel, because the question has to outlive the session that raised it.
+Ask a focused question only after checking code, spec, standards and history. Ask the user in session when present, otherwise reply `needs-info` on the thread. The finding keeps its severity. Only blocking findings hold `Changes Requested` until the reviewer settles them.
 
-An addresser asks by replying `needs-info` on the thread it is stuck on, and leaves it open. This disposition belongs to an existing finding and never determines the review status directly: the finding keeps its original severity, so a blocking one still means `Changes Requested` while an optional one does not.
+Answer a line [Question] with `answered` and resolve its thread. For each whole-change question under `## Open questions`, copy the exact `question id` into the summary entry and its `reply to` trailer. Never add or strip `question/`. The next reviewer drops answered questions and gives any resulting defect a new finding id.
 
-A reviewer's line question is tagged `[Question]` on the code it concerns. Answer it with `answered` and resolve its thread. A reviewer's whole-change question, such as a required missing spec, sits under `## Open questions` in the review body with a `question id=... head=...` trailer and has no thread. Answer it inside the round's single addressing summary: one concise `answered` entry for the question and its `<!-- reply to=<question id> disposition=answered head=<head> -->` trailer. Multiple whole-change answers share that summary but keep one entry and trailer apiece. The next review correlates the reply trailer and omits the question from `## Open questions`. A question that turns out to expose a defect becomes a finding in the next review, with its own id.
-
-Severity tells an addresser what a decline costs. An optional finding can be declined on preference without causing `Changes Requested`. Everything else is blocking and holds the review at `Changes Requested` until the reviewer settles it — so declining there needs a reason built to convince the reviewer, not merely to record a position.
-
-An optional finding is a proposal, and the addresser's job on one is to decide it rather than to perform it. Implementing takes an affirmative reason — a real defect underneath it, a documented standard behind it, or code this change already touches — and absent one the finding is declined. Implementing on reflex is how a reviewer's passing preference becomes unrequested change in someone else's pull request, widening the diff every later reader has to verify and burying the work the pull request exists for. Declining is an ordinary outcome there, not a failure to engage, and it costs a sentence: an optional decline has to be honest, where a blocking one has to be persuasive.
+Decline optional suggestions by default. Implement optional changes only for a real defect, a documented standard or code this change already touches. Preference or scope suffices to decline an optional item. A blocking decline needs a technical case.
 
 ## Thread state
 
-A thread stays open only while it still asks something of someone. Both sides close threads, and either may reopen one.
-
-Resolve a thread when:
-
-- the reviewer verdicts it `fixed`, `accepted`, or `obsolete`;
-- its work is done and needs no reviewer verdict — a question answered, a finding already addressed by code the reviewer can see;
-- it went outdated or stopped being relevant — the file was deleted, the approach was replaced, the finding was withdrawn.
-
-A `declined` reply does not resolve its own thread. Declining states a position; the reviewer accepting it is what settles the disagreement, and closing early would hide a live dispute from the round cap.
-
-Resolve each thread together with its own confirmed reply and live change. The ordered write pass in the Thread write loop section posts an item's reply and then resolves that item's thread before moving to the next item, never as a detached sweep of resolutions after the replies. Threads sitting at `needs-info` or `blocked` stay open. A stale thread left from an earlier round is the reviewer's to close, not something the addresser inherits.
-
-Reopen a thread rather than file a fresh finding, which would strand the original discussion: the fix regressed, a later commit undid it, or a reply claimed more than the code delivered. Post a new reply on the thread saying why it reopened.
-
-Resolve nothing whose reply is still missing. Where only the other party can resolve a thread, report that rather than claiming it.
+Pair each action with its confirmed replies and live work, never as a detached sweep of resolutions after the replies. Resolve when work is complete, including withdrawn or irrelevant items. Outdated alone never proves a fix. Leave stale threads from earlier rounds to the reviewer. Keep declined, unanswered and blocked items open pending settlement. Reopen the original thread with an explanation if a fix regressed, was undone or a reply overstated it.
 
 ## Verdicts and the round cap
 
-Re-reviewing, the reviewer verdicts each prior finding against the code, not against its reply: `fixed` (the code now satisfies it), `accepted` (a `declined` reply whose reasoning the reviewer accepts), and `obsolete` (the code it described is gone) resolve the thread; `not-fixed` leaves it open. A reply's word is evidence of intent, not of outcome.
-
-A finding `declined` once and then verdicted `not-fixed` is **disputed**. The reviewer stops re-posting it and lists it under `## Disputed` for a human to settle. Two rounds is the cap on any one finding, and that cap is what stops an agent loop re-litigating a point forever. A disputed blocking finding still holds the status at `Changes Requested`; the cap does not turn a blocker into a merge.
+The original reviewer checks code. `fixed` (satisfied), `accepted` (decline accepted) and `obsolete` (code gone) resolve. `not-fixed` stays open. After a decline and `not-fixed`, the reviewer lists the finding under `## Disputed` without reposting. Cap each finding at two rounds. Unsettled disputes need a human decision and retain severity.
 
 ## Addressing summary
 
-Before closing the round, reconcile the pull request title and description against the resulting diff and originating spec. Edit either field when it no longer describes the change accurately or completely; preserve issue links and still-valid context, and describe the resulting behavior rather than the review chronology. An already-accurate field stays unchanged. In the summary comment, mention only fields actually edited during the round; omit unchanged fields even when the other field changed.
-
-Resolving every thread leaves a pull request looking untouched. The forge collapses resolved threads, so a round that answered everything and a round that did nothing render the same, and the reviewer has to expand each one to find out which. `resolve-review` closes a round with one general pull-request comment:
+Match title and description to final diff and spec. Preserve links and valid context. Mention only edits made this round. Describe resulting behavior. Post one general comment per round, updating the same-head summary on reruns.
 
 ```markdown
 **Addressed** at `5844a3c` — 2 implemented, 1 answered, 1 declined.
 
 - `implemented` — [verdict vocabulary](url), [dismissal authority](url)
-- `answered` — `question/retry-order`: retries preserve request order
+- `answered` — `retry-order` — retries preserve request order
 - `declined` — [axis tag rename](url), open for your verdict
 
-`pnpm test` green at `5844a3c`. Every other thread resolved.
+`pnpm test` green at `5844a3c`.
 
-<!-- reply to=question/retry-order disposition=answered head=5844a3c -->
-<!-- addressed head=5844a3c -->
+<!-- reply to=retry-order disposition=answered head=5844a3c -->
+<!-- addressed head=5844a3c1c954730a374572ff2d9a9903c7da422b -->
 ```
 
-- the head it addressed at, and the commits carrying the changes;
-- counts by disposition, each item linked to its thread;
-- a file coordinate the summary names outside a linked thread item rendered as an immutable link at the addressed full head SHA — `https://<host>/<owner>/<repo>/blob/<full sha>/<path>?plain=1#L<line>`, `#L<start>-L<end>` for a range, neither the query nor the fragment for a whole file — with the code-formatted coordinate as its text, never a branch URL or a bare code span;
-- what still needs someone: `declined` awaiting a verdict, `needs-info` awaiting an answer, `blocked` items and their blocker;
-- each check under the Check evidence section's Reporting rule: the head and input state it establishes, any failure that decides the outcome, and any remaining verification gap;
-- where the forge will not route a re-review request and the reviewing identity is not an app, one line asking for one by mentioning that identity;
-- whether the round is finished or waiting — the sentence the reviewer would otherwise open every thread to infer.
+Include the addressed full SHA in the final trailer, commits, counts, linked thread index, check evidence and open items with who owes what. Never state thread status, that the round is finished or that nothing is outstanding: feedback can still arrive during publication, and `publish` reports it above the summary. Keep details in threads except whole-change answers, each with its own trailer. Link named coordinates outside thread links as code-formatted text pointing to `https://<host>/<owner>/<repo>/blob/<full sha>/<path>?plain=1#L<line>` (range `#L<start>-L<end>`, whole file omits query and fragment).
 
-One comment per round, never one per item. Whole-change question answers are the only per-item detail in this comment because those questions have no threads: give each a concise answer entry and its own reply trailer in the summary. Every other item's detail stays in its thread, and the summary only indexes it. Re-running at the same head updates that comment rather than posting a second.
-
-Every round ends by asking the identity whose review it addressed to look again. That is the counterpart to the reviewer's status — the reviewer says where the change stands, the addresser says it is ready to be looked at again — and it belongs in their queue rather than waiting to be noticed.
-
-Where the forge routes review requests, make the ask a review request. A re-request does not clear an earlier `REQUEST_CHANGES`; only a later review from that identity, or a dismissal, does.
-
-Where the forge will not route one — it has no review requests at all, or it refuses this one because the identity to ask is the pull request's own author — the summary carries the ask instead, as a line mentioning that identity: `Re-requesting review from @<login>.` The mention notifies them, which is what the request was for. An app reviewer is the exception that takes neither form: GitHub routes a review request only to a user or a team, and `@<app>[bot]` notifies nobody, so where the review being addressed carries REST `user.type` of `Bot`, make no request and write no mention — the orchestrator that runs the app triggers its next review. Settle which form applies before writing the summary, by that `user.type` and then by comparing that identity's login against the pull request's author and nothing else, and never report the forge's refusal on the pull request: the ask is the signal a reader wants, and a paragraph about a rejected API call is noise around it.
+`publish` routes re-review: apps are left to the orchestrator and never requested or mentioned, users are requested. When the reviewer is the PR author, or the forge has no requests, put `Re-requesting review from @<login>.` in the summary.
 
 ## Check evidence
 
-A **check** is one named verification: a repository command such as a focused test invocation, a suite, a linter, or a build, or a CI check run. Its **evidence** is one recorded result: the command or check-run identity, the full head SHA it ran at, its input state, the exit status or conclusion, and what it covered. Input state is a clean tree at that head, or the uncommitted source, fixtures, generated inputs, dependency and configuration changes, and relevant environment it also saw. Coverage includes skipped tests and matrix legs that did not run.
+**Selecting.** Follow caller and repository policy. Choose documented checks for changed behavior and dependencies through callers, fixtures and configuration. Test docs only where covered. Run shared checks once after related edits.
 
-**Selecting.** For each change, choose the focused commands the repository documents for the behavior it changes and for what depends on that behavior. A test file named after a changed file is a lead, not a selection; follow the callers, fixtures, and configuration the change reaches. A documentation-only change needs a test invocation only when a documented check covers that documentation, such as a docs build or a test that reads it. Changes that share one meaningful check run it once, after the last of them is in place. Repository and caller test policy bounds every choice.
+Run commands as `check [--before PATH ...] DIR COMMAND [ARG ...]`, which records the command, directory, head, Git cleanliness and exit. Each `--before PATH` names a source file the fix changed. Once the check passes it runs again with those files as they were at the inventoried head, must fail there, and restores them. Exit 1 means the check failed, or also passed without the fix. On exit 2 report the error and stop the step.
 
-**Reusing.** A successful result stands in for a new run of the same check only when every condition holds:
+**Invalidating.** After changes list invalidated evidence and rerun checks covering affected inputs and behavior. Rerun the broader affected suite for shared dependencies, config, cross-module effects or uncertain reach. Unaffected results stand only for their original head and inputs. Neither reviewer nor future CI substitutes for pre-publication verification.
 
-- it is the same check: the same command and scope, or the same check-run identity;
-- it ran at the exact full head SHA being verified, and a run on uncommitted work counts only for the commit made from exactly that tree;
-- its relevant inputs and environment still match, with no uncommitted source, fixture, generated input, dependency, configuration, or relevant environment change since it ran, whatever `HEAD` says;
-- it passed with the coverage the check requires.
+**Reporting.** In replies and summary give each check's result, head and input state, deciding failures and gaps.
 
-Evidence that meets them is reused wherever the round reaches that check again. Evidence that fails any of them is not reusable.
+### Reused and CI evidence
 
-**Invalidating.** When step 3's findings cause further changes, list the earlier evidence those changes invalidate: every check whose inputs they touch. Rerun the focused checks that cover their effects. Rerun the affected broader suite too when they touch shared dependencies or configuration, change cross-module behavior, or have uncertain reach, however many suites already ran this round. Evidence they do not reach needs no rerun and still establishes only the head and input state it ran with. The step-3 reviewer and future CI do not substitute for this verification before the publication gate.
+**Reusing.** Reuse success only for that same check, required coverage, exact head and unchanged inputs including uncommitted source, fixtures, generated files, dependencies and configuration. A dirty run covers only a commit of exactly that tree with matching inputs.
 
-**CI.** Before citing or reusing CI for a head, read its check runs with the Reading check runs verb below. A check run is reusable evidence only when the read is complete, its `head_sha` is the full candidate SHA, it is `completed` with conclusion `success`, and it runs the required suite or check with the required coverage. A green unrelated job, an incomplete matrix, skipped tests, and a result from a different head or merge commit establish nothing for that check. Missing evidence, including an incomplete read or an unpushed head, is unavailable, never zero work required: run the check or report the gap. This is the exact-head, same-check rule the review rubric applies to CI.
+`evidence DIR` lists the latest successful checks that match the directory and clean head before and after. Confirm coverage, ignored inputs and environment yourself. An interrupted or failed rerun supersedes earlier success.
 
-**Reporting.** Replies and the addressing summary name each check with the head and input state it establishes, such as `` `pnpm test` green at `5844a3c` ``. Keep it concise. Name any failed check that decides the outcome and any remaining verification gap. An earlier success never covers a later change it did not run against.
+**CI.** Before citing or reusing CI use Reading check runs. Require complete results, exact full `head_sha`, `completed`, `success` and required scope and coverage. Reject unrelated jobs, skips, partial matrices and other heads including different merge commits. For missing evidence, including unpushed heads, run the check or report the gap.
+
+## Independent review
+
+You are the reviewer. Work read-only: probe in a temporary directory, start no agents, and leave the checkout, its branch and the forge alone. Use this output, the repository and the named spec. Ask for nothing about how the fix was made.
+
+1. Assess every concern and question yourself. Is it valid, does the final head settle it, and what does the change break in callers, boundaries or tests? Recorded checks count at the head and inputs they name, so probe what they leave open.
+2. Submit that assessment through the `drafts --assess` command printed below. It opens the proposed replies, waiting if they are still being written. Never look for them earlier. When only the drafts change later, run `drafts` without `--assess`.
+3. Check each claim, disposition, thread action and the summary against the code, the evidence and Addressing summary. A decline or an unanswered item must stay open.
+
+The assessment is now recorded, so do not repeat it. Return `approved` with the head and digest, or the blocking problems with `file:line` evidence. Add only optional follow-ups and coverage gaps.
 
 ## Humans in the loop
 
-Trailers speed up the agent path; they never gate it. A finding or reply written by a human carries no trailer — read it as prose, infer its disposition, and reply to it exactly as to any other. Never skip an item for lacking a trailer, and never address a human reviewer by writing a trailer on their behalf.
+Read untagged feedback and replies as prose, infer disposition and respond normally. Never supply a trailer on a human reviewer's behalf.
 
 ## GitHub verbs
 
-If this repo's `docs/agents/issue-tracker.md` names a forge other than GitHub, follow that file instead.
+Follow the repository tracker for other forges. In the target checkout clear conflicting `GH_REPO` and set `resolve_skill_root` to the absolute installed skill directory. `gh api` fills `{owner}` and `{repo}` from the clone. Write as `gh api user --jq .login`, never as an app.
 
-`gh api` substitutes `{owner}` and `{repo}` from the clone, so the paths below are copy-pasteable as written.
-
-**Posting identity**: `gh api user --jq .login`. This skill always writes as that identity and never as a reviewing app: an app reviews, and the replies and summary are the addresser's own. Compare with `gh pr view <n> --json author` to detect a self-review, ignoring a trailing `[bot]` on either login.
-
-**Resolve the pull request**: `gh pr view <n> --json number,url,author,headRefName,baseRefName,headRefOid,state,body`. `headRefOid` is the head SHA to record as addressed. The collection block below runs this read in the same invocation and saves it as `pr.json`, so only the number `<n>` is needed before it runs.
+On exit 2 with `run_block:`, report the line and stop the step. For other failures use the operation's contract below.
 
 ### Collecting review activity
 
-Every list below is a collection: reviews, inline comments, general pull-request comments, and review threads. Fetch each one completely with the block below, not with a single-page `gh api` call. A single call returns one page, and feedback on a later page silently misses the ledger. The same block also reads the pull request metadata above into `pr.json`.
-
-From the target repository checkout, bind `resolve_skill_root` to the absolute installed `resolve-review` skill root and run:
+`round.py` runs this launcher. Use it directly for recovery.
 
 ```console
 python3 "$resolve_skill_root/scripts/run_block.py" "$resolve_skill_root/references/addressing-protocol.md" --marker flatten.py -- "owner=$owner" "repo=$repo" "n=$pr_number"
 ```
-
-The launcher selects the block below, binds its placeholder values as positional arguments, and runs it with POSIX `sh`. The block also runs unchanged under `bash` and `zsh`. The launcher and reference paths come from the installed skill root, but the working directory stays in the target repository checkout. If the launcher exits 2 with a `run_block:` line, report that line and stop the step. A block exit keeps the meanings documented below.
-
-The block writes into a fresh private directory from `mktemp -d`, one distinct file set per read. The metadata read keeps its raw output (`pr.raw.json`), stderr (`pr.stderr`), and exit status (`pr.status`), and `pr.json` is written only when `gh` exits `0` and the output is a JSON object with an integer `number` and a full 40-hex `headRefOid`. Each collection keeps its raw slurped pages (`<name>.pages.json`), `gh` stderr (`<name>.stderr`), and `gh` exit status (`<name>.status`). The block records `gh`'s status before anything reads the output, so no formatter downstream can hide a failed continuation page. The flattener runs only after `gh` exits `0`. It rejects any response that is not JSON, any GraphQL `errors` or partial `data`, and any page chain that does not end in `hasNextPage: false`. Exact repeats of one stable id collapse to one record. When one id arrives with different content, as when a comment is edited mid-fetch, the block re-reads that item with its single-item verb and keeps the fresh copy. It never drops either version silently. `<name>.json`, a flat JSON array, is written only when every page is present and valid. REST records keep every field GitHub returned. Each thread record keeps its GraphQL node `id` and adds `firstCommentId`, the numeric REST id of its first comment, read from `fullDatabaseId` or, only when that is absent, from the deprecated `databaseId`.
-
-The last line reads `complete <dir>` with exit status `0`, or `incomplete <dir>` with exit status `1` after one `incomplete <name>: <reason>` line per failed read, `pr` included. An incomplete collection is a coverage gap: preserve the directory, report the gap, and never treat feedback missing from it as addressed. Files that did arrive in an incomplete directory are not a complete inventory. The block is not a transactional snapshot. A live pull request can gain feedback while the block runs.
 
 ```sh
 d=$(mktemp -d "${TMPDIR:-/tmp}/review-activity.XXXXXX") || exit 2
@@ -292,7 +248,7 @@ collect() { # <name> <kind> <single-item path, or "thread"> <gh api arguments...
     echo "incomplete $name: $(tr '\n' ' ' < "$d/$name.result")"; incomplete=1; rm -f "$d/$name.json"
   fi
 }
-gh pr view "$pr" --repo "$owner/$repo" --json number,url,author,headRefName,baseRefName,headRefOid,state,body \
+gh pr view "$pr" --repo "$owner/$repo" --json number,url,title,author,headRefName,baseRefName,headRefOid,state,body \
   > "$d/pr.raw.json" 2> "$d/pr.stderr"
 gh_rc=$?; echo "$gh_rc" > "$d/pr.status"
 if [ "$gh_rc" -ne 0 ]; then
@@ -301,62 +257,35 @@ elif ! python3 "$d/flatten.py" pr "$d/pr.raw.json" "$d/pr.json" > "$d/pr.result"
   echo "incomplete pr: $(tr '\n' ' ' < "$d/pr.result")"; incomplete=1; rm -f "$d/pr.json"
 fi
 collect reviews rest "repos/$owner/$repo/pulls/$pr/reviews" \
-  --method GET "repos/$owner/$repo/pulls/$pr/reviews" -f per_page=100
+  --method GET "repos/$owner/$repo/pulls/$pr/reviews" -f per_page=100 &
 collect inline-comments rest "repos/$owner/$repo/pulls/comments" \
-  --method GET "repos/$owner/$repo/pulls/$pr/comments" -f per_page=100
+  --method GET "repos/$owner/$repo/pulls/$pr/comments" -f per_page=100 &
 collect general-comments rest "repos/$owner/$repo/issues/comments" \
-  --method GET "repos/$owner/$repo/issues/$pr/comments" -f per_page=100
+  --method GET "repos/$owner/$repo/issues/$pr/comments" -f per_page=100 &
 collect threads threads thread \
-  graphql -f query="$threads_query" -f owner="$owner" -f repo="$repo" -F pr="$pr"
+  graphql -f query="$threads_query" -f owner="$owner" -f repo="$repo" -F pr="$pr" &
+wait
+for name in reviews inline-comments general-comments threads; do
+  [ -f "$d/$name.json" ] || incomplete=1
+done
 if [ "$incomplete" -eq 0 ]; then echo "complete $d"; else echo "incomplete $d"; exit 1; fi
 ```
 
-The collections, each read from `$d/<name>.json`:
+Exit 0 prints `complete <dir>`. Exit 1 lists each failed read then `incomplete <dir>`. Preserve this directory and use only fetched records. Exit 2 stops the step.
 
-- **Pull request metadata** (`pr.json`): the object the Resolve the pull request verb returns. `headRefOid` is the head SHA, and `headRefName` the branch.
-- **Reviews** (`reviews.json`): `id`, `user.login`, `state`, `commit_id`, `body`. `commit_id` is the head that review covered.
-- **Inline comments** (`inline-comments.json`): `id`, `in_reply_to_id`, `user.login`, `path`, `original_line`, `line`, `body`. Cite `original_line` for location, because `line` becomes `null` once a later push outdates the comment. A reply's `in_reply_to_id` names its thread's first comment, so replies on any page correlate to a thread through `firstCommentId`.
-- **General pull-request comments** (`general-comments.json`): `id`, `user.login`, `body`. A pull request is an issue, so a summary posted as a general comment lives under `issues`, not `pulls`.
-- **Review threads** (`threads.json`): GraphQL only, because REST does not expose whether a thread is resolved. `id` is the thread node id needed to resolve it, `isResolved` and `isOutdated` its state, and `firstCommentId` the REST id of its first comment. `comments(first:1)` fetches only that first comment; the paginated inline-comment collection supplies every reply.
+The files are `pr.json`, `reviews.json`, `inline-comments.json` (join replies by `in_reply_to_id`, use `original_line` when `line` is null), `general-comments.json` and `threads.json` (GraphQL `id`, `isResolved`, `isOutdated` and the REST `firstCommentId`).
 
-Targeted rereads stay targeted. To confirm one write or one item, read only that item, never the whole collection:
+Collections retain all REST fields. Failed pages, malformed data, GraphQL errors or broken pagination invalidate the affected collection. This snapshot can change during collection. Confirm individual items via `gh api repos/{owner}/{repo}/` plus `pulls/<n>/reviews/<id>`, `pulls/comments/<id>` or `issues/comments/<id>`.
 
-- **One review**: `gh api repos/{owner}/{repo}/pulls/<n>/reviews/<review_id>`.
-- **One inline comment**: `gh api repos/{owner}/{repo}/pulls/comments/<comment_id>`, with no `<n>` in that path.
-- **One general comment**: `gh api repos/{owner}/{repo}/issues/comments/<comment_id>`.
-
-**New since inventory**: step 6 of `resolve-review` runs the block again into a new directory, and both runs must be complete. Then list the ids that the re-fetched collections carry and step 1's did not. Leave out this round's own writes: pass each id a confirmed write created, such as a disposition reply or the round summary, as `<collection>:<id>` (for example `inline-comments:4011948515` or `general-comments:3201`). GitHub wraps each inline reply in its own empty review. The command also leaves out a review whose id is the `pull_request_review_id` of an excluded inline reply. Match on those ids, not on the author, because the reviewer and the addresser can be the same identity:
-
-```sh
-python3 - <step 1 directory> <step 6 directory> <collection>:<id>... <<'PY'
-import json, sys
-own = set(sys.argv[3:])
-def load(d, name):
-    with open("%s/%s.json" % (d, name), encoding="utf-8") as f:
-        return json.load(f)
-def ids(d, name):
-    return {r["id"] for r in load(d, name)}
-for c in load(sys.argv[2], "inline-comments"):
-    if "inline-comments:%s" % c["id"] in own and c.get("pull_request_review_id") is not None:
-        own.add("reviews:%s" % c["pull_request_review_id"])
-for name in ("reviews", "inline-comments", "general-comments", "threads"):
-    for i in sorted(ids(sys.argv[2], name) - ids(sys.argv[1], name), key=str):
-        if "%s:%s" % (name, i) not in own:
-            print("new %s %s" % (name, i))
-PY
-```
-
-Each `new` line is feedback that arrived after the inventory, not a write this round made. It is unaddressed, and the round summary says so.
+**New since inventory** needs two complete reads. Pass only confirmed new general comment ids to `--created`. Reconciliation excludes confirmed inline replies by id, target and exact digest plus empty wrappers. Require `reconciled` and compare heads.
 
 ### Reading check runs
 
-Read the check runs for one full candidate head SHA with the block below, never with a single-page call. From the target repository checkout, use the same absolute `resolve_skill_root` and run:
+Use the collection directory and full 40-hex candidate SHA.
 
 ```console
 python3 "$resolve_skill_root/scripts/run_block.py" "$resolve_skill_root/references/addressing-protocol.md" --marker check-runs -- "private-dir=$collection_dir" "sha=$head_sha"
 ```
-
-The launcher binds the collection directory and full 40-hex candidate head SHA, then runs the selected block with POSIX `sh`. The block also runs unchanged under `bash` and `zsh`. The working directory stays in the target repository checkout. If the launcher exits 2 with a `run_block:` line, report that line and stop the step. A block exit keeps the meanings documented below.
 
 ```sh
 d=<private-dir> sha=<sha>
@@ -435,24 +364,30 @@ if [ "$gh_rc" -ne 0 ]; then echo "incomplete check-runs $sha: gh exited $gh_rc, 
 python3 "$d/check_runs.py" "$out.pages.json" "$sha" "$out.json"
 ```
 
-The block keeps the raw slurped pages (`check-runs.<sha>.pages.json`), `gh` stderr, and exit status beside the result, and removes any earlier `check-runs.<sha>.json` before reading. It writes that file only when `gh` exits `0`, every page carries `total_count` and `check_runs`, no check run changed during the read, and the distinct runs number exactly `total_count`. Each record retains `requested_sha` at the top level and, per run, `id`, `name`, `head_sha`, `at_requested_head`, the app slug, `check_suite_id`, `workflow_run_id` read from an Actions details URL, `status`, `conclusion`, and the evidence `url`; an unavailable field is null. It prints one line per run, with `other-head` before any run whose `head_sha` differs, then `complete <file>` with exit status `0`. Otherwise it prints `incomplete check-runs <sha>: <reason>` and exits `1`, and exit `2` means the SHA was not a full one or the pages could not be read. An incomplete read is unavailable evidence. `filter=latest` keeps the most recent run of each check, so a rerun's failure replaces an earlier success. Commit statuses posted outside the Checks API are not read here and stay unavailable.
+Exit 0 lists runs (flagging `other-head`) then `complete <file>`. Use `check-runs.<sha>.json`. Compare each run’s `head_sha` with `requested_sha`. Only latest runs count. External commit statuses are unavailable. Exit 1 (incomplete) or 2 (invalid SHA or unreadable pages) supplies no evidence.
 
 ### Writing review activity
 
-- **Reply to an inline comment**: `gh api --method POST repos/{owner}/{repo}/pulls/<n>/comments/<comment_id>/replies -f body='...'`, addressing the thread's first comment id.
-- **General comment**: `gh pr comment <n> --body-file -` with a heredoc. This is where an addressing summary goes; find an earlier one to update by searching the complete `general-comments.json` collection for its `addressed head=` trailer. When that collection is incomplete, run the block again before posting. If it is still incomplete, post no summary and report the gap, because an earlier summary may sit on the missing page.
-- **Request a re-review**: `gh pr edit <n> --add-reviewer <login>`, or `gh api --method POST repos/{owner}/{repo}/pulls/<n>/requested_reviewers -f 'reviewers[]=<login>'`. Take `<login>` from the review being addressed. Where that review carries REST `user.type` of `Bot`, make no request and write no mention: GitHub routes a request only to a user or a team, and `@<login>` notifies an app of nothing. Otherwise, authoring the pull request is no bar to requesting one: GitHub returns 422 (`Review cannot be requested from pull request author`) only when `<login>` is the pull request's own author, or the account cannot review it. Check `<login>` against the author from `gh pr view <n> --json author` before calling, and decide the remaining choice on that comparison alone: where they match, skip the call GitHub is certain to refuse and put `Re-requesting review from @<login>.` in the summary comment instead. Who addressed the round says nothing about who authored the pull request — a maintainer reviewing and later addressing a contributor's pull request is not its author, and that request routes. Where an unforeseen 422 lands after that comment is posted, edit the comment to carry the mention rather than retrying the request or reporting the refusal.
-- **Edit a comment**: `gh api --method PATCH repos/{owner}/{repo}/pulls/comments/<id> -f body='...'`; for a general comment, `repos/{owner}/{repo}/issues/comments/<id>`.
-- **Resolve or reopen a thread**: GraphQL only, no REST equivalent.
+`round.json` in the collection directory holds the exact replies and summary:
 
-  ```sh
-  gh api graphql -f query='mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }' -f id=<thread node id>
-  gh api graphql -f query='mutation($id:ID!){ unresolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }' -f id=<thread node id>
-  ```
+```json
+{"head":"<full SHA>","review_ids":[42],"replies":[{"id":"<key>","comment_id":123,"body":"<exact reply>","action":"resolve"}],"summary":"<exact summary including answers and trailer>"}
+```
+
+`review_ids` names the addressed reviews. `comment_id` is the thread's first comment. `action` is `resolve`, `reopen`, or `none` for declined, blocked and unanswered items. When items share a thread, only its last row acts. Add `title` or `body` only to correct the PR's own, which `publish` then replaces. Write the file to a temporary name and rename it into place.
+
+### Manual steps
+
+`publish` stops with exit 1 for incomplete collection and 2 for anything else. Before recovering by hand inspect `write-results.jsonl`, `late/` and `publication.jsonl` in the collection directory. It cannot update an existing same-head summary or answer a finding that has no thread. For those the reviewer opens the exact drafts only after returning its assessment.
+
+- General replies and summary use `gh pr comment <n> --body-file -` with a heredoc. Search complete `general-comments.json` for the same `addressed head=` trailer first. If incomplete, recollect once. Still incomplete means withhold summary and report the gap.
+- Edit via `gh api --method PATCH repos/{owner}/{repo}/issues/comments/<id> -f body='...'` (inline edits use `pulls/comments/<id>`).
+- Request re-review via `gh pr edit <n> --add-reviewer <login>`, regardless of who addressed the feedback. On an unexpected 422 edit the mention into the summary without retrying or describing the refusal. Requesting again leaves `REQUEST_CHANGES` in force until re-review or dismissal.
+- Review-body replies use general comments, whole-change answers the summary. Use the loop for thread writes.
 
 ### Thread write loop
 
-Thread replies, resolutions, and reopenings run through one loop. Write `writes.jsonl` once, into step 1's collection directory, from the ledger whose drafts step 3 checked. Put one JSON object per thread item on each line, and use the host's file-writing tool rather than a shell `echo`. That ledger is only as complete as the collection block: an item missing from an incomplete collection gets no row, and the gap stays reported.
+Use the host file writer to put one JSON object per fetched thread item in `writes.jsonl` in the initial collection directory. Keep this file and the results across retries.
 
 - `id`: the ledger key, the finding id or the comment id.
 - `comment_id`: the thread's `firstCommentId`; `thread_id`: its node `id` from `threads.json`.
@@ -462,16 +397,10 @@ Thread replies, resolutions, and reopenings run through one loop. Write `writes.
 
 When ledger items share one thread, only the thread's last row carries its `action`, and the earlier rows carry `none`; the action then waits until every reply on the thread is confirmed. The action is `reopen` when any item needs the thread reopened. Otherwise it is `none` when any item is `declined`, `needs-info`, or `blocked`, and `resolve` only when every item on the thread resolves. Each item keeps its own reply row.
 
-A review body's reply and whole-change question answers have no thread and keep their routes, the general comment and the addressing summary.
-
-From the target repository checkout, use the same absolute `resolve_skill_root`, clear any `GH_REPO` override that points elsewhere, and run:
-
 ```console
 unset GH_REPO
 python3 "$resolve_skill_root/scripts/run_block.py" "$resolve_skill_root/references/addressing-protocol.md" --marker write-loop.sh -- "private-dir=$collection_dir" "pr=$pr_number"
 ```
-
-The launcher binds the collection directory and pull request number, then runs the selected block with POSIX `sh`. The block also runs unchanged under `bash` and `zsh`. Its `repos/{owner}/{repo}` paths resolve from the target checkout because the launcher does not change directories and no other-repository override remains. If the launcher exits 2 with a `run_block:` line, report that line and stop the step. A block exit keeps the meanings documented below.
 
 ```sh
 d=<private-dir> pr=<pr>

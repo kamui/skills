@@ -215,7 +215,7 @@ class CheckRuns(unittest.TestCase):
         for shared in ("**Implemented** in `9f1e0aa` — extracted `assertOrderShape`; both call sites use it. "
                        "`pnpm test` green at `9f1e0aa`.",
                        "| `implemented` | change made | what changed, the check and the head it passed at, the commit |",
-                       "`pnpm test` green at `5844a3c`. Every other thread resolved."):
+                       "`pnpm test` green at `5844a3c`."):
             self.assertIn(shared, protocol)
 
 
