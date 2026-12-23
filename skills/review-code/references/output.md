@@ -4,7 +4,7 @@ Read when your judgments are settled. You write one input file of judgments and 
 
 ## What you author
 
-`python3 scripts/render_review.py --example <pull-request, range, or worktree>` prints the input with every key for that target, then every allowed value, so there is nothing to look up in the script's source. Write every key, empty lists included, because nothing judged is defaulted. Leave out what the example leaves out: the finalizer derives run identity, paths, the spent allowance, and lineage, and refuses a copy that disagrees.
+`python3 scripts/render_review.py --example <pull-request, range, or worktree>` prints the input with every key for that target, then every allowed value, so there is nothing to look up in the script's source. Write every key, empty lists included, because nothing judged is defaulted. Leave out what the example leaves out: the finalizer derives run identity, paths, and lineage, and refuses a copy that disagrees.
 
 **Findings.** One defect each, under a short imperative title. `trigger`, `impact`, and `change` are separate sentences that read together as one paragraph a person could act on with nothing else open. Name the rule or requirement in `source` when one decides it. Say enough to prevent a wrong fix and stop there. A suggested replacement must fix the whole defect.
 
@@ -18,7 +18,7 @@ Read when your judgments are settled. You write one input file of judgments and 
 
 ## Identity
 
-`workflow=v5b-38` versions review behavior for the duplicate-review shortcut. Raise it in `render_review.py` and here whenever admission, verification, rendering, or prior-state rules change. List caller-supplied issues and specs in `run.specs`. The finalizer derives the rest of the run trailer.
+List caller-supplied issues and specs in `run.specs`. The finalizer derives the rest of the run trailer.
 
 ## Finalize
 

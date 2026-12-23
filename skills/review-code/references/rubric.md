@@ -22,7 +22,7 @@ State the consequence, not only what the code now does: who gets which wrong res
 
 A code defect belongs to this change when the change introduces, worsens, or exposes it. A defect that predates the change is also a finding when it sits in code the change touches or in a place that must follow the rule it sets: say that it predates the change. Any other older defect is outside it. Compare base and head guarantees, including guarantees removed from unchanged callers. An explicit requirement makes its outcome this change's responsibility even when the omission predates the diff. Agent-facing instructions can be defective when their contradiction has a concrete execution or reader consequence.
 
-Preferences, speculative harm, and tool-enforced trivia do not qualify. An actual defect remains one even if another tool should catch it. Intent can justify a deliberate change, subject to released compatibility. Approval settles only what it addressed; deferred decisions follow `targets.md`'s Recorded deferrals.
+Preferences, speculative harm, and tool-enforced trivia do not qualify. An actual defect remains one even if another tool should catch it. Intent can justify a deliberate change, subject to released compatibility. Approval settles only what it addressed.
 
 ## Requirements ledger
 
@@ -31,8 +31,6 @@ Derive checkable outcomes from supplied issues/specs and then the PR title/body 
 Each row records the outcome, source coordinate, class (`acceptance requirement` or `supporting assertion`), disposition (`met`, `partial`, or `not-verifiable`), and decisive evidence. Use stable coordinates such as `issue-123/acceptance-criterion-2`, `spec-<identity>/<section>`, `pr-title`, `pr-body/"<quoted phrase>"`, or `commit-<sha7>/"<quoted phrase>"`.
 
 Judge outcomes, allowing any implementation that satisfies them. An unmet acceptance requirement can be a `kind=requirement` finding. A contradicted supporting assertion needs an independently qualifying defect. Read supplied measurements before judging them; an unsettled explicit performance threshold is a question, while an unverified adjective is not.
-
-When conformance to a versioned artifact is required, derive obligations from that pinned artifact or its version delta. Record each required public addition, removal, rename, or signature/field change at `artifact-<identity>@<version or range>/<path>:<name>`. Honor documented exceptions. Check the consuming definitions and exports, including aliases and conditional implementations; search misses alone do not prove omissions. A demonstrated mismatch is `partial` and a requirement candidate. An unavailable artifact creates a coverage gap; invent no obligations from the submitted diff.
 
 ## Released compatibility
 

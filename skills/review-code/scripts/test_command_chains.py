@@ -48,7 +48,7 @@ import test_render_composition as fixtures
 
 SCRIPTS = Path(__file__).resolve().parent
 SKILL = SCRIPTS.parent
-TARGET = SKILL / "references" / "targets.md"
+TARGET = SKILL / "references" / "pull-request.md"
 PUBLICATION = SKILL.parent / "review-code-publish" / "references" / "publication.md"
 SHELLS = [shell for shell in ("sh", "bash", "zsh", "dash") if shutil.which(shell)]
 
@@ -150,8 +150,7 @@ class Chains(unittest.TestCase):
     def record(self, head):
         return {"repository": str(self.repo), "requirements": [],
                 "files": [{"path": p, "state": "reviewed"} for p in ("src/payments.ts", "src/retry-policy.ts", "src/queue.ts")],
-                "check_evidence": [], "verification": {"tasks": [], "batches": [], "outstanding": []},
-                "routed": {"unresolved": ["queue/retry-order"], "disputed": [], "unrecoverable_inputs": []}}
+                "check_evidence": [], "verification": {"tasks": [], "outstanding": []}}
 
     def compositions(self, base, head):
         """A range and a pull-request composition, each with the private accounting finalization requires; the run
@@ -271,7 +270,6 @@ class Chains(unittest.TestCase):
                 value["prior_items"] = [item]
             if prior is not None and item is not still_open:
                 value["questions"] = []
-                value["record"]["routed"]["unresolved"] = []
                 value["summary"]["status"] = "Approved"
             (private / "composition.json").write_text(json.dumps(value), encoding="utf-8")
             extra = f"--prior-record {shlex.quote(str(records[prior]))}" if prior else ""
@@ -282,7 +280,7 @@ class Chains(unittest.TestCase):
         finalize("r1", first)
         finalize("r2", second, "r1", still_open)
         finalize("sibling", second, "r1", answered)
-        # R3 continues R2 at an unchanged head: an answer, with no code change, is what settles the routed question.
+        # R3 continues R2 at an unchanged head: an answer, with no code change, is what settles the question.
         finalize("r3", second, "r2", answered)
 
         def run_check(head, record, *accepted):

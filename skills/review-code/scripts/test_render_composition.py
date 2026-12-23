@@ -13,12 +13,9 @@ are exercised through the CLI by test_render_review.py.
 """
 from __future__ import annotations
 
-import atexit
 import copy
-import hashlib
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -250,74 +247,24 @@ def local_targets() -> None:
     print("ok local targets: identity, source kinds, code spans, and unchanged pull-request fixture")
 
 
-# Verifier artifacts the record's tasks name; the composer reads each batch's accounting report.
-ARTIFACTS = tempfile.mkdtemp(prefix="compose-review-test-")
-atexit.register(shutil.rmtree, ARTIFACTS, True)
+def candidate_task(identity: str = "payments/retry-idempotency", trigger: str = "must-fix", ruling: str = "demonstrated") -> dict:
+    return {"id": identity, "type": "candidate", "trigger": trigger, "ruling": ruling,
+            "evidence": "`node probe.js` at the head sent two charges."}
 
 
-def batch_paths(name: str, phase: str | None = None) -> dict:
-    return {"name": name, "phase": phase or name, "bundle": f"{ARTIFACTS}/{name}", "raw_return": f"{ARTIFACTS}/{name}/raw-return.json",
-            "accounting": f"{ARTIFACTS}/{name}/accounting.json", "operation": "Agent run_in_background=false"}
-
-
-def write_accounting(path: str, tasks: list) -> None:
-    """An accounting report, in the shape account_verifier_return.py writes, that establishes each task's ruling."""
-    report = {"format": "verifier-accounting/3", "accounted": {"candidates": [], "premises": []},
-              "withheld": {"candidates": [], "premises": []}, "return": {"candidates": [], "premises": []}}
-    for task in tasks:
-        role = "candidates" if task["type"] == "candidate" else "premises"
-        if task["ruling"] == "withheld":
-            report["withheld"][role].append(task["id"])
-            continue
-        report["accounted"][role].append(task["id"])
-        if role == "premises":
-            record = {"id": task["id"], "ruling": task["ruling"]}
-        elif task["ruling"] == "confirmed":
-            record = {"id": task["id"], "verdict": "confirmed", "basis": "decisive"}
-        else:
-            record = {"id": task["id"], "verdict": "refuted", "basis": "unresolved" if task["ruling"] == "unresolved" else "contradicted"}
-        report["return"][role].append(record)
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(report), encoding="utf-8")
-
-
-def write_bundle(batch: dict, tasks: list) -> None:
-    """A bundle manifest and the accounting report reconciled against it, as the helper scripts write them."""
-    write_accounting(batch["accounting"], tasks)
-    manifest = json.dumps({"format": "verifier-manifest/3", "bundle_id": f"bundle-{batch['name']}",
-                           "batch": {"id": batch["name"], "phase": batch["phase"]}}).encode("utf-8")
-    Path(batch["bundle"]).mkdir(parents=True, exist_ok=True)
-    (Path(batch["bundle"]) / "manifest.json").write_bytes(manifest)
-    report = json.loads(Path(batch["accounting"]).read_text(encoding="utf-8"))
-    report.update(bundle_id=f"bundle-{batch['name']}", manifest_sha256=hashlib.sha256(manifest).hexdigest())
-    Path(batch["accounting"]).write_text(json.dumps(report), encoding="utf-8")
-
-
-def candidate_task(identity: str = "payments/retry-idempotency", trigger: str = "must-fix", batch: str | None = "initial",
-                   ruling: str = "confirmed") -> dict:
-    return {"id": identity, "type": "candidate", "trigger": trigger, "batch": batch, "ruling": ruling}
-
-
-def premise_task(identity: str = "premise-1", ruling: str = "holds", batch: str | None = "initial", **extra) -> dict:
+def premise_task(identity: str = "premise-1", ruling: str = "holds") -> dict:
     return {"id": identity, "type": "safety-premise", "area": "data-integrity",
             "premise": "The charge lookup always succeeds before `submitCharge()` records the charge.",
-            "evidence": "src/charges.ts:31", "batch": batch, "ruling": ruling, **extra}
+            "evidence": "src/charges.ts:31", "ruling": ruling}
 
 
 def pending_work(identity: str, settled_by: str) -> dict:
     """An unfinished required verification item; its claim reads as the published review states it."""
-    return {"id": identity, "claim": f"The verifier has not ruled on `{identity}`.", "settled_by": settled_by}
+    return {"id": identity, "claim": f"Nothing has settled `{identity}`.", "settled_by": settled_by}
 
 
-def verification(tasks: list, batches: list, initial: bool | None = None, follow_up: bool | None = None,
-                 outstanding: list | None = None) -> dict:
-    phases = {b["phase"] for b in batches}
-    for batch in batches:
-        write_bundle(batch, [t for t in tasks if t.get("batch") == batch["name"]])
-    return {"tasks": tasks, "batches": batches,
-            "allowance": {"initial_spent": bool(phases) if initial is None else initial,
-                          "follow_up_spent": "follow-up" in phases if follow_up is None else follow_up},
-            "outstanding": outstanding or []}
+def verification(tasks: list, outstanding: list | None = None) -> dict:
+    return {"tasks": tasks, "outstanding": outstanding or []}
 
 
 def gate_composition() -> dict:
@@ -340,8 +287,7 @@ def gate_composition() -> dict:
             {"check": "python3 scripts/test_queue.py", "head": PRIOR, "outcome": "historical", "reason": "the delta reaches none of its inputs"},
             {"check": "python3 scripts/test_payments.py", "head": HEAD, "outcome": "reviewer-executed", "reason": "the fixture changed since the supplied run"},
         ],
-        "verification": verification([candidate_task()], [batch_paths("initial")]),
-        "routed": {"unresolved": [], "disputed": [], "unrecoverable_inputs": []},
+        "verification": verification([candidate_task()]),
     }
     return value
 
@@ -398,40 +344,31 @@ def record_accounting() -> None:
         ("check-evidence", mutate(**{"record.check_evidence.1.head": HEAD})),
         ("check-evidence", mutate(**{"record.check_evidence.0.head": PRIOR})),
         ("schema", mutate(**{"record.check_evidence.2.reason": None})),
-        ("verification", mutate(**{"record.verification.allowance.follow_up_spent": True})),
-        ("verification", mutate(**{"record.verification.allowance.initial_spent": False})),
-        ("verification", mutate(**{"record.verification.batches": [batch_paths("a", "initial"), batch_paths("b", "follow-up"), batch_paths("c", "follow-up")]})),
-        ("verification", mutate(**{"record.verification.batches": [], "record.verification.allowance.initial_spent": False})),
         ("verification", mutate(**{"record.verification.tasks.0.ruling": "refuted"})),
         ("verification", mutate(**{"record.verification.tasks.0.trigger": "optional"})),
         ("verification", mutate(**{"record.verification.tasks": []})),
-        ("verification", mutate(**{"record.verification.tasks.0.batch": "follow-up"})),
+        ("verification", mutate(**{"record.verification.tasks.0.ruling": "confirmed"})),
         ("stable-id", mutate(**{"record.verification.tasks": [candidate_task(), candidate_task()]})),
-        ("coverage-gaps", mutate(**{"record.verification.outstanding": [pending_work("premise-2", "follow-up spent")]})),
+        ("coverage-gaps", mutate(**{"record.verification.outstanding": [pending_work("premise-2", "a run at the head")]})),
         ("coverage-gaps", mutate(**{"record.files.0.state": "unreviewed"})),
         ("coverage-gaps", mutate(**{"run.files": "incomplete", "run.coverage": "incomplete", "summary.status": "Changes Requested",
                                     "summary.coverage_gaps": ["a file gap"]})),
         ("coverage-gaps", mutate(**{"run.verification": "incomplete", "run.coverage": "incomplete"})),
         ("coverage-gaps", mutate(**{"run.verification": "incomplete"})),
         ("coverage-gaps", mutate(**{"run.files": "incomplete", "record.files.0.state": "unreviewed"})),
-        ("schema", mutate(**{"record.verification.outstanding": ["premise-2: follow-up spent"], "run.verification": "incomplete",
+        ("schema", mutate(**{"record.verification.outstanding": ["premise-2: no run at the head"], "run.verification": "incomplete",
                              "run.coverage": "incomplete"})),
         ("schema", mutate(**{"record.verification.outstanding": [{"id": "premise-2", "claim": "c"}], "run.verification": "incomplete",
                              "run.coverage": "incomplete"})),
         ("file-accounting", mutate(**{"record.files.1.path": "src/payments.ts"})),
         ("schema", mutate(**{"record.files.3.reason": None})),
         ("requirements", mutate(**{"record.requirements.0.class": "wish"})),
-        ("stable-id", mutate(**{"record.routed.unresolved": ["payments/unknown"]})),
-        ("coverage-gaps", mutate(**{"record.routed.unrecoverable_inputs": ["the spec's benchmark artifact"]})),
+        ("requirements", mutate(**{"record.requirements.0.class": "artifact"})),
         ("record-paths", mutate(**{"record.paths.store": "relative/store.json"})),
         ("schema", mutate(**{"record.verification": None})),
-        ("schema", mutate(**{"record.verification.allowance": None})),
     ]
     for rule, bad in contradictions:
         refused(bad, rule, f"record rejects {rule}")
-    for shape in (["initial"], {"name": "initial"}):
-        refused(mutate(**{"record.verification.tasks.0.batch": shape}), "schema", f"a task whose `batch` is a {type(shape).__name__}",
-                needle="`batch` must be a batch name or null")
     # Every target kind shares the record shape; the record names the skill root its readers run scripts from.
     gate(mutate(**{"run.target_kind": "worktree", "run.tree": "e" * 40, "run.target": None}), "worktree record")
     gate(mutate(**{"run.prior_head": PRIOR}), "delta review record")
@@ -441,109 +378,52 @@ def record_accounting() -> None:
     refused(mutate(**{"record.check_evidence": [dict(pending, head=PRIOR)]}), "check-evidence", "pending CI job at another head")
     refused(mutate(**{"record.check_evidence": [{k: v for k, v in pending.items() if k != "reason"}]}), "schema", "pending CI job without a reason")
     refused(mutate(**{"record.paths.skill_root": None}), "record-paths", "record requires skill_root", needle="`skill_root`")
-    refused(mutate(**{"record.verification.allowance.carried_from": "/tmp/x/record.json"}), "verification", "retired carried_from",
-            needle="retired")
-    refused(mutate(**{"record.verification.tasks.0.batch": "carried:/tmp/x/record.json#initial"}),
-            "verification", "retired carried batch reference", needle="retired")
-    print("ok record: contradictions refused by rule; retired carried references named")
+    print("ok record: contradictions refused by rule")
 
-    # Outcomes. Blocking with a confirmed candidate is the fixture above.
-    def outcome(status: str, tasks: list, batches: list, findings: list | None = None, questions: list | None = None, **extra) -> dict:
+    # Outcomes. Blocking with a demonstrated candidate is the fixture above.
+    def outcome(status: str, tasks: list, findings: list | None = None, questions: list | None = None, **extra) -> dict:
         value = mutate(**{"findings": findings or [], "questions": questions or [], "observations": [], "summary.status": status})
-        value["record"]["verification"] = verification(tasks, batches, **extra)
+        value["record"]["verification"] = verification(tasks, **extra)
         if value["record"]["verification"]["outstanding"]:
             value["run"].update(verification="incomplete", coverage="incomplete")
         return value
 
-    # No blocker and no high-risk area: no task, no batch, nothing spent.
-    record, _ = gate(outcome("Approved", [], []), "clean outcome with no verification")
+    # No blocker and no high-risk area: no task.
+    record, _ = gate(outcome("Approved", []), "clean outcome with no verification")
     assert record["status"] == "Approved" and record["summary"]["body"].startswith("**Approved (advisory)** — no findings.")
-    assert record["record"]["verification"]["allowance"] == {"initial_spent": False, "follow_up_spent": False}
-    # A blocker publishes on the reviewer's own recorded proof, and a premise the reviewer settled needs no batch.
-    proven = {**candidate_task(ruling="demonstrated"), "evidence": "`node probe.js` at the head sent two charges."}
-    del proven["batch"]
-    record, _ = gate(outcome("Changes Requested", [proven, premise_task(batch=None)], [], findings=copy.deepcopy(composition["findings"])),
-                     "must-fix demonstrated with no verifier batch")
-    assert record["record"]["verification"]["allowance"] == {"initial_spent": False, "follow_up_spent": False}
+    # A blocker publishes only on the reviewer's own recorded proof.
+    blockers = composition["findings"]
+    gate(outcome("Changes Requested", [candidate_task(), premise_task()], findings=copy.deepcopy(blockers)), "must-fix demonstrated")
     for name, change, rule, needle in (
         ("without evidence", {"evidence": None}, "schema", "`evidence` is required"),
-        ("naming a batch", {"batch": "initial"}, "verification", "reviewer's own proof"),
-        ("carried from a prior record", {"confirmed_in": "/tmp/x/record.json"}, "verification", "reviewer's own proof"),
-        ("under an optional trigger", {"trigger": "optional"}, "verification", "a claim with neither stays unpublished"),
+        ("under an optional trigger", {"trigger": "optional"}, "verification", "a claim without that proof stays unpublished"),
+        ("with a verifier's ruling", {"ruling": "confirmed"}, "verification", "`ruling` must be one of ['demonstrated', 'refuted']"),
+        ("the reviewer refuted", {"ruling": "refuted"}, "verification", "is refuted, but this record renders that finding"),
     ):
-        refused(outcome("Changes Requested", [{**proven, **change}], [batch_paths("initial")] if "batch" in change else [],
-                        findings=copy.deepcopy(composition["findings"])), rule, f"demonstrated finding {name}", needle=needle)
-    refused(outcome("Changes Requested", [candidate_task(batch=None)], [], findings=copy.deepcopy(composition["findings"])),
-            "verification", "a verifier's confirmation with no batch", needle="names batch null")
-    broken = premise_task(ruling="fails", batch=None, reopened_as="payments/retry-idempotency")
-    for name, value in (("beside its finding", outcome("Changes Requested", [proven, broken], [], findings=copy.deepcopy(composition["findings"]))),
-                        ("alone", outcome("Approved", [broken], []))):
+        refused(outcome("Changes Requested", [{**candidate_task(), **change}], findings=copy.deepcopy(blockers)), rule,
+                f"finding {name}", needle=needle)
+    refused(outcome("Approved", [candidate_task("payments/retry-naming", "optional", ruling="refuted")], findings=[consider()]),
+            "verification", "an optional finding the reviewer refuted", needle="is refuted, but this record renders that finding")
+    broken = premise_task(ruling="fails")
+    for name, value in (("beside its finding", outcome("Changes Requested", [candidate_task(), broken], findings=copy.deepcopy(blockers))),
+                        ("alone", outcome("Approved", [broken]))):
         refused(value, "verification", f"a premise the reviewer broke, recorded as a task {name}", needle="is recorded as its finding")
-    assert "independent" not in record["record"]["verification"]
-    # With independent verification on, only a verifier's confirmation publishes a blocker, and the record says it is on.
-    strict = outcome("Changes Requested", [proven], [], findings=copy.deepcopy(composition["findings"]))
-    strict["record"]["verification"]["independent"] = True
-    refused(strict, "verification", "demonstrated blocker under independent verification", needle="because independent verification is on")
-    strict["record"]["verification"]["independent"] = "yes"
-    refused(strict, "schema", "a non-boolean `independent`", needle="must be a boolean")
-    strict = outcome("Changes Requested", [candidate_task()], [batch_paths("initial")], findings=copy.deepcopy(composition["findings"]))
-    strict["record"]["verification"]["independent"] = True
-    record, _ = gate(strict, "confirmed blocker under independent verification")
-    alone = copy.deepcopy(strict)
-    alone["record"]["verification"]["tasks"].append(broken)
-    refused(alone, "verification", "a premise the reviewer broke under independent verification", needle="is recorded as its finding")
-    assert record["record"]["verification"]["independent"] is True
-    # A refuted candidate is dropped; an unresolved one is dropped only when optional.
-    gate(outcome("Approved", [candidate_task(ruling="refuted"), candidate_task("queue/empty-pop", "optional", ruling="unresolved")],
-                 [batch_paths("initial")]), "refuted and optional unresolved candidates publish nothing")
-    # A required unresolved candidate becomes a question with its id or stays outstanding, never an Approved drop.
-    refused(outcome("Approved", [candidate_task(ruling="unresolved")], [batch_paths("initial")]), "verification",
-            "unresolved must-fix candidate dropped from an Approved record", needle="required candidate")
-    gate(outcome("Needs Information", [candidate_task("queue/retry-order", "data-integrity", ruling="unresolved")], [batch_paths("initial")],
-                 questions=copy.deepcopy(composition["questions"])), "unresolved required candidate routed to its question")
-    gate(outcome("Incomplete", [candidate_task(ruling="unresolved")], [batch_paths("initial")],
-                 outstanding=[pending_work("payments/retry-idempotency", "settling fact unavailable")]), "unresolved required candidate left outstanding")
-    # A ruling stands only on the accounting report of the batch it names.
-    mismatched = copy.deepcopy(composition)
-    write_accounting(mismatched["record"]["verification"]["batches"][0]["accounting"], [candidate_task(ruling="refuted")])
-    refused(mismatched, "verification", "confirmed task over an accounting that refuted it",
-            needle="establishes `refuted`, not `confirmed`")
-    missing = copy.deepcopy(composition)
-    missing["record"]["verification"]["batches"][0]["accounting"] = f"{ARTIFACTS}/absent/accounting.json"
-    refused(missing, "verification", "confirmed task over a missing accounting report", needle="cannot be read")
-    unaccounted = copy.deepcopy(composition)
-    write_accounting(unaccounted["record"]["verification"]["batches"][0]["accounting"], [candidate_task(ruling="withheld")])
-    refused(unaccounted, "verification", "confirmed task the accounting withheld",
-            needle="establishes `withheld`, not `confirmed`")
-    write_accounting(composition["record"]["verification"]["batches"][0]["accounting"], composition["record"]["verification"]["tasks"])
-    gate(composition, "fixture composes again once its accounting is rewritten")
-    # A premise ruling is checked the same way, and a malformed report is refused rather than crashing.
-    premise_mismatch = outcome("Approved", [premise_task()], [batch_paths("initial")])
-    write_accounting(premise_mismatch["record"]["verification"]["batches"][0]["accounting"], [premise_task(ruling="fails")])
-    refused(premise_mismatch, "verification", "premise ruling its accounting does not establish",
-            needle="establishes `fails`, not `holds`")
-    Path(premise_mismatch["record"]["verification"]["batches"][0]["accounting"]).write_text(
-        json.dumps({"withheld": ["premise-1"], "accounted": "x", "return": None}), encoding="utf-8")
-    refused(premise_mismatch, "verification", "malformed accounting report", needle="does not account")
-    # An accounted record without its verdict or ruling establishes nothing.
-    for task, key in ((candidate_task(), "verdict"), (candidate_task(ruling="refuted"), "verdict"), (premise_task(), "ruling")):
-        confirmed = task["ruling"] == "confirmed"
-        silent = outcome("Changes Requested" if confirmed else "Approved", [task], [batch_paths("initial")],
-                         findings=copy.deepcopy(composition["findings"]) if confirmed else None)
-        accounting = Path(silent["record"]["verification"]["batches"][0]["accounting"])
-        report = json.loads(accounting.read_text(encoding="utf-8"))
-        for returned in report["return"]["candidates"] + report["return"]["premises"]:
-            del returned[key]
-        accounting.write_text(json.dumps(report), encoding="utf-8")
-        refused(silent, "verification", f"{task['type']} task `{task['ruling']}`, accounted record has no {key}",
-                needle=f"returns no `{key}` for `{task['id']}`")
-    # A batch whose accounting produced no report still records its withheld tasks as outstanding work.
-    no_report = outcome("Incomplete", [candidate_task(ruling="withheld"), candidate_task("payments/retry-naming", "optional", ruling="withheld")],
-                        [batch_paths("initial")], outstanding=[pending_work("payments/retry-idempotency", "accounting produced no report")])
-    Path(no_report["record"]["verification"]["batches"][0]["accounting"]).unlink()
-    gate(no_report, "withheld tasks over a batch with no accounting report")
-    # High-risk no-blocker conclusion: a premise that holds approves, and a question can carry an unresolved one.
-    record, _ = gate(outcome("Approved", [premise_task()], [batch_paths("initial")]), "safety premise holds")
+    # A refuted candidate is dropped. Unsettled work is a question or stays outstanding, never a task or an Approved drop.
+    gate(outcome("Approved", [candidate_task(ruling="refuted")]), "a refuted candidate publishes nothing")
+    for name, task in (("candidate", candidate_task(ruling="unresolved")), ("premise", premise_task(ruling="unresolved"))):
+        refused(outcome("Approved", [task]), "verification", f"unresolved {name} recorded as a task", needle="`ruling`")
+    record, _ = gate(outcome("Incomplete", [], outstanding=[pending_work("premise-1", "a run on the target platform")]),
+                     "unsettled premise left outstanding")
+    assert record["run"]["coverage"] == "incomplete" and record["status"] == "Incomplete"
+    assert "## Unfinished verification\n\n- `premise-1` — Nothing has settled `premise-1`." in record["summary"]["body"]
+    refused(outcome("Approved", [], outstanding=[pending_work("premise-1", "a run on the target platform")]), "status-consistency",
+            "outstanding work under an Approved status")
+    lost_ack = finding(id="queue/lost-ack", title="Acknowledge only after the write",
+                       anchor={"type": "line", "path": "src/queue.ts", "start_line": 9, "end_line": 9, "side": "RIGHT"})
+    refused(outcome("Changes Requested", [candidate_task()], findings=[*copy.deepcopy(blockers), lost_ack]), "verification",
+            "a second blocker with no proof of its own", needle="queue/lost-ack")
+    # High-risk no-blocker conclusion: a premise that holds approves.
+    record, _ = gate(outcome("Approved", [premise_task()]), "safety premise holds")
     assert record["record"]["verification"]["tasks"][0]["type"] == "safety-premise"
     details = record["summary"]["body"].split("<summary>Review details</summary>", 1)[1]
     assert (f"## Settled premises\n\n- `premise-1` (data-integrity) at `{HEAD}` — {premise_task()['premise']}" in details), \
@@ -562,7 +442,7 @@ def record_accounting() -> None:
         ("settled at this head", {"record.verification.carried_premises.0.head": HEAD}, "verification", "keeps the earlier head"),
         ("abbreviated head", {"record.verification.carried_premises.0.head": PRIOR[:7]}, "trailer-sha", "`head`"),
         ("unknown area", {"record.verification.carried_premises.0.area": "performance"}, "verification", "`area` must be one of"),
-        ("unknown key", {"record.verification.carried_premises.0.batch": "initial"}, "schema", "unknown key `batch`"),
+        ("unknown key", {"record.verification.carried_premises.0.ruling": "holds"}, "schema", "unknown key `ruling`"),
         ("carried and challenged", {"record.verification.carried_premises.0.id": "payments/retry-idempotency"}, "verification",
          "both carried and challenged again"),
     ):
@@ -579,118 +459,7 @@ def record_accounting() -> None:
         refused(value, rule, f"carried premise: {name}", needle=needle)
     refused(mutate(**{"run.prior_head": PRIOR, "record.verification.carried_premises": [carried]}), "prior-record",
             "local carried premise without a prior record", needle="only from a prior record")
-    # A delta review sends an optional task only for a risk area the delta touches, and names it.
-    optional = candidate_task("queue/empty-pop", "optional", ruling="refuted")
-    on_delta = outcome("Approved", [optional], [batch_paths("initial")])
-    gate(on_delta, "optional task on a full review needs no area")
-    on_delta["run"]["prior_head"] = PRIOR
-    refused(on_delta, "verification", "optional task on a delta review without an area", needle="only for a risk area the delta touches")
-    on_delta["record"]["verification"]["tasks"][0]["area"] = "failover"
-    gate(on_delta, "optional task on a delta review that names its risk area")
-    on_delta["record"]["verification"]["tasks"][0]["area"] = "style"
-    refused(on_delta, "verification", "optional task naming no risk area", needle="named in `area`")
-    gate(outcome("Needs Information", [premise_task(ruling="unresolved", reopened_as="queue/retry-order")], [batch_paths("initial")],
-                 questions=copy.deepcopy(composition["questions"])), "unresolved premise routed to a material question")
-    refused(outcome("Approved", [premise_task(ruling="unresolved")], [batch_paths("initial")]), "verification",
-            "unresolved premise with neither a question nor outstanding work", needle="premise-1")
-    gate(outcome("Incomplete", [premise_task(ruling="unresolved")], [batch_paths("initial")], outstanding=[pending_work("premise-1", "settling fact unavailable")]),
-         "unresolved premise left outstanding")
-    # A premise that fails reopens as a candidate; the follow-up confirms the new blocker it became.
-    reopened = [premise_task(ruling="fails", reopened_as="payments/retry-idempotency"),
-                candidate_task(batch="follow-up")]
-    record, _ = gate(outcome("Changes Requested", reopened, [batch_paths("initial"), batch_paths("follow-up")],
-                             findings=copy.deepcopy(composition["findings"])), "failed premise reopened and confirmed in the follow-up")
-    assert record["record"]["verification"]["allowance"]["follow_up_spent"] is True
-    refused(outcome("Approved", [premise_task(ruling="fails")], [batch_paths("initial")]), "verification",
-            "failed premise with nothing reopened", needle="reopened_as")
-    # The follow-up can refute the reopened candidate instead: nothing renders, and the record keeps both tasks.
-    both = [batch_paths("initial"), batch_paths("follow-up")]
-    withdrawn = [premise_task(ruling="fails", reopened_as="payments/retry-idempotency"), candidate_task(batch="follow-up", ruling="refuted")]
-    record, _ = gate(outcome("Approved", withdrawn, both), "failed premise whose reopened candidate the follow-up refuted")
-    assert record["run"]["coverage"] == "complete" and record["record"]["verification"]["outstanding"] == []
-    assert record["record"]["verification"]["tasks"] == withdrawn
-    restated = [premise_task(ruling="fails", reopened_as="premise-2"), premise_task("premise-2", batch="follow-up")]
-    refused(outcome("Approved", restated, both), "verification", "failed premise reopened as a premise that holds", needle="premise `premise-1` fails")
-    unrendered = [premise_task(ruling="fails", reopened_as="payments/retry-idempotency"), candidate_task(batch="follow-up")]
-    refused(outcome("Approved", unrendered, both), "verification", "failed premise reopened as a confirmed candidate that is not rendered",
-            needle="premise `premise-1` fails")
-    # Only a refutation that follows the failure closes it: the follow-up's, for a premise the initial batch failed.
-    for premise_batch, candidate_batch in (("initial", "initial"), ("follow-up", "initial"), ("follow-up", "follow-up")):
-        early = [premise_task(ruling="fails", batch=premise_batch, reopened_as="payments/retry-idempotency"),
-                 candidate_task(batch=candidate_batch, ruling="refuted")]
-        refused(outcome("Approved", early, both), "verification",
-                f"premise failed in the {premise_batch} batch, reopened as a candidate the {candidate_batch} batch refuted",
-                needle="premise `premise-1` fails")
-    unestablished = outcome("Approved", withdrawn, both)
-    write_accounting(unestablished["record"]["verification"]["batches"][1]["accounting"], [candidate_task(batch="follow-up")])
-    refused(unestablished, "verification", "reopened candidate refuted over an accounting that confirmed it",
-            needle="establishes `confirmed`, not `refuted`")
-    # In a mandatory area the reopened candidate needs a follow-up ruling, or it stays outstanding; concurrency does not.
-    late = premise_task(ruling="fails", batch="follow-up", reopened_as="payments/retry-naming")
-    for status, premise, items, name in (
-        ("Approved", late, {"findings": [consider()]}, "premise fails in the follow-up, reopened_as a rendered finding with no candidate task"),
-        ("Approved", dict(late, batch="initial"), {"findings": [consider()]},
-         "premise fails in the initial batch, reopened_as a rendered finding with no candidate task"),
-        ("Needs Information", dict(late, reopened_as="queue/retry-order"), {"questions": copy.deepcopy(composition["questions"])},
-         "premise fails in the follow-up, reopened_as a rendered question with no candidate task"),
-    ):
-        refused(outcome(status, [premise], both, **items), "verification", name, needle="premise `premise-1` fails")
-    same_batch = [premise_task(ruling="fails", reopened_as="payments/retry-idempotency"), candidate_task()]
-    refused(outcome("Changes Requested", same_batch, both, findings=copy.deepcopy(composition["findings"])), "verification",
-            "premise fails in the initial batch, reopened_as a finding the same batch confirmed", needle="premise `premise-1` fails")
-    pending_reopened = [late, candidate_task("payments/retry-naming", "data-integrity", batch=None, ruling="pending")]
-    record, _ = gate(outcome("Incomplete", pending_reopened, both,
-                             outstanding=[pending_work("payments/retry-naming", "the follow-up was spent before the premise failed")]),
-                     "premise fails in the follow-up, reopened candidate pending and named in outstanding")
-    assert record["run"]["coverage"] == "incomplete" and record["status"] == "Incomplete"
-    asked = [premise_task(ruling="fails", reopened_as="queue/retry-order"),
-             candidate_task("queue/retry-order", "data-integrity", batch="follow-up", ruling="unresolved")]
-    gate(outcome("Needs Information", asked, both, questions=copy.deepcopy(composition["questions"])),
-         "premise fails in the initial batch, reopened_as a question the follow-up left unresolved")
-    gate(outcome("Approved", [dict(late, area="concurrency")], both, findings=[consider()]),
-         "concurrency premise fails in the follow-up, reopened_as a rendered finding with no candidate task")
-    # A new blocker found after feedback needs a follow-up confirmation; with the follow-up spent it stays unpublished and outstanding.
-    new_blocker = [candidate_task(), candidate_task("queue/lost-ack", batch="follow-up")]
-    two_findings = copy.deepcopy(composition["findings"]) + [finding(id="queue/lost-ack", title="Acknowledge only after the write",
-                                                                     anchor={"type": "line", "path": "src/queue.ts", "start_line": 9, "end_line": 9, "side": "RIGHT"})]
-    gate(outcome("Changes Requested", new_blocker, [batch_paths("initial"), batch_paths("follow-up")], findings=two_findings),
-         "new blocker after feedback confirmed in the follow-up")
-    refused(outcome("Changes Requested", [candidate_task(), candidate_task("queue/lost-ack", batch=None, ruling="pending")],
-                    [batch_paths("initial"), batch_paths("follow-up")], findings=two_findings), "verification",
-            "unconfirmed new blocker rendered after the allowance is spent", needle="queue/lost-ack")
-    exhausted = outcome("Changes Requested", [candidate_task(), candidate_task("queue/lost-ack", batch=None, ruling="pending")],
-                        [batch_paths("initial"), batch_paths("follow-up")], findings=copy.deepcopy(composition["findings"]),
-                        outstanding=[pending_work("queue/lost-ack", "must-fix candidate arrived after the follow-up was spent")])
-    record, _ = gate(exhausted, "exhausted allowance leaves the new blocker outstanding")
-    assert record["run"]["coverage"] == "incomplete" and record["status"] == "Changes Requested"
-    refused(outcome("Changes Requested", [candidate_task(), candidate_task("queue/lost-ack", batch=None, ruling="pending")],
-                    [batch_paths("initial"), batch_paths("follow-up")], findings=copy.deepcopy(composition["findings"])), "verification",
-            "pending required work missing from outstanding", needle="queue/lost-ack")
-    # Missing evidence: a withheld required result is outstanding work, never completed verification.
-    withheld = outcome("Incomplete", [candidate_task(ruling="withheld")], [batch_paths("initial")],
-                       outstanding=[pending_work("payments/retry-idempotency", "return cited no raw location")])
-    gate(withheld, "withheld candidate outstanding")
-    refused(outcome("Approved", [candidate_task(ruling="withheld")], [batch_paths("initial")]), "verification",
-            "withheld candidate without outstanding work", needle="withheld")
-    gate(outcome("Approved", [candidate_task("payments/retry-naming", "optional", ruling="withheld")], [batch_paths("initial")]),
-         "withheld optional scrutiny stays optional")
-    for ruling in ("withheld", "unresolved"):
-        gate(outcome("Approved", [premise_task(ruling=ruling, trigger="optional")], [batch_paths("initial")]),
-             f"{ruling} optional premise stays optional")
-    refused(outcome("Approved", [premise_task(trigger="must-fix")], [batch_paths("initial")]), "verification",
-            "a premise trigger other than optional", needle="only as `optional`")
-    # No awaited route: required work is pending with no batch, and nothing is spent.
-    gate(outcome("Incomplete", [premise_task(ruling="pending", batch=None)], [], outstanding=[pending_work("premise-1", "review-wait-unavailable")]),
-         "pending premise with no route")
-    print("ok record: confirmed, refuted, unresolved, premise, new-blocker, missing-evidence, and exhausted outcomes")
-
-    # Carried confirmations and a prior record's allowance are checked against real records in test_render_review.py.
-    refused(outcome("Changes Requested", [dict(candidate_task(), confirmed_in="/tmp/x/record.json")], [],
-                    findings=copy.deepcopy(composition["findings"])), "verification", "carried confirmation without a prior record",
-            needle="only a prior_record run")
-    refused(outcome("Approved", [], [], initial=True), "verification", "spent flag with nothing recorded or carried",
-            needle="no `initial` batch recorded here")
-    print("ok record: a carried confirmation or spent flag needs a prior record")
+    print("ok record: demonstrated, refuted, premise, carried-premise and outstanding outcomes")
 
     # Deleted and renamed evidence against a real store: file accounting is exactly the pinned manifest.
     with tempfile.TemporaryDirectory() as directory:
@@ -1363,7 +1132,7 @@ def main() -> int:
     value, end = json.JSONDecoder().raw_decode(shown.stdout)
     # The example is what the reviewer writes; the finalizer fills the rest, and test_render_review.py finalizes it.
     assert not {"head", "context", "packet_context", "supplied_inputs"} & set(value["run"]), "derived run fields are omitted"
-    assert "allowance" not in value["record"]["verification"], "the finalizer derives the spent allowance"
+    assert not {"paths", "lineage"} & set(value["record"]), "derived record fields are omitted"
     assert run(COMPOSER, json.dumps(value)).returncode == 1, "run alone, the composer requires every field"
     vocabularies = shown.stdout[end:]
     for values in (vr.KINDS, vr.TRIGGERS, vr.CANDIDATE_RULINGS, vr.PREMISE_AREAS, vr.EVIDENCE_OUTCOMES, vr.REQUIREMENT_CLASSES):

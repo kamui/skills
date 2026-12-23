@@ -1979,12 +1979,6 @@ def main() -> int:
         "pre-merge-base history for one target's changes. With --store, "
         "persist the complete context privately and bound each call's diff output; "
         "with --from, read bounded chunks back from that store without touching git.",
-        epilog="Selection and recovery: --path P (repeatable, literal, use --path=P for a "
-        "leading dash) limits the diff and delta-diff output; --store FILE writes the "
-        "complete context and prints at most --chunk-bytes of diff per call; "
-        "--from FILE [--section diff|delta-diff] --path P [--chunk K] prints one path or "
-        "one chunk from the store and marks it consumed in the `## chunks` inventory. "
-        "Exit 2 names an unknown path, an out-of-range chunk, or an unreadable store.",
     )
     parser.add_argument("--merge-base", help="the pinned merge-base SHA")
     parser.add_argument("--head", help="the pinned head SHA")

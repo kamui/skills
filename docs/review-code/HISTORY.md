@@ -1569,3 +1569,35 @@ On both 5.6 models every serious miss was a defect older than the change, in cod
 **Budget.** The runtime total rises from 56,766 to 57,443 bytes and the path with independent verification on from 47,963 to 48,258, so those two limits rise to 58,000 and 49,000. The always-loaded set is 21,096 bytes, a first review 39,921 and a re-review 49,589, inside their limits. Three duplicated sentences in `rubric.md` and `targets.md` are removed.
 
 **Measured on 2026-12-22, unofficially.** On the same three pull requests `v5b-38` caught 11.0 of 17 known problems a set on Opus 5.6 (14 of 16 serious over two reviews of each, $1.56 a review) and 11.0 on Sonnet 5.6 (20 of 24 serious over three, $0.79), against 8.3 and 6.3 for `v5b-37`. The built-in caught 12.7 at $0.76 and 10.3 at $0.22. Those pull requests supplied the diagnosis, so this shows that the rules work and not that they generalize.
+
+## Smaller runtime text and no verifier, 2026-12-22
+
+The two changes above improved detection and grew the runtime text from 56,964 to 57,443 bytes. The owner's rule is that better results must not need more context, so this change removes whole parts that the evidence says a review does without. It leaves the text that the measured gains were attributed to as it was: the older-defect rule, list before proving, the discovery questions and Proof. It supersedes the opt-in described in [Proof replaces mandatory verification](#proof-replaces-mandatory-verification-2026-12-22): no caller can turn a verifier on.
+
+**Evidence.** Filed runs are the 531 `review-code` compositions in code-review-bench on 2026-12-22. Arena runs are the reviews of `v5b-38` and its two candidates made on the 5.6 models that day; 15 of them, on three pull requests, measured the gain. Both reviewed local ranges only, so neither says anything about pull-request or re-review text.
+
+| Removed | Evidence | What is lost |
+| --- | --- | --- |
+| Independent verification: `verification.md`, `verifier.md`, `build_verifier_prompt.py`, `account_verifier_return.py`, `test_verifier_handoff.py`, and the batch, allowance, accounting and carried-confirmation checks in `render_review.py` | Filed runs confirmed 525 candidates and refuted 13. On the ten shared pull requests it refuted 5, one of them a registered serious defect. The [2026-09-28 ablation](../research/review-code-large-part-ablation-2026-09-28/README.md) found that both rulings that changed a review made it worse. No arena review dispatched a verifier, and one of six reviews checked had an unproven claim | A second opinion inside the record, and a finalizer that can demand one. A false `must-fix` now reaches the author on the reviewer's own proof |
+| Versioned-artifact conformance rows in the requirements ledger ([#123](https://github.com/kamui/skills/issues/123)) | 2,457 filed ledger rows, none of them an artifact row | An instruction to enumerate a versioned artifact's obligations. An acceptance criterion that names the artifact is still a ledger row |
+| Recorded deferrals ([#139](#material-questions-recorded-deferrals-and-finding-severity-issue-139)) | Only paper cases supported it. Before the rule existed, all four reviews of its motivating pull request noticed the deferral and published nothing about it, which is what the rule asks. The record has no field for one | An instruction to publish when a change stabilizes a surface whose design was deferred |
+| `routed` in the record, with its report section and its carry rules from [#421](#settled-routed-items-release-their-entries-issue-421-2026-10-02) | `disputed` was always empty. `unresolved` repeated the ids of rendered questions, and nine reviews that left one out finalized anyway. Each of the seven `unrecoverable_inputs` entries repeated a coverage gap | Nothing the record does not state elsewhere |
+| The epilog of `review_context.py --help`, the `gc` and leftover-ref note in the target text, when to raise the workflow, and what a record from before `review-code-record/1` needs | Each repeats an option's own help, `docs/agents/scripts.md`, `DESIGN.md`, or the finalizer's refusal | Nothing a review acts on |
+
+`targets.md` is now `pull-request.md` and `local.md`, and a review reads the one for its target. Every measured review read the pull-request half and none reviewed a pull request. [#356](#reference-layout-issue-356-2026-09-24) had joined them for layout. The range build command stood only in the pull-request half, so `local.md` now states it.
+
+**Replaced rules.** These governed until workflow `v5b-38`. `git show 2ec8970:skills/review-code/references/verification.md` prints the verifier's triggers, handoff, accounting and reconciliation, and `verifier.md` beside it the worker's instructions.
+
+- "Dispatch no verifier unless independent verification is `on`."
+- "One a verifier confirmed may instead keep that confirmation while it is unchanged." An open blocking finding is now proved again at each head.
+- "On a delta review with independent verification `on`, send optional verifier tasks only when the delta touches security, data integrity, destructive migration, compatibility, concurrency or failover."
+- "When conformance to a versioned artifact is required, derive obligations from that pinned artifact or its version delta."
+- "On every pull-request run, record every explicit deferral of a design, naming, or API-shape decision found in any participant's review comments."
+
+**Older records.** A record finalized before `v5b-39` passes `--check` and loads as a prior record. All 95 records kept from the `v5b-30-x382` Fable runs load. Verifier rulings and allowances carry nothing forward, and an old `routed.unrecoverable_inputs` entry counts as outstanding work. `verification.independent` existed only in `v5b-37` and `v5b-38`, which never reached `main`, so nothing reads it.
+
+**Kept.** Settled premises that a delta review carries stay: the reviewer now challenges premises itself, and repeating that for the whole pull request each round still costs time. The requirements ledger stays: filed reviews published 32 `requirement` findings. The duplicate-review shortcut stays: `finish-it` treats its stop as a finished review step.
+
+**Finalizer.** A candidate task is `demonstrated` or `refuted`, both the reviewer's own with `evidence`, and a premise task is `holds`. `refuted` settles outstanding work carried from a prior record, which took a verifier's batch before, and the finalizer refuses it for a finding the record renders. The compositions of 71 arena reviews finalize to the same payload as before, apart from the workflow id.
+
+**Budget.** The runtime total falls from 57,443 to 37,488 bytes, against 56,964 before the two changes above. The always-loaded set is 20,062 bytes, a first review of a local target 32,509 and of a pull request 30,531, and a re-review 40,814 and 38,836. The budget check now measures each target kind, and every limit is below its earlier value. No model has run on this text, so its effect on detection is unmeasured. Before trusting it, repeat the three-pull-request measurement above and compare with 11.0 of 17 on each model.
