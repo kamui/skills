@@ -1,0 +1,553 @@
+#!/usr/bin/env python3
+"""Run the mechanical steps of one addressing round.
+
+Usage: python3 scripts/round.py inventory OWNER REPO NUMBER
+       python3 scripts/round.py check [--before PATH ...] DIR COMMAND [ARG ...]
+       python3 scripts/round.py evidence DIR
+       python3 scripts/round.py brief DIR
+       python3 scripts/round.py drafts [--assess] DIR  (--assess reads the assessment from stdin)
+       python3 scripts/round.py publish DIR DIGEST
+       python3 scripts/round.py reconcile DIR [--created GENERAL_COMMENT_ID ...]
+Input: the launcher's private collection directory and JSON/JSONL records.
+Exit 0 on success, 1 for incomplete collection, a failed check or a check that
+also passes without the change, 2 on input or execution errors.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+from run_block import FENCE
+
+
+SCRIPTS = Path(__file__).resolve().parent
+REFERENCE = SCRIPTS.parent / "references" / "addressing-protocol.md"
+REVIEWER_SECTIONS = ("Independent review", "Reply comments", "Thread state", "Addressing summary")
+RECOVERY_SECTIONS = ("Independent review", "Reused and CI evidence", "GitHub verbs", "Collecting review activity",
+                     "Reading check runs", "Manual steps", "Thread write loop")
+INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/agents/issue-tracker.md")
+CODE_BUDGET = 24000  # characters of source printed with an inventory or a brief
+NEARBY = 30
+CHECK_TAIL = 40
+DRAFT_WAIT = 90  # seconds, below the usual two-minute tool limit
+# Inline replies identify empty wrapper reviews to exclude during reconciliation.
+COLLECTIONS = ("inline-comments", "reviews", "general-comments", "threads")
+FIELDS = ("id", "commit_id", "state", "path", "line", "original_line", "in_reply_to_id",
+          "pull_request_review_id", "html_url", "body", "firstCommentId", "isResolved", "isOutdated")
+
+
+def emit(value):
+    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def records(path):
+    if path.exists():
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                if line.strip():
+                    record = json.loads(line)
+                    if not isinstance(record, dict):
+                        raise ValueError(f"expected an object in {path}")
+                    yield record
+
+
+def block(marker, *bindings):
+    return [sys.executable, str(SCRIPTS / "run_block.py"), str(REFERENCE), "--marker", marker, "--", *bindings]
+
+
+def collect(owner, repo, number):
+    result = subprocess.run(
+        block("flatten.py", f"owner={owner}", f"repo={repo}", f"n={number}"),
+        stdout=subprocess.PIPE, text=True, encoding="utf-8",
+    )
+    if result.returncode != 0:
+        print(result.stdout, end="")
+        raise SystemExit(1 if result.returncode == 1 else 2)
+    path = result.stdout.rstrip("\n").rpartition("\n")[2]
+    if not path.startswith("complete "):
+        raise ValueError("missing complete collection path")
+    directory = Path(path[len("complete "):])
+    if read(directory / "pr.json")["number"] != number:
+        raise ValueError("PR number mismatch")
+    return directory
+
+
+def compact(row):
+    data = {k: row[k] for k in FIELDS if row.get(k) is not None}
+    if row.get("user"):
+        data["user"] = {k: row["user"].get(k) for k in ("login", "type")}
+    return data
+
+
+def sections():
+    text = FENCE.sub("", REFERENCE.read_text(encoding="utf-8"))
+    parts = re.split(r"^#{2,3} (.+)\n", text, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def print_sections(wanted):
+    for name, text in sections().items():
+        if name in wanted:
+            print(f"## {name}\n{text.rstrip()}\n")
+
+
+def print_feedback(directory):
+    emit({"pr": read(directory / "pr.json")})
+    for name in COLLECTIONS:
+        for row in read(directory / (name + ".json")):
+            emit({name: compact(row)})
+
+
+def print_code(directory):
+    root = Path(git("rev-parse", "--show-toplevel"))
+    spots = {}
+    for row in read(directory / "inline-comments.json"):
+        if row.get("path"):
+            spots.setdefault(row["path"], []).append(row.get("line") or row.get("original_line") or 1)
+    base = "origin/" + read(directory / "pr.json").get("baseRefName", "")
+    changed = subprocess.run(["git", "diff", "--name-only", "-z", base + "...HEAD"], cwd=root,
+                             capture_output=True, text=True, encoding="utf-8")
+    if changed.returncode:
+        emit({"changed files": f"unavailable against {base}"})
+    for path in changed.stdout.split("\0"):
+        if path:
+            spots.setdefault(path, [])
+    left, hidden = CODE_BUDGET, []
+    for path, lines in spots.items():
+        file = root / path
+        text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else "\0"
+        rows = [f"{n}\t{row}" for n, row in enumerate(text.splitlines(), 1)]
+        if len(text) > left:
+            rows = [row for n, row in enumerate(rows, 1) if any(abs(n - spot) <= NEARBY for spot in lines)]
+        size = sum(map(len, rows))
+        if "\0" in text or not rows or size > left:
+            hidden.append(path)
+            continue
+        left -= size
+        print(f"--- {path}")
+        print("\n".join(rows))
+    if hidden:
+        emit({"not shown": hidden})
+
+
+def inventory(args):
+    directory = collect(args.owner, args.repo, args.number)
+    target = [args.owner, args.repo, args.number]
+    (directory / "target.json").write_text(json.dumps(target), encoding="utf-8")
+    print_sections(sections().keys() - set(RECOVERY_SECTIONS))
+    print(f"Omitted from {REFERENCE}: {', '.join(RECOVERY_SECTIONS)}\n")
+    root = Path(git("rev-parse", "--show-toplevel"))
+    emit({"repository instructions": [name for name in INSTRUCTIONS if (root / name).is_file()]})
+    print_feedback(directory)
+    expected, local = read(directory / "pr.json")["headRefOid"], inputs()
+    if local["head"] == expected:
+        print_code(directory)
+    if local["head"] != expected or not local["clean"]:
+        emit({"checkout differs": local})
+    script, branch = f"python3 {Path(__file__).resolve()}", read(directory / "pr.json").get("headRefName")
+    print(f"""Next commands:
+{script} check --before <fixed source file> {directory} <command>
+{script} brief {directory}
+git push origin HEAD:{branch} && {script} publish {directory} <digest>""")
+    print("inventory", directory)
+
+
+def brief(args):
+    directory, state = args.directory, inputs()
+    if not state["clean"]:
+        raise ValueError("commit or remove local changes before review")
+    first = read(directory / "pr.json")["headRefOid"]
+    print_sections(REVIEWER_SECTIONS)
+    print_feedback(directory)
+    for entry in records(directory / "checks.jsonl"):
+        if entry["exit"] is not None:
+            emit({"check": entry})
+    print_code(directory)
+    print(git("diff", first, "HEAD") or "No code changed.")
+    emit({"original_head": first, "final_head": state["head"]})
+    print(f"Submit the assessment with: python3 {Path(__file__).resolve()} drafts --assess {directory.resolve()} <<'EOF'")
+
+
+def confirmed_replies(directory, comments):
+    confirmed = set()
+    for entry in records(directory / "write-results.jsonl"):
+        if entry["step"] != "reply" or entry["outcome"] != "confirmed":
+            continue
+        row = comments.get(entry.get("created_id"))
+        if row and isinstance(row.get("body"), str) and row.get("in_reply_to_id") == entry["target"]:
+            digest = hashlib.sha256(row["body"].encode("utf-8")).hexdigest()
+            if digest == entry["body_sha256"]:
+                confirmed.add(row["id"])
+    return confirmed
+
+
+def reconcile(args):
+    fresh, delta = changes(args.directory, args.created)
+    emit({"head": read(fresh / "pr.json")["headRefOid"]})
+    show(delta)
+    print("reconciled", fresh)
+
+
+def show(delta):
+    for name, old, row in delta:
+        emit({"edited" if old else "new": name, "record": compact(row)})
+
+
+def changes(initial, created, expected_head=None):
+    if not (initial / "target.json").is_file():
+        raise ValueError("reconciliation requires a complete initial inventory")
+    fresh = collect(*read(initial / "target.json"))
+    if expected_head and read(fresh / "pr.json")["headRefOid"] != expected_head:
+        raise ValueError("live head moved during publication")
+    wrappers = set()
+    delta = []
+    for name in COLLECTIONS:
+        filename = name + ".json"
+        before = {row["id"]: row for row in read(initial / filename)}
+        after = {row["id"]: row for row in read(fresh / filename)}
+        excluded = set()
+        if name == "inline-comments":
+            excluded = confirmed_replies(initial, after)
+            wrappers = {after[i].get("pull_request_review_id") for i in excluded}
+        elif name == "general-comments":
+            excluded = set(created)
+        for key, row in after.items():
+            if key in before:
+                if row.get("body") != before[key].get("body"):
+                    delta.append((name, before[key], row))
+            elif key not in excluded:
+                if name == "reviews" and key in wrappers and not row.get("body"):
+                    continue
+                delta.append((name, None, row))
+    return fresh, delta
+
+
+def refuse_drift(initial, packet):
+    fresh, delta = changes(initial, [], packet["head"])
+    for name in COLLECTIONS:
+        after = {row["id"]: row for row in read(fresh / (name + ".json"))}
+        for row in read(initial / (name + ".json")):
+            if row["id"] not in after or after[row["id"]].get("isResolved") != row.get("isResolved"):
+                raise ValueError("feedback disappeared or thread state changed, refresh review")
+    if not all(status_comment(name, row) for name, _, row in delta):
+        show(delta)
+        raise ValueError("feedback changed before publication, refresh review")
+
+
+def status_comment(name, row):
+    return name == "general-comments" and (row.get("user") or {}).get("type") == "Bot"
+
+
+def git(*args):
+    return subprocess.run(["git", *args], stdout=subprocess.PIPE, text=True,
+                          encoding="utf-8", check=True).stdout.strip()
+
+
+def inputs():
+    return {"head": git("rev-parse", "HEAD"), "cwd": str(Path.cwd()),
+            "clean": not git("status", "--porcelain", "--untracked-files=normal")}
+
+
+def run_check(directory, command, env=None, **details):
+    state = inputs()
+    entry = dict(state, command=command, exit=None, **details)
+    with (directory / "checks.jsonl").open("a", encoding="utf-8") as log:
+        print(json.dumps(entry), file=log, flush=True)
+        result = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        output = directory / f"check-{time.time_ns()}.txt"
+        output.write_bytes(result.stdout)
+        entry.update(exit=result.returncode, stable=state == inputs(), output=str(output))
+        print(json.dumps(entry), file=log)
+    print("\n".join(result.stdout.decode("utf-8", "replace").splitlines()[-CHECK_TAIL:]))
+    emit(entry)
+    return entry
+
+
+def check(args):
+    if not args.command:
+        raise ValueError("missing check command")
+    if not args.before:
+        return int(run_check(args.directory, args.command)["exit"] != 0)
+    if not inputs()["clean"]:
+        raise ValueError("commit local changes before comparing with the original code")
+
+    def run_isolated(**details):
+        # Same-size edits within one second can reuse stale bytecode even with -B.
+        with tempfile.TemporaryDirectory() as cache:
+            env = dict(os.environ, PYTHONPYCACHEPREFIX=cache)
+            return run_check(args.directory, args.command, env, **details)
+
+    if run_isolated()["exit"] != 0:
+        return 1
+    original = read(args.directory / "pr.json")["headRefOid"]
+    root = git("rev-parse", "--show-toplevel")
+
+    def restore(source):
+        subprocess.run(["git", "restore", "--source", source, "--worktree", "--", *args.before],
+                       cwd=root, check=True)
+
+    try:
+        restore(original)
+        entry = run_isolated(original={"head": original, "paths": args.before})
+    finally:
+        restore("HEAD")
+    if entry["exit"] == 0:
+        print("The check also passes with the original code, so it does not demonstrate the fix.")
+    return int(entry["exit"] == 0)
+
+
+def evidence(args):
+    current = inputs()
+    latest = {}
+    for entry in records(args.directory / "checks.jsonl"):
+        if "original" not in entry:
+            latest[tuple(entry["command"])] = entry
+    for entry in latest.values():
+        if (current["clean"] and all(entry[k] == v for k, v in current.items())
+                and entry["exit"] == 0 and entry["stable"]):
+            emit({"candidate": entry})
+
+
+def reviewed_packet(directory):
+    target = read(directory / "target.json")
+    plan = read(directory / "round.json")
+    metadata = {name: plan.pop(name) for name in ("title", "body") if name in plan}
+    if set(plan) != {"head", "review_ids", "replies", "summary"}:
+        raise ValueError("expected head, review_ids, replies, summary and optionally title and body")
+    if plan["head"] != git("rev-parse", "HEAD"):
+        raise ValueError("local HEAD differs from draft head")
+    trailer = f"<!-- addressed head={plan['head']} -->"
+    if not isinstance(plan["summary"], str) or not plan["summary"].endswith(trailer):
+        raise ValueError("summary must end with the full addressed trailer")
+    if any(trailer in row["body"] for row in read(directory / "general-comments.json")):
+        raise ValueError("update existing same-head summary manually")
+    pr = read(directory / "pr.json")
+    reviews = {row["id"]: row for row in read(directory / "reviews.json")}
+    if not plan["review_ids"]:
+        raise ValueError("name the addressed reviews in review_ids")
+    request = []
+    questions = set()
+    for review_id in plan["review_ids"]:
+        review = reviews[review_id]
+        questions.update(re.findall(r"<!-- question id=(\S+) head=", review.get("body") or ""))
+        user = review["user"]
+        if user["type"] == "Bot" or user["login"] in request:
+            continue
+        if user["login"].lower() != pr["author"]["login"].lower():
+            request.append(user["login"])
+        elif f"@{user['login']}" not in plan["summary"]:
+            raise ValueError("the PR author cannot be requested, mention them in the summary")
+    answers = set(re.findall(r"<!-- reply to=(\S+) disposition=answered\b", plan["summary"]))
+    if questions and not answers <= questions:
+        raise ValueError(f"unknown answer ids {sorted(answers - questions)}. Copy question ids exactly from {sorted(questions)}")
+    threads = {t["firstCommentId"]: t for t in read(directory / "threads.json")}
+    rows = []
+    for row in plan["replies"]:
+        thread = threads[row["comment_id"]]
+        if set(row) != {"id", "comment_id", "body", "action"} or not row["body"]:
+            raise ValueError("expected id, comment_id, nonempty body and action")
+        rows.append(dict(row, thread_id=thread["id"], is_resolved=thread["isResolved"]))
+    packet = dict(target=target, url=pr["url"], request=request, head=plan["head"],
+                  summary=plan["summary"], replies=rows, metadata=metadata)
+    digest = hashlib.sha256(json.dumps(packet, sort_keys=True).encode("utf-8")).hexdigest()
+    return packet, digest
+
+
+def drafts(args):
+    directory, head = args.directory, git("rev-parse", "HEAD")
+    assessment = sys.stdin.read().strip() if args.assess else ""
+    if not assessment and head not in {entry["head"] for entry in records(directory / "assessments.jsonl")}:
+        raise ValueError("submit a finished assessment of this head with --assess to open the drafts")
+    deadline = time.monotonic() + DRAFT_WAIT
+    while not (directory / "round.json").exists() and time.monotonic() < deadline:
+        time.sleep(0.25)
+    packet, digest = reviewed_packet(directory)
+    with (directory / "assessments.jsonl").open("a", encoding="utf-8") as log:
+        print(json.dumps({"digest": digest, "head": head, "assessment": assessment}), file=log)
+    emit(packet)
+    print("digest", digest)
+
+
+def gh(*args, data=None):
+    return subprocess.run(["gh", *args], input=data, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8", check=True).stdout
+
+
+def confirm_head(packet):
+    number = packet["target"][2]
+    live = json.loads(gh("pr", "view", str(number), "--json", "url,headRefOid"))
+    if live["url"] != packet["url"] or live["headRefOid"] != packet["head"]:
+        raise ValueError("target or live head differs from review")
+
+
+def confirm_target(packet):
+    slug = "/".join(packet["target"][:2])
+    os.environ.pop("GH_REPO", None)
+    if json.loads(gh("repo", "view", "--json", "nameWithOwner"))["nameWithOwner"].lower() != slug.lower():
+        raise ValueError("target checkout differs from inventory")
+    confirm_head(packet)
+
+
+def write_threads(directory, packet, rows):
+    if (directory / "write-results.jsonl").exists():
+        raise ValueError("prior thread attempts exist, reconcile manually")
+    with (directory / "writes.jsonl").open("x", encoding="utf-8") as stream:
+        for row in rows:
+            print(json.dumps(row), file=stream)
+
+    loop = block("write-loop.sh", f"private-dir={directory}", f"pr={packet['target'][2]}")
+    status = subprocess.run(loop).returncode
+    if status == 1:
+        confirm_head(packet)
+        status = subprocess.run(loop).returncode
+    if status:
+        raise ValueError("thread loop incomplete, inspect results before manual closeout")
+
+
+def edit_metadata(directory, packet):
+    wanted, number = packet["metadata"], str(packet["target"][2])
+    if not wanted:
+        return
+
+    def live():
+        return json.loads(gh("pr", "view", number, "--json", "title,body"))
+
+    if live() != {name: read(directory / "pr.json")[name] for name in ("title", "body")}:
+        raise ValueError("title or description changed after inventory")
+    title = ["--title", wanted["title"]] if "title" in wanted else []
+    body = ["--body-file", "-"] if "body" in wanted else []
+    gh("pr", "edit", number, *title, *body, data=wanted.get("body"))
+    after = live()
+    if any(after[name].strip() != text.strip() for name, text in wanted.items()):
+        raise ValueError("title or description edit not confirmed")
+    emit({"edited": sorted(wanted)})
+
+
+def publish(args):
+    directory = args.directory
+    packet, digest = reviewed_packet(directory)
+    if digest != args.digest:
+        raise ValueError("publication differs from reviewed packet")
+    if digest not in {entry["digest"] for entry in records(directory / "assessments.jsonl")}:
+        raise ValueError("no assessment was recorded for this packet")
+    owner, repo, number = packet["target"]
+    comments = f"repos/{owner}/{repo}/issues/{number}/comments"
+    confirm_target(packet)
+    refuse_drift(directory, packet)
+    write_threads(directory, packet, packet["replies"])
+    edit_metadata(directory, packet)
+    confirm_head(packet)
+    with (directory / "publication.jsonl").open("x", encoding="utf-8") as log:
+        def journal(**entry):
+            print(json.dumps(entry), file=log, flush=True)
+
+        journal(posting=digest)
+        summary = json.loads(gh("api", "--method", "POST", comments, "--input", "-",
+                                data=json.dumps({"body": packet["summary"]})))
+        if (not isinstance(summary, dict) or type(summary.get("id")) is not int or not summary.get("html_url")
+                or summary.get("body") != packet["summary"]):
+            raise ValueError("ambiguous summary response, reconcile before retry")
+        journal(created=summary["id"])
+        emit({"summary": summary["html_url"]})
+        states = carry_late_feedback(directory, packet, summary, journal)
+        confirm_head(packet)
+        for login in packet["request"]:
+            journal(requesting=login)
+            gh("pr", "edit", str(number), "--add-reviewer", login)
+            journal(requested=login)
+    emit({"published": packet["head"], "threads": states, "requested": packet["request"]})
+    print("Every write is confirmed and reconciled. Report from this receipt.")
+
+
+def late_entry(old, row):
+    before, after = (old or {}).get("body") or "", row["body"]
+    line = f"- [{'Edited' if old else 'New'} feedback from {row['user']['login']}]({row['html_url']})"
+    added = after[len(before):].strip() if after.startswith(before) else ""
+    # Quote plain sentences only. Markup could forge a trailer, a mention or a heading.
+    return line + (f"\n  > {added}" if re.fullmatch(r"[\w .,?!'():;-]{1,400}", added) else "")
+
+
+def carry_late_feedback(directory, packet, summary, journal):
+    fresh, delta = changes(directory, [summary["id"]], packet["head"])
+    late = [(old, row) for name, old, row in delta
+            if row.get("body") and row["user"]["login"] != summary["user"]["login"]
+            and not status_comment(name, row)]
+    show([entry for entry in delta if status_comment(entry[0], entry[2])])
+    threads = {t["firstCommentId"]: t for t in read(fresh / "threads.json")}
+    states = {row["comment_id"]: "resolved" if threads[row["comment_id"]]["isResolved"] else "open"
+              for row in packet["replies"]}
+    if not late:
+        return states
+    current = {row["id"]: row for row in read(fresh / "general-comments.json")}
+    if current.get(summary["id"], {}).get("body") != packet["summary"]:
+        raise ValueError("published summary missing or changed")
+    reopen = {}
+    for _, row in late:
+        thread = threads.get(row.get("in_reply_to_id") or row["id"])
+        if thread and thread["isResolved"]:
+            reopen[thread["id"]] = dict(
+                id=f"late-{row['id']}", comment_id=thread["firstCommentId"], thread_id=thread["id"],
+                action="reopen", is_resolved=True,
+                body="Reopening: feedback here changed after this round's inventory and has not been assessed yet.")
+    if reopen:
+        (directory / "late").mkdir()
+        write_threads(directory / "late", packet, list(reopen.values()))
+    notice = ("**Unaddressed** — this feedback arrived after the round's inventory and still needs the PR author:\n\n"
+              + "\n".join(late_entry(old, row) for old, row in late)
+              + "\n\nThe rest covers only the feedback inventoried before that.\n\n")
+    owner, repo, _ = packet["target"]
+    journal(amending=summary["id"])
+    amended = json.loads(gh("api", "--method", "PATCH", f"repos/{owner}/{repo}/issues/comments/{summary['id']}",
+                            "--input", "-", data=json.dumps({"body": notice + packet["summary"]})))
+    if amended.get("id") != summary["id"] or amended.get("body") != notice + packet["summary"]:
+        raise ValueError("ambiguous summary update, reconcile before retry")
+    journal(amended=summary["id"])
+    emit({"unaddressed, listed above the summary": [compact(row) for _, row in late]})
+    return {**states, **{row["comment_id"]: "reopened" for row in reopen.values()}}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(required=True)
+    start = commands.add_parser("inventory")
+    start.add_argument("owner")
+    start.add_argument("repo")
+    start.add_argument("number", type=int)
+    start.set_defaults(run=inventory)
+    for action in (check, evidence, brief, drafts, publish, reconcile):
+        sub = commands.add_parser(action.__name__)
+        sub.set_defaults(run=action)
+        if action is check:
+            sub.add_argument("--before", action="append", default=[], metavar="PATH",
+                             help="also run with this path as it was at the inventoried head, expecting failure")
+        if action is drafts:
+            sub.add_argument("--assess", action="store_true", help="record the assessment given on stdin first")
+        sub.add_argument("directory", type=Path)
+        if action is reconcile:
+            sub.add_argument("--created", nargs="+", type=int, default=[])
+        if action is publish:
+            sub.add_argument("digest")
+        if action is check:
+            sub.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    try:
+        return args.run(args)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print(f"round: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

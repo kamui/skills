@@ -52,6 +52,17 @@ A dependent reaches this script only through the review-token command returned b
 - It saves each response as `gh` printed it, a failed call included, and normalizes them with the same code as `normalize`, so the packet and its `packet_context` do not depend on who fetched. A failed call is a named gap in the packet at exit 0; a failed or missing root response is exit 2.
 - It decides nothing about which issues are relevant: the model passes those as `--issue` arguments, and supplied issues or specs still reach the record only through the model's `run.specs`.
 
+## `resolve-review` publication
+
+`resolve-review/scripts/round.py` runs one addressing round's mechanical steps, including forge writes.
+
+- `inventory` and `brief` print the addresser's and the independent reviewer's context. `drafts` opens the proposed replies only once an assessment of that head is recorded, and prints the digest the reviewer approves.
+- `publish` refuses a packet without a recorded assessment, a moved head or changed feedback. It runs the collection and thread blocks through the installed launcher, and uses `gh` to post the exact reviewed summary and any title or description correction, then to request re-review.
+- `publish` writes two texts no reviewer saw: a notice above the summary and a reply that reopens a thread. Both are fixed wording about feedback that arrived after the inventory. They link that feedback, quote it only when it is plain sentences, and make no claim about the code.
+- `check --before` rewrites the named files in the working tree to the inventoried head and restores them. It refuses a dirty checkout, so nothing uncommitted is at stake.
+
+The caller handles pushes, reruns at the same head, feedback without a thread and recovery of uncertain writes. The model decides dispositions, actions and coverage.
+
 ## Invocation from `SKILL.md`
 
 Write the command as `python3 scripts/<name>.py …` with the path relative to the skill root, so it works without an executable bit. Say what the agent does on a non-zero exit: report the script's output and stop the step. The fix is to the script, and the script's output is what the next step consumes.
