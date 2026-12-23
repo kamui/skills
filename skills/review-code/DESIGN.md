@@ -14,7 +14,7 @@ Independent verification is a separate step in a fresh context. A candidate that
 
 The reviewer judges evidence, admission, priority, and whether a safety area applies. Scripts do the mechanical work. They fetch a pull request's forge inputs, build the pinned context, package verifier tasks and account for their returns, hash the packet's intent, and reject contradictory records. Finalization renders syntax and links from authoritative fields, so the reviewer doesn't assemble publication artifacts by hand. `review-code-publish` owns forge writes and their authorization, including the decision whether a merged target publishes.
 
-The always-loaded boundary rule keeps a review going after a command is denied or refused. The reviewer tries an allowed alternative, or it records the missing evidence and continues to the report. Without this rule, some reviews stopped after one sandbox denial. The rule grants no execution permission and adds no phase.
+The review contract in `SKILL.md` keeps the review going when the harness refuses a command. The reviewer records the command and refusal as unavailable evidence and continues to the report without trying another way to run it. The standalone verifier brief applies the same rule and returns the refusal in the affected task's evidence for the reviewer to record.
 
 ## Rule ownership
 
@@ -31,7 +31,7 @@ This file describes the current design and who owns each rule. When a change alt
 
 ## Current mechanics
 
-`WORKFLOW` in `render_review.py` is `v5b-36`. It versions the semantics of admission, verification, rendering, and state. A change to any of them advances the workflow, so the duplicate-review shortcut can't reuse a review made under the old rules. The private schemas are `review-code-record/1`, `review-code-finalization/2`, `forge-fetch/1`, `packet-context/1`, `verifier-manifest/3` and `verifier-accounting/3`.
+`WORKFLOW` in `render_review.py` is `v5b-37`. It versions the semantics of admission, verification, rendering, and state. A change to any of them advances the workflow, so the duplicate-review shortcut can't reuse a review made under the old rules. The private schemas are `review-code-record/1`, `review-code-finalization/2`, `forge-fetch/1`, `packet-context/1`, `verifier-manifest/3` and `verifier-accounting/3`.
 
 **Compact presentation.** The summary leads with the outcome and the findings. Routine context, detailed checks, observations, settled premises, and settled history collapse under `Review details`. Unresolved items, unfinished verification, and coverage gaps stay visible. Composition requires a finding's trigger, impact, and change as separate fields. The renderer combines their prose and the optional source without field labels. Payload validation checks for explanatory prose instead of rebuilding those fields from visible labels. The compact layout doesn't change the meaning of priority, action, hidden trailers, pinned coordinates, status, or publication events.
 

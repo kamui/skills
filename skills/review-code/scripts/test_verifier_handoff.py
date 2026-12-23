@@ -212,6 +212,16 @@ class HandoffTests(unittest.TestCase):
             self.assertNotIn(primary, brief)
         self.assertEqual(brief.count(MARKER), 1)
 
+    def test_brief_reports_harness_refusals_without_workarounds(self):
+        data = input_data()
+        data["run_policy"] = "Focused checks only."
+        for inline in (False, True):
+            with self.subTest(inline=inline):
+                brief = (self.build(data, inline=inline) / "brief.md").read_text(encoding="utf-8")
+                instructions, _ = brief.split(MARKER, 1)
+                self.assertIn("If the harness refuses a command, never retry or work around it.", instructions)
+                self.assertIn("Return the command and refusal as `unavailable` evidence", instructions)
+
     def test_instruction_refuses_a_changed_boundary(self):
         source = (SCRIPTS.parent / "references" / "verifier.md").read_text(encoding="utf-8")
         self.assertEqual(source.count(builder.WORKER_ONLY), 1)
