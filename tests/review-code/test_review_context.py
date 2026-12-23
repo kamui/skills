@@ -7,8 +7,10 @@ Exit 0: checks pass; 1: assertion failure; 2: a subprocess cannot run.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -241,7 +243,116 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(store.read_bytes(), before)
         self.assertTrue(all(c['consumed'] for c in json.loads(store.read_bytes())['chunks']))
 
-    def test_next_markdown_and_oversized_line(self):
+    def test_large_function_context_falls_back_and_pages_together(self):
+        body = ''.join(f'    step_{n} = {n}\n' for n in range(2500))
+        for name in 'abcdefghi':
+            self.write(f'{name}.py', f'def work():\n{body}    return 0\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Add long functions')
+        base = self.git('rev-parse', 'HEAD').strip()
+        for name in 'abcdefghi':
+            path = self.root / f'{name}.py'
+            text = path.read_text(encoding='utf-8')
+            path.write_text(text.replace('step_1200 = 1200\n', ''.join(f'step_1200 = {n:0100d}\n' for n in range(70))),
+                            encoding='utf-8')
+        self.git('commit', '-qam', 'Change one line each')
+        store = Path(self.temp.name) / 'plain.json'
+        first = subprocess.run([sys.executable, str(SCRIPT), '--base', base, '--head', 'HEAD', '--store', str(store)],
+                               cwd=self.root, capture_output=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertLess(len(first.stdout), 30000)
+        self.assertIn(b'note: three context lines per hunk', first.stdout)
+        context = json.loads(store.read_bytes())['context']
+        self.assertNotIn('step_1100', context['diff'])
+        self.assertEqual({r['start'] for r in context['ranges']}, {1})  # ranges keep the enclosing function
+        printed = self.read_pages(first.stdout)
+        labels = [label for page in printed for label in re.findall(rb'(?m)^## (.+#\d+/\d+)$', page)]
+        self.assertEqual(len(labels), len(set(labels)))
+        self.assert_delivered(store)
+
+    def read_pages(self, output):
+        """Run the reported command as often as it says, all at once, from the reviewed repository."""
+        match = re.search(rb'Run(?: (\d+) times in one message)?: (python3 .+? --next)', output)
+        command = shlex.split(match.group(2).decode())
+        command[0] = sys.executable
+        with ThreadPoolExecutor() as pool:
+            pages = list(pool.map(lambda _: subprocess.run(command, cwd=self.root, capture_output=True, timeout=60),
+                                  range(int(match.group(1) or 1))))
+        for page in pages:
+            self.assertEqual(page.returncode, 0, page.stderr)
+            self.assertLessEqual(len(page.stdout), 28000)
+        return [page.stdout for page in pages]
+
+    def assert_delivered(self, store):
+        self.assertTrue(all(c['consumed'] for c in json.loads(store.read_bytes())['chunks']))
+
+    def build(self, name, *args):
+        store = Path(self.temp.name) / name
+        result = subprocess.run([sys.executable, str(SCRIPT), '--base', self.head, '--head', 'HEAD', '--store', str(store), *args],
+                                cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return store, result.stdout
+
+    def test_whole_output_stays_bounded_before_chunks_count_as_delivered(self):
+        for n in range(150):
+            self.write(f'file_{n:03}.txt', f'value {n}\n')
+        self.write('escapes.txt', ''.join('"\\\t' * 20 + '\n' for _ in range(200)))
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Add many files')
+        store, output = self.build('many.json')
+        self.assertLessEqual(len(output), 28000)
+        self.assertIn(b'coverage: incomplete', output)
+        self.read_pages(output)
+        self.assert_delivered(store)
+        store, output = self.build('json.json', '--json')
+        json.loads(output)
+        chunks = json.loads(store.read_bytes())['chunks']
+        self.assertTrue(len(output) <= 28000 or not any(c['consumed'] for c in chunks))
+        self.assertLessEqual(len(self.read_store(store, '--path', 'escapes.txt', '--json').stdout), 28000)
+
+    def test_one_large_file_is_delivered_whole(self):
+        lines = ['`' * 40000, '\u00e9' * 40000, *(f'row {n:06}' for n in range(6000)), 'x' * 40000]
+        self.write('large.txt', '\n'.join(lines) + '\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Add large file')
+        store, output = self.build('large.json')
+        self.assertIn(b'withheld:', output)
+        self.assertGreater(len(self.read_pages(output)), 3)
+        self.assert_delivered(store)
+        store, _ = self.build('pieces.json')
+        text = ''
+        while True:
+            page = json.loads(self.read_store(store, '--next', '--json').stdout)
+            text += ''.join(chunk['text'] for chunk in page['chunks'])
+            if not page['remaining']:
+                break
+        self.assertEqual(text, json.loads(store.read_bytes())['context']['diff'])
+
+    def test_withheld_selection_names_its_own_chunks(self):
+        for name in 'ab':
+            self.write(name, ''.join(f'{name} {n:06}\n' for n in range(6000)))
+        store = Path(self.temp.name) / 'select.json'
+        self.snapshot('--store', str(store))
+        output = self.read_store(store, '--path', 'b').stdout
+        self.assertIn(b'--path=PATH --chunk K', output)
+        self.assertNotIn(b'--next', output)
+        self.assertFalse(any(c['consumed'] for c in json.loads(store.read_bytes())['chunks']))
+
+    def test_fallback_context_ignores_git_config(self):
+        self.write('long.py', 'def work():\n' + ''.join(f'    step_{n} = {n}\n' for n in range(3000)))
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Add function')
+        self.head = self.git('rev-parse', 'HEAD').strip()
+        path = self.root / 'long.py'
+        path.write_text(path.read_text(encoding='utf-8').replace('step_1500 = 1500', 'step_1500 = 0'), encoding='utf-8')
+        self.git('commit', '-qam', 'Change one line')
+        self.git('config', 'diff.context', '0')
+        _, output = self.build('context.json')
+        for line in (b' step_1497 = ', b' step_1503 = '):
+            self.assertIn(line, output)
+        self.assertNotIn(b' step_1496 = ', output)
+
+    def test_next_markdown_and_long_line(self):
         store = Path(self.temp.name) / 'batch.json'
         self.write('a', 'one\n')
         self.write('b', 'two\n')
@@ -252,15 +363,10 @@ class SnapshotTests(unittest.TestCase):
         self.assertLessEqual(len(batch), 2048)
         self.assertIn(b'+one\n', batch)
         self.assertIn(b'+two\n', batch)
-        before = store.read_bytes()
-        blocked = self.read_store(store, '--next', code=2)
-        self.assertIn(b'--path=c --chunk', blocked.stderr)
-        self.assertEqual(store.read_bytes(), before)
-        missing = [c for c in json.loads(before)['chunks'] if not c['consumed']]
-        self.assertEqual(len(missing), 1)
-        self.assertTrue(missing[0]['oversized'])
-        self.read_store(store, '--path', 'c', '--chunk', str(missing[0]['index']))
-        self.assertIn(b'0 remaining', self.read_store(store, '--next').stdout)
+        while b'0 remaining' not in batch:
+            batch = self.read_store(store, '--next').stdout
+            self.assertLessEqual(len(batch), 2048)
+        self.assert_delivered(store)
 
 
 if __name__ == '__main__':

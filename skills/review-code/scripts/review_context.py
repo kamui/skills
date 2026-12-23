@@ -87,14 +87,17 @@ options nor globs.
 
 `--store FILE` persists the complete context to FILE before any output, as one
 private JSON object, and turns on bounded output: one call prints at most
-`--chunk-bytes` bytes of diff text (default 24000; choose a value below the
-harness's tool-output limit). FILE holds the target's whole diff, so it
-is opened without following symlinks, refused unless it is an unshared regular
-file this user owns, and set to mode 0600 before the first byte is written;
-give it a path only this user can reach (`mktemp -d`), never a predictable
-name in a shared directory. The store splits each diff section into per-file
-blocks and each block into `\n`-aligned chunks of at most `--chunk-bytes`
-bytes, and adds a `## chunks` inventory: one line per chunk, `<section>
+`--chunk-bytes` bytes of diff text (default 28000, below the 30,000 characters
+after which Claude Code replaces a command's output with a short preview).
+A diff whose function-context form exceeds six sevenths of the bound is stored
+with git's usual three context lines instead, and a note says so. `## ranges`
+and `## delta-overlap` still use the function-context hunks. FILE holds the
+target's whole diff, so it is opened without following symlinks, refused
+unless it is an unshared regular file this user owns, and set to mode 0600
+before the first byte is written; give it a path only this user can reach
+(`mktemp -d`), never a predictable name in a shared directory. The store splits each diff section into per-file
+blocks and each block into chunks of whole lines within `--chunk-bytes`,
+cutting a longer line between characters, and adds a `## chunks` inventory: one line per chunk, `<section>
 <path>#<k>/<n> lines=<a>-<b> bytes=<len> consumed|missing`, plus one
 `<section> coverage: complete|incomplete` line per section. A chunk is
 `consumed` once a bounded call has printed it; nothing else marks it. The build
@@ -103,8 +106,8 @@ inventory itself, and on a re-review build `delta-conditions`,
 `delta-manifest`, and `delta-overlap` too -- against the bound before any diff,
 so a diff is printed and consumed only when the whole call's output stayed
 inside it; otherwise the section reads `withheld: ...` and the diff is read
-from the store. A single line longer than the bound is its own chunk, marked
-`oversized`.
+from the store. Only a store from an earlier version holds an `oversized` chunk,
+a longer line kept whole.
 
 `--from FILE` reads the store instead of git and never regenerates the diff.
 Alone it prints the manifest, ranges, history, the small delta sections, and
@@ -118,6 +121,8 @@ the persisted diff byte for byte, and a `missing` chunk is diff text no bounded
 call has printed. Use --next to print the next batch of missing chunks in
 inventory order. The byte limit includes the labels and formatting of that
 batch. A chunk too large to fit with its label needs an explicit --chunk read.
+Reads that mark chunks hold a lock on FILE, so --next calls issued together each
+print a different batch.
 
 The --worktree flag snapshots tracked and non-ignored untracked files using a
 temporary index seeded from HEAD; working files win over staged versions.
@@ -139,6 +144,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -147,13 +153,14 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Literal, Mapping, Optional, TypedDict, cast
+from typing import Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
 STORE_FORMAT = "review-context-store/1"
-DEFAULT_CHUNK_BYTES = 24000
-BOOTSTRAP_CHUNK_BYTES = 64000
+DEFAULT_CHUNK_BYTES = 28000
+CONTINUES_NOTE = "note: the last line continues in the next chunk"
+PLAIN_CONTEXT_NOTE = "note: three context lines per hunk; read enclosing code at the head"
 DiffSection = Literal["diff", "delta-diff"]
 SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
@@ -513,13 +520,29 @@ def build_notes(files: list[FileDiff]) -> list[str]:
 
 
 def notes_for(notes: list[str], paths: set[str]) -> list[str]:
-    """Keep the notes that name one of `paths`."""
+    """Keep the notes that name one of `paths` or cover the whole diff."""
     kept: list[str] = []
     for note in notes:
+        if note == PLAIN_CONTEXT_NOTE:
+            kept.append(note)
         match = NOTE_LINE.match(note)
         if match and match.group(1) in paths:
             kept.append(note)
     return kept
+
+
+def read_diff(revisions: str, bound: Optional[int], cwd: Optional[str]) -> tuple[str, list[str], list[FileDiff]]:
+    """Return the diff text to deliver, its notes, and the function-context hunks behind the ranges.
+
+    Function context can multiply a diff several times over, and output past the
+    harness's limit reaches the reviewer as a preview. Text that would crowd one
+    bounded call falls back to git's usual context.
+    """
+    text = run_git(["diff", "-M", revisions, "--function-context"], cwd)
+    files = parse_diff(text)
+    if bound is None or len(text.encode("utf-8")) <= bound * 6 // 7:
+        return text, build_notes(files), files
+    return run_git(["diff", "-M", "--unified=3", revisions], cwd), [PLAIN_CONTEXT_NOTE], files
 
 
 def build_history(
@@ -606,6 +629,7 @@ def build_delta(
     base_ref: Optional[str],
     full_ranges: list[DiffRange],
     cwd: Optional[str],
+    bound: Optional[int] = None,
 ) -> Delta:
     conditions = build_conditions(head, prior_head, base_ref, cwd)
     delta: Delta = {
@@ -619,13 +643,10 @@ def build_delta(
     }
     if conditions["prior-head-reachable"] != "yes":
         return delta
-    diff_text = run_git(
-        ["diff", "-M", f"{prior_head}...{head}", "--function-context"], cwd
-    )
-    files = parse_diff(diff_text)
+    diff_text, notes, files = read_diff(f"{prior_head}...{head}", bound, cwd)
     delta["manifest"] = build_manifest(prior_head, head, cwd)
     delta["diff"] = diff_text
-    delta["notes"] = build_notes(files)
+    delta["notes"] = notes
     delta["overlap"] = build_overlap(files, full_ranges)
     return delta
 
@@ -763,10 +784,11 @@ def split_blocks(diff_text: str) -> list[DiffBlock]:
 
 
 def chunk_lines(text: str, chunk_bytes: int) -> list[tuple[int, int, int, bool]]:
-    """Cut text into line-aligned chunks: (start line, end line, bytes, oversized).
+    """Cut text into chunks within the bound: (start line, end line, bytes, oversized).
 
-    A line longer than the bound stands alone, flagged oversized; every other
-    chunk holds as many whole lines as fit the bound. Line numbers are 1-based
+    A line longer than the bound is cut between characters into chunks that share
+    its number; every other chunk holds as many whole lines as fit. The flag is
+    false in new stores and kept for ones that hold a longer line whole. Line numbers are 1-based
     within the text. Lines are `\n`-terminated, the splitting `split_blocks` and
     `identify_block` use: a form feed or a Unicode line break inside a diff line
     is text, not a boundary.
@@ -779,7 +801,14 @@ def chunk_lines(text: str, chunk_bytes: int) -> list[tuple[int, int, int, bool]]
         if length > chunk_bytes:
             if count:
                 chunks.append((start, number - 1, size, False))
-            chunks.append((number, number, length, True))
+            part = 0
+            for character in line:
+                width = len(character.encode("utf-8"))
+                if part and part + width > chunk_bytes:
+                    chunks.append((number, number, part, False))
+                    part = 0
+                part += width
+            chunks.append((number, number, part, False))
             start, size, count = number + 1, 0, 0
             continue
         if count and size + length > chunk_bytes:
@@ -796,8 +825,8 @@ def build_chunks(section: DiffSection, diff_text: str, chunk_bytes: int) -> list
     """Inventory one diff section: every block cut into bounded chunks."""
     records: list[Chunk] = []
     for block in split_blocks(diff_text):
-        # Target two chunks per read with one eighth left for labels and escaping.
-        pieces = chunk_lines(block["text"], max(1, (chunk_bytes - chunk_bytes // 8) // 2))
+        # A quarter of the bound leaves room for the longest pair of code fences a chunk can need.
+        pieces = chunk_lines(block["text"], max(1, chunk_bytes // 4))
         cursor = block["offset"]
         for index, (start_line, end_line, size, _) in enumerate(pieces, 1):
             records.append(
@@ -1014,16 +1043,16 @@ def coverage_line(section: DiffSection, chunks: list[Chunk], list_missing: bool)
 
 
 def chunks_section(
-    chunks: list[Chunk], sections: tuple[DiffSection, ...], paths: Optional[list[str]]
+    chunks: list[Chunk], sections: tuple[DiffSection, ...], paths: Optional[list[str]], totals_only: bool = False
 ) -> ViewSection:
-    """The `## chunks` inventory, restricted to `paths` when given."""
+    """The `## chunks` inventory, restricted to `paths` when given, or its coverage lines alone."""
     lines: list[str] = []
     shown: list[Chunk] = []
     coverage: dict[str, str] = {}
     for section in sections:
         section_chunks = [chunk for chunk in chunks if chunk["section"] == section]
         for chunk in section_chunks:
-            if paths is None or chunk["path"] in paths:
+            if not totals_only and (paths is None or chunk["path"] in paths):
                 lines.append(render_chunk_line(chunk))
                 shown.append(chunk)
         summary = coverage_line(section, section_chunks, list_missing=paths is not None)
@@ -1143,6 +1172,7 @@ def build_context(
     base_sha: Optional[str] = None,
     target: Optional[str] = None,
     source_head: Optional[str] = None,
+    bound: Optional[int] = None,
 ) -> ReviewContext:
     merge_base = resolve_commit(merge_base, cwd)
     head = resolve_commit(head, cwd)
@@ -1152,15 +1182,14 @@ def build_context(
         except GitError:
             pass
     manifest = build_manifest(merge_base, head, cwd)
-    diff_text = run_git(["diff", "-M", f"{merge_base}...{head}", "--function-context"], cwd)
-    files = parse_diff(diff_text)
+    diff_text, notes, files = read_diff(f"{merge_base}...{head}", bound, cwd)
     ranges = build_ranges(files)
     context: ReviewContext = {
         "merge_base": merge_base,
         "head": head,
         "manifest": manifest,
         "diff": diff_text,
-        "notes": build_notes(files),
+        "notes": notes,
         "ranges": ranges,
         "history": build_history(merge_base, manifest, cwd),
         "commit_messages": build_commit_messages(merge_base, source_head or head, cwd),
@@ -1175,7 +1204,7 @@ def build_context(
     if target is not None:
         context["target"] = target
     if prior_head is not None:
-        context["delta"] = build_delta(head, prior_head, base_ref, ranges, cwd)
+        context["delta"] = build_delta(head, prior_head, base_ref, ranges, cwd, bound)
     return context
 
 
@@ -1229,6 +1258,16 @@ def write_store(path: str, store: Store) -> None:
     finally:
         if descriptor >= 0:
             os.close(descriptor)
+
+
+def lock_store(path: str) -> TextIO:
+    """Hold the store until the process exits, so concurrent reads cannot deliver one chunk twice."""
+    try:
+        handle = open(path, encoding="utf-8")
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    except OSError as error:
+        raise InputError(f"cannot read store {path}: {error}") from error
+    return handle
 
 
 def load_store(path: str) -> Store:
@@ -1326,6 +1365,7 @@ def emit_bounded(
     store_path: str,
     hint: str,
     greedy: bool = False,
+    selected: bool = False,
 ) -> tuple[ViewSection, int]:
     """Print `chunks` of `section` if they fit `budget`, marking them consumed.
 
@@ -1336,7 +1376,9 @@ def emit_bounded(
     context = store["context"]
     size = sum(chunk["bytes"] for chunk in chunks)
     if size > budget:
-        resume = f"python3 scripts/review_context.py --from {shlex.quote(store_path)}{hint} --next"
+        script = shlex.quote(os.path.abspath(__file__))
+        read = f"python3 {script} --from {shlex.quote(os.path.abspath(store_path))}{hint}"
+        resume = f"{read} --next"
         if greedy:
             section_bytes = section_text(context, section).encode("utf-8")
             by_path: list[tuple[str, list[Chunk]]] = []
@@ -1362,16 +1404,19 @@ def emit_bounded(
                 paths = {chunk["path"] for chunk in fitted}
                 notes_src = context["notes"] if section == "diff" else context["delta"]["notes"]
                 notes = list(notes_for(notes_src, paths))
-                notes.append(
-                    f"note: {skipped} chunk(s) exceeded the {budget}-byte bound. Read missing chunks with {resume}"
-                )
+                notes.append(f"note: {skipped} chunk(s) of the diff are not printed yet. Run{times(store, section)}: {resume}")
                 return diff_section(section, text, notes), remaining
         message = (
             f"withheld: {size} bytes of {section} across {len(chunks)} chunks exceed the "
             f"{budget}-byte bound left in this call (--chunk-bytes {store['chunk_bytes']}); "
-            f"nothing was marked consumed. Read bounded chunks with {resume}. "
+            f"nothing was marked consumed. "
+            + (f"Read the selected paths' chunks one at a time: {read} --path=PATH --chunk K. " if selected
+               else f"Run{times(store, section)}: {resume}. ") +
             f"`## chunks` lists every chunk"
         )
+        source = context["notes"] if section == "diff" else context["delta"]["notes"]
+        if PLAIN_CONTEXT_NOTE in source:
+            message += f"\n{PLAIN_CONTEXT_NOTE}"
         return withheld_section(section, message), budget
     section_bytes = section_text(context, section).encode("utf-8")
     text = "".join(chunk_text(section_bytes, chunk) for chunk in chunks)
@@ -1382,6 +1427,8 @@ def emit_bounded(
         notes = notes_for(context["notes"], paths)
     else:
         notes = notes_for(context["delta"]["notes"], paths)
+    if chunks and not text.endswith("\n") and chunks[-1]["index"] < chunks[-1]["count"]:
+        notes = [*notes, CONTINUES_NOTE]
     return diff_section(section, text, notes), budget - size
 
 
@@ -1474,6 +1521,7 @@ def live_view(
     store: Optional[Store],
     store_path: Optional[str],
     as_json: bool = False,
+    reserve: int = 0,
 ) -> list[ViewSection]:
     """Render a fresh build with selection and, when stored, the output bound."""
     small = {section["name"]: section for section in small_sections(context)}
@@ -1521,14 +1569,15 @@ def live_view(
             rest += [small["ranges"], small["history"]]
         if context.get("delta") is not None:
             rest += [small["delta-conditions"], small["delta-manifest"], small["delta-overlap"]]
-        rest.append(chunks_section(chunks, context_sections(context), selected_paths))
-        budget = max(0, store["chunk_bytes"] - other_output_bytes(rest, as_json, len(chunks)))
+        rest.append(chunks_section(chunks, context_sections(context), selected_paths, bootstrap))
+        budget = max(0, store["chunk_bytes"] - other_output_bytes(rest, as_json, len(chunks)) - reserve)
         for section, chosen in chosen_blocks.items():
             wanted = {block["path"] for block in chosen}
             section_chunks = [c for c in chunks if c["section"] == section and c["path"] in wanted]
             hint = "" if section == "diff" else f" --section {section}"
             diffs[section], budget = emit_bounded(
-                store, section, section_chunks, budget, store_path, hint, greedy=bootstrap
+                store, section, section_chunks, budget, store_path, hint, greedy=bootstrap and not selections,
+                selected=bool(selections),
             )
     sections.append(diffs["diff"])
     if not bootstrap:
@@ -1540,18 +1589,22 @@ def live_view(
         sections.append(diffs["delta-diff"])
         sections.append(small["delta-overlap"])
     if store is not None:
-        sections.append(chunks_section(chunks, context_sections(context), selected_paths))
+        sections.append(chunks_section(chunks, context_sections(context), selected_paths, bootstrap))
     return sections
 
 
 def next_batch(store: Store, section: DiffSection, as_json: bool) -> tuple[str, list[Chunk]]:
     """Return a bounded prefix of the missing chunks. The caller commits delivery after stdout flushes."""
-    context = store["context"]
-    if section not in context_sections(context):
+    if section not in context_sections(store["context"]):
         raise InputError(f"store has no {section} section (built without --prior-head)")
     missing = [c for c in store["chunks"] if c["section"] == section and not c["consumed"]]
-    budget = store["chunk_bytes"]
-    data = section_text(context, section).encode("utf-8")
+    return pack_batch(store, section, missing, section_text(store["context"], section).encode("utf-8"), as_json)
+
+
+def pack_batch(
+    store: Store, section: DiffSection, missing: list[Chunk], data: bytes, as_json: bool
+) -> tuple[str, list[Chunk]]:
+    context, budget = store["context"], store["chunk_bytes"]
     notes = context["notes"] if section == "diff" else context["delta"]["notes"]
     by_path = {m.group(1): note for note in notes if (m := NOTE_LINE.match(note))}
     pieces: list[str] = []
@@ -1576,7 +1629,10 @@ def next_batch(store: Store, section: DiffSection, as_json: bool) -> tuple[str, 
                 item["note"] = note
             piece = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
         else:
-            piece = render_verbatim_diff_section(chunk_label(chunk), text, [note] if note else []) + "\n"
+            shown = [note] if note else []
+            if not text.endswith("\n") and chunk["index"] < chunk["count"]:
+                shown.append(CONTINUES_NOTE)
+            piece = render_verbatim_diff_section(chunk_label(chunk), text, shown) + "\n"
         used += len(piece.encode("utf-8")) + (len(separator) if pieces else 0)
         if len(header(len(pieces) + 1)) + used > budget:
             break
@@ -1591,12 +1647,54 @@ def next_batch(store: Store, section: DiffSection, as_json: bool) -> tuple[str, 
     return output, missing[:len(pieces)]
 
 
+def batches_left(store: Store, section: DiffSection) -> int:
+    """Count the Markdown --next calls that would deliver the rest of `section`."""
+    missing = [c for c in store["chunks"] if c["section"] == section and not c["consumed"]]
+    data = section_text(store["context"], section).encode("utf-8")
+    calls = 0
+    while missing:
+        calls += 1
+        try:
+            _, delivered = pack_batch(store, section, missing, data, False)
+        except InputError:  # an older store's oversized chunk needs its own --chunk read
+            delivered = missing[:1]
+        missing = missing[len(delivered):]
+    return calls
+
+
+def times(store: Store, section: DiffSection) -> str:
+    """Say how often to run --next when one call cannot deliver the rest."""
+    calls = batches_left(store, section)
+    return f" {calls} times in one message" if calls > 1 else ""
+
+
+def bounded_output(store: Store, as_json: bool, render: Callable[[int], list[ViewSection]]) -> str:
+    """Render a call whose output, labels and escaping included, stays inside the bound.
+
+    `render` prints diff text into the bound less the bytes it is given and marks
+    it consumed. Output past the bound may reach the reviewer as a preview, so each
+    try starts from the saved delivery state and the last one withholds every diff.
+    """
+    before = [chunk["consumed"] for chunk in store["chunks"]]
+    reserve, output = 0, ""
+    for attempt in range(6):
+        for chunk, consumed in zip(store["chunks"], before):
+            chunk["consumed"] = consumed
+        output = render_view(render(reserve if attempt < 5 else store["chunk_bytes"]), as_json)
+        over = len(output.encode("utf-8")) - store["chunk_bytes"]
+        if over <= 0 or before == [chunk["consumed"] for chunk in store["chunks"]]:
+            break
+        reserve += over
+    return output
+
+
 def store_view(
     store: Store,
     store_path: str,
     section: DiffSection,
     selections: list[str],
     chunk_index: Optional[int],
+    reserve: int = 0,
 ) -> list[ViewSection]:
     """Render a bounded read from the store; marks what it prints consumed."""
     context = store["context"]
@@ -1622,12 +1720,14 @@ def store_view(
             )
         section_chunks = available
     hint = "" if section == "diff" else f" --section {section}"
-    budget = store["chunk_bytes"]
+    budget = store["chunk_bytes"] - reserve
     if chunk_index is not None and section_chunks and section_chunks[0]["oversized"]:
-        budget = max(budget, section_chunks[0]["bytes"])
-    rendered, _ = emit_bounded(store, section, section_chunks, budget, store_path, hint)
+        budget = section_chunks[0]["bytes"]  # an older store holds this line whole
+    rendered, _ = emit_bounded(store, section, section_chunks, budget, store_path, hint, selected=True)
     sections = [selection_section(manifest, paths, len(manifest)), rendered]
-    sections.append(chunks_section(chunks, (section,), paths))
+    # The inventory of a very long file would outgrow the one chunk it accompanies.
+    long_file = chunk_index is not None and section_chunks[0]["count"] > 60
+    sections.append(chunks_section(chunks, (section,), paths, long_file))
     return sections
 
 
@@ -1738,6 +1838,7 @@ def main() -> int:
 
     try:
         if arguments.store_from:
+            lock = lock_store(arguments.store_from)
             saved = load_store(arguments.store_from)
             if arguments.next:
                 output, delivered = next_batch(saved, arguments.section, arguments.json)
@@ -1748,12 +1849,15 @@ def main() -> int:
                         chunk["consumed"] = True
                     write_store(arguments.store_from, saved)
                 return 0
-            view = store_view(
-                saved, arguments.store_from, arguments.section, arguments.path, arguments.chunk
-            )
+            def read(reserve: int) -> list[ViewSection]:
+                return store_view(saved, arguments.store_from, arguments.section, arguments.path, arguments.chunk, reserve)
+
+            # One chunk is a quarter of the bound, so naming it always delivers it.
+            sys.stdout.write(render_view(read(0), arguments.json) if arguments.chunk is not None
+                             else bounded_output(saved, arguments.json, read))
+            sys.stdout.flush()
             if arguments.path:
                 write_store(arguments.store_from, saved)
-            sys.stdout.write(render_view(view, arguments.json))
             return 0
         snapshot = snapshot_worktree() if arguments.worktree else None
         raw_base, raw_head = arguments.base, arguments.head
@@ -1774,6 +1878,7 @@ def main() -> int:
             arguments.merge_base = run_git(["merge-base", base_sha, head_sha]).strip()
             arguments.head = head_sha
             target = f"{raw_base}...{raw_head}"
+        bound = DEFAULT_CHUNK_BYTES if arguments.chunk_bytes is None else arguments.chunk_bytes
         context = build_context(
             arguments.merge_base,
             arguments.head,
@@ -1782,6 +1887,7 @@ def main() -> int:
             base_sha=base_sha,
             target=target,
             source_head=snapshot["source_head"] if snapshot is not None else None,
+            bound=bound if arguments.store else None,
         )
         if snapshot is not None:
             context["snapshot"] = snapshot
@@ -1793,16 +1899,15 @@ def main() -> int:
             return 0
         store: Optional[Store] = None
         if arguments.store:
-            default_bound = BOOTSTRAP_CHUNK_BYTES if raw_base else DEFAULT_CHUNK_BYTES
-            store = make_store(
-                context,
-                default_bound if arguments.chunk_bytes is None else arguments.chunk_bytes,
-            )
+            store = make_store(context, bound)
             write_store(arguments.store, store)
-        view = live_view(context, arguments.path, store, arguments.store, arguments.json)
-        if store is not None:
-            write_store(arguments.store, store)
-        sys.stdout.write(render_view(view, arguments.json))
+        if store is None:
+            sys.stdout.write(render_view(live_view(context, arguments.path, None, None, arguments.json), arguments.json))
+            return 0
+        sys.stdout.write(bounded_output(store, arguments.json, lambda reserve: live_view(
+            context, arguments.path, store, arguments.store, arguments.json, reserve)))
+        sys.stdout.flush()
+        write_store(arguments.store, store)
     except GitError as error:
         print(f"review_context: {error.command} failed: {error.detail}", file=sys.stderr)
         return 2

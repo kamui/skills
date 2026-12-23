@@ -320,8 +320,8 @@ def main() -> int:
                 failures.append(f"{case}: fresh store is not reported as 0 chunks consumed")
             if not re.search(r"^diff big\.txt#1/\d+ lines=1-\d+ bytes=\d+ missing$", inventory, re.MULTILINE):
                 failures.append(f"{case}: inventory lacks a missing big.txt#1 line")
-            if not re.search(r"^diff long\.txt#\d/\d lines=\d+-\d+ bytes=5002 missing oversized$", inventory, re.MULTILINE):
-                failures.append(f"{case}: inventory does not flag long.txt's 5002-byte line as oversized")
+            if "oversized" in inventory or len(re.findall(r"^diff long\.txt#", inventory, re.MULTILINE)) < 3:
+                failures.append(f"{case}: long.txt's 5002-byte line was not cut into bounded chunks")
             full_diff = persisted["context"]["diff"]
             if full_diff.rstrip("\n") not in diff:
                 failures.append(f"{case}: the persisted diff differs from the no-option diff")
@@ -387,6 +387,8 @@ def main() -> int:
                 if body is None:
                     failures.append(f"{case}: no fenced diff when reading {chunk_label(chunk)}")
                     break
+                if "note: the last line continues in the next chunk" in read.stdout:
+                    body = body[:-1]  # Markdown closes the partial line
                 if len(body.encode("utf-8")) != chunk["bytes"]:
                     failures.append(
                         f"{case}: {chunk_label(chunk)} printed {len(body.encode('utf-8'))} bytes, "
@@ -525,7 +527,7 @@ def main() -> int:
         )
         # A stored re-review: the large full diff is withheld while the small delta fits.
         delta_store = store_path + ".delta"
-        output = run("--head", third, "--prior-head", head, "--base-ref", "trunk", "--store", delta_store, "--chunk-bytes", "4000")
+        output = run("--head", third, "--prior-head", head, "--base-ref", "trunk", "--store", delta_store, "--chunk-bytes", "6000")
         if output is not None:
             inventory = section_of(output, "chunks")
             if "withheld:" not in section_of(output, "diff"):

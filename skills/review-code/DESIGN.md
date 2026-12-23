@@ -1,6 +1,6 @@
 # Review-code design
 
-One reviewer checks whether a change meets its requirements and is safe to merge. The reviewer decides what the evidence proves. Three scripts collect the inputs, pin the code and validate the review record. [`review-code-publish`](../review-code-publish/SKILL.md) owns authorization and all writes to the forge.
+One reviewer checks whether a change meets its requirements and is safe to merge. The reviewer decides what the evidence proves. Two subagents read the change independently and only suggest candidates. Three scripts collect the inputs, pin the code and validate the review record. [`review-code-publish`](../review-code-publish/SKILL.md) owns authorization and all writes to the forge.
 
 ## Rule ownership
 
@@ -9,6 +9,7 @@ One reviewer checks whether a change meets its requirements and is safe to merge
 | What changes | Where to change it |
 | --- | --- |
 | How the reviewer searches for defects, proves them, ranks them and chooses a verdict | [SKILL.md](SKILL.md) |
+| What the second readers look for and return | [Second readers](references/second-readers.md) |
 | Branch selection, working-tree snapshots and diff delivery | [Local targets](references/local.md) and [review_context.py](scripts/review_context.py) |
 | Pull request inputs, pagination and issue collection | [Pull requests](references/pull-request.md) and [forge_packet.py](scripts/forge_packet.py) |
 | Requirements, versioned contracts, compatibility, tests and supplied checks | [Review evidence](references/review-evidence.md). [`implement-publish`](../implement-publish/SKILL.md) also uses its rules for supplied checks. |
@@ -24,7 +25,7 @@ Supplied issues and specifications take precedence when establishing intent. Pul
 
 For a range, `review_context.py` saves revisions, commit messages, the file list and the diff in one call. A working-tree snapshot uses a temporary index so files on disk take precedence over staging. Dirty submodule contents remain unreviewed unless explicitly ignored.
 
-The store tracks delivery separately for the full diff and the delta. Each `--next` read prints the next missing chunks in order and records progress after flushing the output. A chunk that cannot fit with its label needs a separate read by path and number.
+The store tracks delivery separately for the full diff and the delta. A call that prints diff text stays within 28,000 bytes, labels and escaping included, because Claude Code replaces output over 30,000 characters with a short preview. A chunk counts as delivered only when the whole output fits. A line longer than a chunk is cut between characters. When the diff with function context would crowd that limit, the store keeps git's usual three context lines and the reviewer reads the enclosing code at the head. The build says how many `--next` calls deliver the rest. Every read records progress after flushing its output. A lock on the store lets the reviewer send `--next` calls together.
 
 Printing a chunk does not establish that the reviewer examined the file. The reviewer accounts for each file. The `all-reviewed` shorthand requires a first full review with a manifest, complete diff delivery and no dirty submodules. The finalizer requires explicit file rows when it sees a prior record, prior items, a prior head or a store built with `--prior-head`. The reviewer identifies their own earlier discussion in the packet.
 
@@ -32,7 +33,11 @@ For a pull request, `forge_packet.py fetch` queries the base repository and save
 
 ## Review and verification
 
-The reviewer checks every changed hunk, even after finding a blocker. The second pass asks what would still fail if the proposed fix worked. For files with no suspected defect, the reviewer rechecks invariants and key callers, reading only the context still missing.
+The reviewer checks every changed hunk, even after finding a blocker, and searches every file before reproducing anything. After that search and before custom probes, two subagents with fresh contexts read the same change under briefs that favor breadth. Separate reviews of one change miss different problems, even when they open the same code. Reader A starts from the changed lines. Reader B starts from the people who extend, configure, share, document or call the code.
+
+The request leaves out the reviewer's candidates so that each search stays independent, and neither reader sees the other's leads. The readers run nothing and their replies carry no authority. The reviewer traces each line and reports only what the trace proves. A lead is often right about the fault and wrong about a second path, so the reviewer opens each path before naming it. A client without a subagent tool, or a failed one, costs the review only the extra candidates. The reviewer starts each reader once and never retries it.
+
+Proven leads used to disappear when the reviewer folded them into a broader finding whose text named other cases. The composition therefore answers each numbered lead in `leads`. The finalizer rejects a missing answer. A lead that matches a prior item names it in `prior`, and a new case of that item needs its own finding, because the finalizer publishes cases only through findings written in the composition. When several leads share a finding, it requires a `case` for all but one and publishes each case after the impact. A lead can also match another lead, become a question, or be recorded as refuted or unproven. These answers stay in `composition.json`.
 
 ### What belongs in a finding
 
@@ -40,9 +45,9 @@ A finding connects the expected behavior, trigger and faulty step to the first o
 
 > When a user clears their display name, the serializer drops the empty string. The server treats the missing field as unchanged, so the old name reappears after a refresh.
 
-The reviewer verifies every factual detail, including examples and claims about prior behavior. Cases belong together only when they share both a cause and a fix. The reviewer gives the result for each case and states shared results once.
+The reviewer verifies every factual detail, including examples and claims about prior behavior. Refuted claims have usually extended a true finding to a caller, input or outcome nobody traced, so each one needs its own trace. Cases belong together only when they share both a cause and a fix. The reviewer gives the result for each case and states shared results once.
 
-A complete trace through inspected code can prove any finding. The reviewer compares revisions through the diff or `git show`. A focused probe at the reviewed head helps when the trace leaves competing explanations. If platform support is uncertain, the trigger states when the proven failure occurs. The reviewer records an unresolved claim as a question or unfinished work and discards refuted claims.
+A complete trace through inspected code can prove any finding. The reviewer compares revisions through the diff or `git show`. When traces leave competing explanations, one script at the reviewed head settles them together after the search. If platform support is uncertain, the trigger states when the proven failure occurs. The reviewer records an unresolved claim as a question or unfinished work and discards refuted claims.
 
 ### What blocks approval
 
