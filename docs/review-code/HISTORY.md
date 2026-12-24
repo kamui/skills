@@ -1649,6 +1649,6 @@ Three pull requests reviewed on 2026-12-23 and 2026-12-24 (#479, #481 and one in
 
 A follow-up now reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. A requested full re-review lifts the limit. `resolve-review` still answers every optional finding. It now weighs the harm against the size of the fix and the new code to review, and the reply says what decided it.
 
-A follow-up also accepts a `consider` item the author declined for a reason that holds or closed without action. Before, a decline alone never settled a finding, so an optional one could become `disputed` and keep rounds going.
+A follow-up also accepts a `consider` item the author declined for a reason that holds, or whose thread anyone resolved without a reply or fix. Before, a decline alone never settled a finding, so an optional one could become `disputed` and keep rounds going.
 
 `finish-it` still runs a round when an approval carries optional findings. The effect on the number of rounds has not been measured.
