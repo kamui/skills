@@ -57,7 +57,7 @@ Your next message must open code. Follow the brief below and add only failures t
 
 For each candidate, open the failing line and the caller that reaches it, unless the printed diff or an earlier read shows them. Put these reads in one message. Keep the finding and delete any detail not shown in what you opened.
 
-These rules cover all text the author reads, including replacements and question evidence. A replacement may only remove, narrow, or add a fact needed for accuracy. Open the code that shows any new fact first. To keep a flagged word in the final text, cite in `seen` the lines that show it holds. Otherwise name the case you traced. Most flagged findings are true.
+These rules cover all text the author reads, including replacements and question evidence. A replacement may only remove, narrow or add a fact needed for accuracy. Open the code that shows any new fact first. Prefer replacing a flagged word with the case you traced. To keep the word, look for a counterexample first and say in `holds` what you looked for and where. Most flagged findings are true.
 
 - `any`, `all`, `always`, `never`, `only`: look for a counterexample. {sweeping}
 - `no longer`, `previously`: open the merge-base version with `git show {merge_base}:<path>`. {history}

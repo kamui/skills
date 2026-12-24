@@ -147,12 +147,13 @@ JSON
   `performance`, `maintainability` or `requirement`. Every
   `must-fix`, security and compatibility finding needs `seen`
   and `trace`.
-- Use `trigger`, `result`, `fix`, `title` or `at` only to narrow
-  or correct recorded text, or move the location. Add nothing
-  else to the text. A finding or question with a flagged word
-  needs `seen`.
-- Use `same_as` only when trigger and result both match. Never
-  merge a proven failure into a question.
+- Use `trigger`, `result`, `fix`, `title` or `at` only to
+  narrow, correct or move a candidate. Add no other text. Set
+  `holds` on a flagged finding or question to the counterexample
+  you looked for and where, with a `path:line`.
+- Use `same_as` only when trigger and result match. Keep the
+  narrower correct candidate. Never merge a proven failure into
+  a question.
 - Drop a candidate only if it is out of scope, or a line or
   probe disproves that same trigger and result. A probe of
   another input proves nothing. Otherwise keep the narrower

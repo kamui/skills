@@ -23,8 +23,8 @@ Input of `--record`, one line per candidate, with ` | ` inside code protected by
 `keep` and `question` may replace `trigger`, `result`, `title`, `at` (path:start-end) or `id`; `keep` also
 `fix`, `fix_at` (another repair site) and `source`. Either needs `holds` when its final trigger, result or
 `evidence` has a flagged word: one sentence naming the counterexample looked for and where, with a `path:line`. It
-covers every flagged word in the answer and stays in decisions.json. Fixes, titles and `settled_by` ask for
-something, so they are not checked.
+covers every flagged word in the answer, stays in decisions.json and is ignored where nothing needs it. Fixes,
+titles and `settled_by` ask for something, so they are not checked.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ HARMLESS = re.compile(r"\b(?:if any|whether any|at all|after all|above all|first
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 PROVEN_KINDS = ("security", "compatibility")
-SHARED = {"trigger", "result", "title", "at", "id", "holds"}
+SHARED = {"trigger", "result", "title", "at", "id"}
 ANSWERS = {"keep": SHARED | {"seen", "trace", "fix", "fix_at", "source"}, "question": SHARED | {"seen", "evidence", "settled_by"},
            "same_as": set(), "prior": set(), "drop": set()}
 
@@ -365,11 +365,11 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
             problem(name, f"give exactly one of {', '.join(ANSWERS)}")
             continue
         kind = kinds[0]
-        unknown = sorted(set(answer) - ANSWERS[kind] - {kind})
+        unknown = sorted(set(answer) - ANSWERS[kind] - {kind, "holds"})
         if unknown:
             problem(name, f"`{kind}` takes no {', '.join(unknown)}")
         value = text_of(answer, kind)
-        blank = [key for key in answer if key != "seen" and not text_of(answer, key)]
+        blank = [key for key in answer if key not in ("seen", "holds") and not text_of(answer, key)]
         if blank:
             problem(name, f"write text in {', '.join(blank)}")
             continue
@@ -415,7 +415,7 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
         if words and "holds" not in answer:
             problem(name, f"the final text says {', '.join(f'`{word}`' for word in words)}; name the case you traced instead, or add "
                           "`holds`: one sentence with the counterexample you looked for and where, as `path:line`")
-        elif "holds" in answer and not CITED.search(text_of(answer, "holds")):
+        elif words and not CITED.search(text_of(answer, "holds")):
             problem(name, "`holds` names where you looked for the counterexample, with at least one `path:line`")
         if kind == "question":
             if "evidence" not in answer or "settled_by" not in answer:

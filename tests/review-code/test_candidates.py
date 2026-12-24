@@ -302,7 +302,10 @@ class Candidates(unittest.TestCase):
         out = self.finalize({"A1": {**proven, "holds": "I looked."}, "A3": {**ask, "holds": "Read main:py."}, **rest}, code=1)
         for name in ("A1", "A3"):
             self.assertIn(f"decisions.{name}: `holds` names where you looked", out)
-        # One `holds` covers the whole answer. Narrowed text needs none, and one that is not needed does no harm.
+        # One that nothing needs is no error, whatever it says and whichever answer it is on.
+        self.finalize({"A1": {"drop": "main.py:3 stops it.", "holds": "x"}, "A2": {**keep, "holds": "I looked."}, "A3": {"same_as": "A2", "holds": ""},
+                       "A4": {**rest["A4"], "holds": ""}})
+        # One `holds` covers the whole answer, and narrowed text needs none.
         self.finalize({"A1": {**proven, **holds}, "A3": {**ask, **holds}, **rest, "A2": {**keep, **holds}}, status="Changes Requested")
         self.assertIn("It never returns.", self.payload()[0]["markdown"])
         self.assertIn("Looked for a caller", (self.private / "decisions.json").read_text(encoding="utf-8"))
