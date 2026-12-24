@@ -75,9 +75,10 @@ share. The summary lists both under `Settled premises` for the next round.
 
 `leads` answers a second reader line by line: `received` is how many lines came
 back and `answers` maps each lead (`A1`, `A2`) to one of `finding`, `question`,
-`prior`, `same_as`, `refuted` or `unproven`. When one finding settles several leads, all
-but one carry a `case`, which the finalizer appends to that finding's impact.
-The answers stay in composition.json.
+`prior`, `same_as`, `refuted` or `unproven`. When one finding settles several
+leads, at most one may omit its `case`, and only if `trigger` and `impact`
+already describe it. The finalizer appends each `case` to that finding's
+impact. The answers stay in composition.json.
 
 Each prior item may add `reply` (drafted reply prose, or null), `thread_id`
 and `comment_id`: both null for an item without a forge thread, otherwise the
@@ -2653,8 +2654,9 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
         for key in RECORD_SECTIONS:
             if key not in record:
                 hint = {
-                    "repository": ("write the repository's `owner/name` or its absolute path. Use a percent-encoded "
-                                   "file URI for paths with nonprintable characters or undecodable bytes"),
+                    "repository": ("on a follow-up, reuse the prior record's exact value. Otherwise write the repository's "
+                                   "`owner/name` or its absolute path. Use a percent-encoded file URI for paths with "
+                                   "nonprintable characters or undecodable bytes"),
                     "verification": 'write `{"tasks": [], "outstanding": []}` when both lists are empty',
                 }.get(key, "write an empty list when there is none")
                 report.add("record", "accounting", f"`{key}` is required; {hint}")

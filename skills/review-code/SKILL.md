@@ -158,8 +158,8 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
 JSON
 ```
 
-- For a store built with `--base`, the finalizer supplies
-  target and revision metadata, description, repository,
+- With a `--base` store, the finalizer supplies target and
+  revision metadata, description, repository when available,
   paths and lineage. It derives coverage and turns inline
   `proof` into a demonstrated task.
 - Anchor each finding to the smallest changed range showing

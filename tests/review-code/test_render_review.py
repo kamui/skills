@@ -1025,6 +1025,19 @@ class PriorRecord(unittest.TestCase):
         checked = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r1, "--lineage", r2, "--lineage", r3, r3.parent])
         self.assertEqual(checked.returncode, 0, checked.stdout)
 
+    def test_missing_repository_reuses_the_prior_value(self):
+        literal = str(self.root / "a\tb")
+        composition = self.composition(findings=[self.must_fix()], tasks=[self.proof()])
+        composition["record"]["repository"] = literal
+        r1 = self.accepted(self.directory(), 0, composition)
+        follow_up = self.composition(status="Approved", prior_items=self.open_items("fixed")[:1])
+        del follow_up["record"]["repository"]
+        self.refused(self.finalize(self.directory(), 1, follow_up, r1), "on a follow-up, reuse the prior record's exact value", "accounting")
+        follow_up["record"]["repository"] = Path(literal).as_uri()
+        self.refused(self.finalize(self.directory(), 1, follow_up, r1), "but the prior record reviewed")
+        follow_up["record"]["repository"] = literal
+        self.accepted(self.directory(), 1, follow_up, r1)
+
     def test_a_record_from_when_verifiers_ruled_continues(self):
         """A record finalized before v5b-39 passes --check and continues; its confirmation is proved again, not carried."""
         r1 = self.first()
