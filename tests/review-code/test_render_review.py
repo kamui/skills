@@ -1572,6 +1572,7 @@ class CompactAuthoringTests(unittest.TestCase):
             ("https://example.invalid/acme/payments.git/", "acme/payments"),
             ("https://example.invalid/acme/payments/?next=other/repo", "acme/payments"),
             ("git@github.com:acme/payments.git", "acme/payments"),
+            ("name@realm@example.invalid:acme/payments.git", "acme/payments"),
             ("git@[::1]:acme/payments.git", "acme/payments"),
             ("ssh://git@github.com:2222/acme/payments.git", "acme/payments"),
         ):

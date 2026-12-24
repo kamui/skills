@@ -1164,7 +1164,7 @@ def remote_coordinate(url: str) -> Optional[str]:
             return None
         path = remote.path
     else:
-        scp = re.fullmatch(r"(?:[^/:@]+@)?(?:\[[^]]+\]|[^/:@]+):(.+)", url)
+        scp = re.fullmatch(r"(?:[^/:]+@)?(?:\[[^]]+\]|[^/:@]+):(.+)", url)
         if not scp:
             return None
         path = scp.group(1)
