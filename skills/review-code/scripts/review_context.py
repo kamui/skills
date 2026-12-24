@@ -180,6 +180,8 @@ STORE_FORMAT = "review-context-store/1"
 DEFAULT_CHUNK_BYTES = 28000
 CONTINUES_NOTE = "note: the last line continues in the next chunk"
 PLAIN_CONTEXT_NOTE = "note: three context lines per hunk; read enclosing code at the head"
+NO_REPOSITORY_NOTE = ("\nnote: no repository was found; set `record.repository` to `owner/name` or the checkout's absolute path "
+                      "when you finalize\n")
 DiffSection = Literal["diff", "delta-diff"]
 SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
@@ -1222,9 +1224,6 @@ def build_context(
         "commit_messages": build_commit_messages(merge_base, source_head or head, cwd),
     }
     repo = infer_repository(cwd)
-    if repo is None and base_sha is not None:  # a local target without a remote is named by its path
-        root = run_git(["rev-parse", "--show-toplevel"], cwd).rstrip("\n")
-        repo = root if root.isprintable() and "\ufffd" not in root else None
     if repo is not None:
         context["repository"] = repo
     if base_sha is not None:
@@ -1998,11 +1997,11 @@ def main() -> int:
         if store is None:
             sys.stdout.write(render_view(live_view(context, arguments.path, None, None, arguments.json), arguments.json))
             return 0
-        brief = ""
+        tail = "" if "repository" in context or arguments.json else NO_REPOSITORY_NOTE
         if arguments.brief:
-            brief = "\n" + search_step(store, arguments.store, "diff", False, "A", None)[0]
+            tail += "\n" + search_step(store, arguments.store, "diff", False, "A", None)[0]
         sys.stdout.write(bounded_output(store, arguments.json, lambda reserve: live_view(
-            context, arguments.path, store, arguments.store, arguments.json, reserve), brief))
+            context, arguments.path, store, arguments.store, arguments.json, reserve), tail))
         sys.stdout.flush()
         write_store(arguments.store, store)
     except GitError as error:

@@ -91,7 +91,7 @@ class Candidates(unittest.TestCase):
         value = {"run": {"issues": [], "specs": []},
                  "summary": {"status": status, "intent": "Change f0.", "issue_fit": "Matches.", "coverage": "Full diff.", "check_details": []},
                  "decisions": decisions, "prior_items": [],
-                 "record": {"requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": [], "outstanding": []}},
+                 "record": {"repository": "acme/cart", "requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": [], "outstanding": []}},
                  **changes}
         return self.script(RENDER, "--store", self.store, *extra, *([] if again else ["--stdin"]), self.private, stdin=json.dumps(value), code=code)
 
@@ -134,6 +134,25 @@ class Candidates(unittest.TestCase):
             self.assertIn(f"Reply with `{letter}: 2 recorded` and nothing else.", reply)
             self.assertNotIn("Brief", reply)
         self.assertEqual([item["id"] for letter in "AB" for item in self.lists()[letter]["items"]], ["A1", "A2", "B1", "B2"])
+
+    def test_simultaneous_recording_loses_no_line(self):
+        self.build()
+        rounds = 15
+        with ThreadPoolExecutor(2) as pool:
+            for number in range(rounds):
+                list(pool.map(lambda letter: self.record(letter, line(fix=f"Fix {letter}{number}."), reader=True), "AB"))
+        for letter in "AB":
+            self.assertEqual([item["fix"] for item in self.lists()[letter]["items"]], [f"Fix {letter}{n}." for n in range(rounds)])
+
+    def test_setup_says_when_no_repository_was_found(self):
+        note = "note: no repository was found; set `record.repository` to `owner/name` or the checkout's absolute path"
+        shown = self.build("--brief", "A")
+        self.assertEqual(shown.count(note), 1)
+        self.assertLess(shown.index(note), shown.index("## Brief A"))
+        self.assertNotIn("repository", json.loads(self.store.read_text(encoding="utf-8"))["context"])
+        json.loads(self.build("--json"))
+        self.git("remote", "add", "origin", "https://github.com/acme/cart.git")
+        self.assertNotIn("no repository was found", self.build())
 
     def test_reviewer_follows_the_brief_of_a_reader_that_failed(self):
         for recorded, absent in (("A", "B"), ("B", "A")):
@@ -258,7 +277,6 @@ class Candidates(unittest.TestCase):
         self.assertEqual(items["old/keep-gone"]["anchor"]["side"], "LEFT")
         self.assertIn("**Why it matters:** Possible failure: A caller passes 1.", items["cart/is-5-subtracted-on-purpose"]["markdown"])
         record = json.loads((self.private / "record.json").read_text(encoding="utf-8"))
-        self.assertEqual(record["record"]["repository"], str(self.repo.resolve()))
         self.assertEqual([(task["id"], task["evidence"]) for task in record["record"]["verification"]["tasks"]],
                          [("cart/return-c", "main() calls `f0`. Lines: cart.py:7, lib/x.py:3-9."),
                           ("old/keep-gone", "A plugin imports it. Lines: old.py:1.")])
@@ -337,7 +355,7 @@ class Candidates(unittest.TestCase):
         self.step(*section, "--record", "B", stdin=line(trigger="Another caller passes 2.") + "\n")
         open_item = {"id": "cart/return-c", "classification": "still-open", "action": "must-fix", "note": "Still returns b."}
         changes = dict(status="Changes Requested", prior_items=[open_item], run={"issues": [], "specs": [], "prior_head": old},
-                       record={"requirements": [], "files": files, "check_evidence": [],
+                       record={"repository": "acme/cart", "requirements": [], "files": files, "check_evidence": [],
                                "verification": {"tasks": [], "outstanding": []}})
         proof = {"seen": ["cart.py:7"], "trace": "main() still calls it."}
         out = self.finalize({"A1": {"prior": "cart/return-c"}, "B1": {"drop": "x"}}, "--prior-record", prior, code=1, **changes)

@@ -149,14 +149,14 @@ JSON
   and `trace`.
 - Add `trigger`, `result`, `fix`, `title` or `at` only to
   replace recorded text or its location. Use `same_as` only
-  when the trigger and the result both match. Before you drop
+  when trigger and result both match. Before you drop
   a candidate, keep the narrower failure you can prove.
 - With a `--base` store, the finalizer supplies target and
-  revision metadata, description, repository, paths and
-  lineage.
+  revision metadata, description, repository when available,
+  paths and lineage.
 - Leave `requirements` empty without a formal requirement.
-  Each row has a `source`, a `class` (`acceptance`,
-  `supporting` or `artifact`), a `disposition` (`met`,
+  Each row has `source`, `class` (`acceptance`,
+  `supporting` or `artifact`), `disposition` (`met`,
   `partial` or `not-verifiable`) and `evidence`.
 - Use `"files":"all-reviewed"` only on a first full review
   after reading every diff chunk. Otherwise list each file's
@@ -173,7 +173,7 @@ JSON
   `{"id":"...","claim":"...","settled_by":"what would settle the claim"}`
   to `verification.outstanding`.
 
-If validation rejects the input, fix every problem it lists in
+If validation rejects the input, fix every listed problem in
 `decisions.json` and rerun without `--stdin` or the heredoc.
 After exit 0, do not reread `report.md` or render again unless
 correcting a factual error.
