@@ -10,11 +10,11 @@ Return `duplicate-review` (existing URL; rerun with shortcut `off` only on reque
 
 ## Delta scope and carrying state
 
-Inspect the `delta-*` sections of the `--prior-head` store. Review `delta-diff` (`--section delta-diff`) when all hold: `ancestor: yes`, `merge-base-unchanged: yes`, prior trailer has `files=complete` (or `coverage=complete` if no `files` key), and `delta-overlap` shows bounded interactions. Otherwise review the full diff and record the failed condition. Widen a delta to the full enclosing range at head when a hunk overlaps an open prior finding.
+Inspect the `delta-*` sections of the `--prior-head` store. Review `delta-diff` (`--section delta-diff`) and set `run.prior_head` to the full 40-character `--prior-head` SHA when all hold: `ancestor: yes`, `merge-base-unchanged: yes`, prior trailer has `files=complete` (or `coverage=complete` if no `files` key), and `delta-overlap` shows bounded interactions. Otherwise review the full diff, omit `run.prior_head`, and record the failed condition. Widen a delta to the full enclosing range at head when a hunk overlaps an open prior finding.
 
 When `ancestor: yes`, even on a full diff, report a new `consider` finding only if changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a prior question or `Unfinished verification` item. Answer a dropped lead with `refuted: outside re-review scope`. A requested full re-review lifts the limit.
 
-Carry every unresolved item. Keep each prior `Unfinished verification` item in `outstanding` until a task or exact-head check settles it. Copy unchanged settled premises from the prior summary (`Settled premises`) into `record.verification.carried_premises` (`id`, `area`, `premise`, `head`); re-challenge any affected by the delta, callers, config, or dependencies, and any not previously settled.
+Carry unresolved items; keep prior `Unfinished verification` in `outstanding` until a task or exact-head check settles it. On a delta, copy unchanged prior `Settled premises` to `verification.carried_premises` (`id`, `area`, `premise`, `head`); re-challenge any affected by delta, callers, config or dependencies, or unsettled. On any full diff, carry no premises; challenge needed premises at head.
 
 ## Local `prior_record`
 
@@ -25,7 +25,6 @@ A record from before `review-code-record/1`, or whose `record.repository` holds 
 1. **Classify** every rendered prior finding/question in `prior_items` (`action`, `classification`, decisive `note`; recheck claimed fixes at head; `reply`/`thread_id`/`comment_id` stay null).
 2. **Carry open items:** re-render `still-open`, `not-verifiable`, and `disputed` under their ids (`must-fix` stays `must-fix`); never re-render `fixed`, `accepted`, or `obsolete` (new defects take new ids).
 3. **Prove again:** an open mandatory finding, changed mandatory claim, new mandatory candidate, or uncarried premise needs fresh proof at head (or stays `outstanding`).
-4. **Keep state:** prior `outstanding` survives until a task or exact-head check settles it.
 
 ## Replies and classification
 

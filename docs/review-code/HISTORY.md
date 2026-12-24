@@ -1652,3 +1652,9 @@ A follow-up now reports a new `consider` finding only if the changes since the p
 A follow-up also accepts a `consider` item the author declined for a reason that holds, or whose thread anyone resolved without a reply or fix. Before, a decline alone never settled a finding, so an optional one could become `disputed` and keep rounds going.
 
 `finish-it` still runs a round when an approval carries optional findings. The effect on the number of rounds has not been measured.
+
+## Carried premises at an unchanged head (`v5b-45`), issue #483
+
+The finalizer refused every carried premise that named the reviewed head. A follow-up at the same head as the previous review therefore had to prove its settled premises again, although nothing had changed. It now accepts one when `run.prior_head` is also the reviewed head, and it refuses a `run.prior_head` that differs from the prior head the store was built for. A premise that names the reviewed head is still refused once the head has moved.
+
+The instructions never named `run.prior_head`. In saved transcripts from other repositories, 11 of 19 reviews that carried premises were refused. Nine were delta reviews that left it out. One was at an unchanged head and hit the refusal described above. The last copied premises into a full follow-up after a rebase, and the refusal cost it another verifier batch. That one ran Fable 5.2 and the other 18 ran Opus 5.5, all on earlier versions. `prior-state.md` now says to set `run.prior_head` on a delta review and leave it out of a full one, and that a full review carries no premises. To make room, the local steps no longer repeat the rule for unfinished checks. The effect hasn't been measured.
