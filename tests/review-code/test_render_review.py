@@ -1610,7 +1610,7 @@ class CompactAuthoringTests(unittest.TestCase):
                            "git/https%3A%2F%2Fuser%3Adummy%40example.invalid%2Fproject", "user%253Adummy%2540example.invalid/project",
                            "acme/payments.git?token=dummy", "acme/payments#dummy", "file://user:dummy@example.invalid/project",
                            "file://user%3Adummy%40example.invalid/project", "dummy%2F@example.invalid/project",
-                           "dummy/@example.invalid", "1]/project",
+                           "dummy/@example.invalid", "%40dummy%40example.invalid/project", "acme/%40dummy", "1]/project",
                            "FILE://user:dummy@example.invalid/project", "file://user:dummy@example.invalid",
                            "file://user%253Adummy%2540example.invalid/project", "file://us?er:dummy@example.invalid/project",
                            "file://[::1]:2222/project", "file:dummy@example.invalid/project"):
@@ -1622,7 +1622,7 @@ class CompactAuthoringTests(unittest.TestCase):
                 self.assertIn("may hold part of an address", result.stdout)
                 self.assertNotIn("dummy", result.stdout)
                 self.assertFalse((self.root / "record.json").exists())
-        for repository in ("acme/payments", "@acme/payments", "My%20Team/payments", "/srv/me@host:2222/repo", "/srv/a?b#c%40d",
+        for repository in ("acme/payments", "@acme/payments", "%40acme/payments", "My%20Team/payments", "/srv/me@host:2222/repo", "/srv/a?b#c%40d",
                            "file:///srv/a%0Ab", "file:///srv/me@host:2222/repo", "file://example.invalid/srv/repo",
                            "file:/srv/repo", "FILE:///srv/repo", "file://[::1]/srv/repo"):
             with self.subTest(repository=repository):

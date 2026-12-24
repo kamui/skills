@@ -39,7 +39,8 @@ for a range, `base_ref`, `base_sha`, `issues`, `specs` and
 `--prior-record` makes the run a re-review of a finalized local
 `review-code-record/1` after fixes. It is refused unless that record carries
 this finalization protocol with its report present, reviewed a local target,
-names its repository without characters that may be part of an address, and
+identifies its repository by an absolute path, a file URI without a login or
+port, or a name without characters that may be part of an address, and
 shares this run's repository, base ref and base SHA. Then the composition
 must classify every finding and question the prior renders, exactly once and
 with its action, in `prior_items`; render an open one (`still-open`,
@@ -1773,7 +1774,8 @@ def holds_address_part(repository: str) -> bool:
         host = file_uri[1] or ""
         ipv6 = re.fullmatch(r"\[[0-9a-f:.]+\]", host, re.IGNORECASE)
         return not ipv6 and rc.URL_PUNCTUATION.search(urllib.parse.unquote(host)) is not None
-    return any(rc.URL_PUNCTUATION.search(urllib.parse.unquote(part)) for part in repository.removeprefix("@").split("/"))
+    first, *rest = (urllib.parse.unquote(part) for part in repository.split("/"))
+    return any(rc.URL_PUNCTUATION.search(part) for part in (first.removeprefix("@"), *rest))
 
 
 class PriorItem(TypedDict):

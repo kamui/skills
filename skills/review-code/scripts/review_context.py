@@ -163,6 +163,7 @@ REMOTE_ADDRESS = re.compile(
     rf"|(?:[^/:\[]*@)?{REMOTE_HOST}:(?!//))"
     r"(?P<path>.+)"
 )
+URL_PUNCTUATION = re.compile(r"[][@:?#%/]")
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
 STORE_FORMAT = "review-context-store/1"
 DEFAULT_CHUNK_BYTES = 28000
@@ -1148,7 +1149,6 @@ def snapshot_section(snapshot: Snapshot) -> ViewSection:
 def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
     """Resolve a ref or SHA to its full 40-hex commit SHA."""
     return run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd).strip()
-URL_PUNCTUATION = re.compile(r"[][@:?#%/]")
 
 
 def repository_name(address: str) -> Optional[str]:
