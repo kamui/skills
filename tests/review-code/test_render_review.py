@@ -11,7 +11,7 @@ equal to that payload's projection, and a report carrying the summary body, each
 comment's full body, every ledger row, and each drafted reply exactly once. Every failure must leave no report and no consumable output, and a retry must
 restore the clean run's bytes. The prior-record fixtures cover each refusal of the
 one-hop check, a two-hop lineage that proves an open blocker again at each head, a prior
-written while verifiers ruled on findings, settled premises a delta review carries, a gap
+written while verifiers ruled on findings, settled premises a follow-up carries, a gap
 tied to no file that only a task or a check settles, and a sibling fork that only the
 caller's lineage check can reject.
 """
@@ -1203,6 +1203,32 @@ class PriorRecord(unittest.TestCase):
                                  outstanding=waiting)
         value["record"]["verification"]["carried_premises"] = [carried]
         self.refused(self.finalize(self.directory(), 1, value, r1), "only a delta review carries settled premises")
+
+    def test_follow_up_at_an_unchanged_head_carries_settled_premises(self):
+        # The author declines the optional finding and pushes nothing, so R2 reviews R1's head again.
+        holds = fixtures.premise_task()
+        r1 = self.accepted(self.directory(), 0, self.composition(status="Approved", findings=[self.consider()], tasks=[holds]))
+        carried = {"id": holds["id"], "area": holds["area"], "premise": holds["premise"], "head": self.heads[0]}
+        declined = self.open_items(consider="accepted")[1:]
+
+        def follow_up(premise=carried, **change):
+            value = self.delta(0, **{"status": "Approved", "prior_items": declined, **change})
+            value["record"]["verification"]["carried_premises"] = [premise]
+            return value
+
+        r2 = self.accepted(self.directory(), 0, follow_up(), r1)
+        body = json.loads(r2.read_text(encoding="utf-8"))["summary"]["body"]
+        self.assertIn(f"- `premise-1` (data-integrity) at `{self.heads[0]}` — ", body)
+        # The next round carries it through R2, with the head that settled it, whether or not the head has moved.
+        for head_index in (0, 1):
+            with self.subTest(head_index=head_index):
+                self.accepted(self.directory(), head_index, follow_up(prior_items=[]), r2)
+        self.refused(self.finalize(self.directory(), 0, follow_up(dict(carried, id="premise-2")), r1),
+                     "a premise no earlier round settled is challenged")
+        self.refused(self.finalize(self.directory(), 0, follow_up(tasks=[holds]), r1), "both carried and challenged again")
+        full = follow_up()
+        del full["run"]["prior_head"]
+        self.refused(self.finalize(self.directory(), 0, full, r1), "only a delta review carries settled premises")
 
     def test_a_gap_tied_to_no_file_carries_until_a_check_settles_it(self):
         check = "python3 -m unittest ledger_test"

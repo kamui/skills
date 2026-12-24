@@ -71,9 +71,10 @@ and observation as `reviewer-executed` at the pinned head. Other checks
 use `check`, `head`, `outcome` and `reason`.
 
 A settled premise is a `holds` safety-premise task, settled at this head, or
-a `carried_premises` entry (`id`, `area`, `premise`, and the earlier `head`
-that settled it), which only a delta review records and no task here may
-share. The summary lists both under `Settled premises` for the next round.
+a `carried_premises` entry (`id`, `area`, `premise`, and the `head` that
+settled it), which only a delta review records and no task here may share.
+That `head` is an earlier one unless `run.prior_head` is this head too. The
+summary lists both under `Settled premises` for the next round.
 
 `leads` answers a second reader line by line: `received` is how many lines came
 back and `answers` maps each lead (`A1`, `A2`) to one of `finding`, `question`,
@@ -149,7 +150,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-44"
+WORKFLOW = "v5b-45"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -1966,7 +1967,7 @@ def read_carried_premises(report: Report, where: str, value: Any, run: dict[str,
             report.add(location, "verification", f"`area` must be one of {list(PREMISE_AREAS)}")
         if not COMMIT_SHA_RE.match(row["head"]):
             report.add(location, "trailer-sha", "`head` must be exactly 40 lowercase hexadecimal characters")
-        elif row["head"] == run.get("head"):
+        elif row["head"] == run.get("head") and run.get("prior_head") != run.get("head"):
             report.add(location, "verification", "a carried premise keeps the earlier head that settled it; a premise "
                        "challenged at this head is a task")
     return [{key: row[key] for key in CARRIED_PREMISE_KEYS} for _location, row in rows]

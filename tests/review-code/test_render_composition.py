@@ -350,6 +350,14 @@ def record_accounting() -> None:
             else:
                 holder[key] = replacement
         refused(value, rule, f"carried premise: {name}", needle=needle)
+    # A follow-up at an unchanged head carries what earlier reviews settled there or before, but never challenges it too.
+    unmoved = copy.deepcopy(delta)
+    unmoved["run"]["prior_head"] = HEAD
+    unmoved["record"]["verification"]["carried_premises"] = [dict(carried, head=HEAD), dict(carried, id="premise-1")]
+    record, _ = gate(unmoved, "pull-request follow-up at an unchanged head carries settled premises")
+    assert f"- `premise-0` (concurrency) at `{HEAD}` — One worker drains the retry queue." in record["summary"]["body"]
+    unmoved["record"]["verification"]["carried_premises"][0]["id"] = "payments/retry-idempotency"
+    refused(unmoved, "verification", "carried premise: carried and challenged at an unchanged head", needle="both carried and challenged again")
     refused(mutate(**{"run.prior_head": PRIOR, "record.verification.carried_premises": [carried]}), "prior-record",
             "local carried premise without a prior record", needle="only from a prior record")
     print("ok record: demonstrated, refuted, premise, carried-premise and outstanding outcomes")
