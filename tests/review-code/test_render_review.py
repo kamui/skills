@@ -372,6 +372,9 @@ class Finalize(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn("accounting failed with exit 1; later stages did not run:", result.stdout)
                 self.assertIn(": accounting: ", result.stdout)
+                if path == ("record", "verification"):
+                    self.assertIn('{"tasks": [], "outstanding": []}', result.stdout)
+                    self.assertNotIn("write an empty list", result.stdout)
                 self.assertEqual(self.consumables(private), [])
 
     def test_accounting_contradictions_are_refused(self):
@@ -1531,7 +1534,8 @@ class CompactAuthoringTests(unittest.TestCase):
         for leads, message in (
             ({"received": 2, "answers": {"A1": own}}, "2 leads received, 1 answered"),
             ({"received": 2, "answers": {"A1": own, "A3": case}}, "no answer for A2"),
-            ({"received": 2, "answers": {"A1": own, "A2": own}}, "settles A1, A2; add a `case` with the trigger and result to all but one and take that failure out of"),
+            ({"received": 2, "answers": {"A1": own, "A2": own}},
+             "omit `case` for at most one lead, and only if `trigger` and `impact` already describe it"),
             ({"received": 1, "answers": {"A1": {"finding": "a/other"}}}, "is no finding in this composition"),
             ({"received": 1, "answers": {"A1": {"question": "a/other"}}}, "is no question in this composition"),
             ({"received": 1, "answers": {"A1": {"same_as": "A1"}}}, "must name another lead"),
@@ -1550,17 +1554,40 @@ class CompactAuthoringTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)
 
+    def finalized_repository(self, private):
+        store = self.build_store(private)
+        result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(self.base_compact()))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads((private / "record.json").read_text(encoding="utf-8"))["record"]["repository"]
+
+    def test_repository_origin_formats(self):
+        for origin, expected in (
+            ("/mnt/backups/repo.git", str(self.repo.resolve())),
+            ("../backups/repo.git", str(self.repo.resolve())),
+            ("file:///mnt/backups/repo.git", str(self.repo.resolve())),
+            ("git@github.com:acme/payments.git", "acme/payments"),
+            ("ssh://git@github.com:2222/acme/payments.git", "acme/payments"),
+        ):
+            with self.subTest(origin=origin):
+                subprocess.run(["git", "remote", "set-url", "origin", origin], cwd=self.repo, check=True)
+                self.assertEqual(self.finalized_repository(self.root), expected)
+
     def test_repository_without_origin_finalizes(self):
         subprocess.run(["git", "remote", "remove", "origin"], cwd=self.repo, check=True, capture_output=True)
-        private = self.root / "no-origin"
-        private.mkdir()
+        names = ["plain", "plain\n", "a\nb", "a\rb", "a%0Ab"]
+        if sys.platform == "linux":
+            names.extend([os.fsdecode(b"a\xfe"), os.fsdecode(b"a\xff")])
+        for name in names:
+            with self.subTest(name=name):
+                self.repo = self.repo.rename(self.root / name)
+                path = self.repo.resolve()
+                expected = str(path) if name in ("plain", "a%0Ab") else path.as_uri()
+                self.assertEqual(self.finalized_repository(self.root), expected)
+
+    def test_saved_store_without_repository(self):
+        private = self.root
         store = self.build_store(private)
         composition = json.dumps(self.base_compact())
-        result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=composition)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        record = json.loads((private / "record.json").read_text(encoding="utf-8"))["record"]
-        self.assertEqual(os.path.realpath(record["repository"]), os.path.realpath(self.repo))
-
         saved = json.loads(Path(store).read_text(encoding="utf-8"))
         del saved["context"]["repository"]
         Path(store).write_text(json.dumps(saved), encoding="utf-8")

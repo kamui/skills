@@ -54,6 +54,10 @@ class SnapshotTests(unittest.TestCase):
             return result
         return json.loads(result.stdout)
 
+    def test_snapshot_preserves_trailing_newline_in_checkout_path(self):
+        self.root = self.root.rename(self.root.with_name('repo\n'))
+        self.assertEqual(self.snapshot()['snapshot']['source_head'], self.head)
+
     def test_files_and_index_are_preserved(self):
         self.write('tracked', 'staged\n')
         self.git('add', 'tracked')

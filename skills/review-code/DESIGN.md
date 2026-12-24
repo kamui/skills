@@ -37,7 +37,7 @@ The reviewer checks every changed hunk, even after finding a blocker, and search
 
 The request leaves out the reviewer's candidates so that each search stays independent, and neither reader sees the other's leads. The readers run nothing and their replies carry no authority. The reviewer traces each line and reports only what the trace proves. A lead is often right about the fault and wrong about a second path, so the reviewer opens each path before naming it. A client without a subagent tool, or a failed one, costs the review only the extra candidates. The reviewer starts each reader once and never retries it.
 
-Proven leads used to disappear when the reviewer folded them into a broader finding whose text named other cases. The composition therefore answers each numbered lead in `leads`. The finalizer rejects a missing answer. A lead that matches a prior item names it in `prior`, and a new case of that item needs its own finding, because the finalizer publishes cases only through findings written in the composition. When several leads share a finding, it requires a `case` for all but one and publishes each case after the impact. A lead can also match another lead, become a question, or be recorded as refuted or unproven. These answers stay in `composition.json`.
+Proven leads used to disappear when the reviewer folded them into a broader finding whose text named other cases. The composition therefore answers each numbered lead in `leads`. The finalizer rejects a missing answer. A lead that matches a prior item names it in `prior`, and a new case of that item needs its own finding, because the finalizer publishes cases only through findings written in the composition. When several leads share a finding, it rejects more than one missing `case` and publishes each case after the impact. The reviewer may omit a case only if the finding's trigger and impact already describe that lead. A lead can also match another lead, become a question, or be recorded as refuted or unproven. These answers stay in `composition.json`.
 
 ### What belongs in a finding
 
@@ -99,6 +99,8 @@ The summary keeps open items, unfinished checks and coverage gaps visible. Routi
 `review-code-publish` runs the basic check and compares the live pull request head with the reviewed commit and batch before posting. It uses `--emit-batch --event` only for an authorized gating event. Both commands run through the recorded skill root because the environment may permit the installed symlink and restrict direct access to its target.
 
 ### What survives a follow-up
+
+The context builder takes `owner/name` from a remote `origin`. For a local or missing origin, or one without a usable coordinate, it records the absolute checkout path. It uses a percent-encoded file URI for paths with nonprintable characters or undecodable bytes.
 
 A local follow-up uses the latest accepted `review-code-record/1` for the same repository and base. It writes a complete record in a new directory. The finalizer checks one predecessor and extends its lineage. The caller tracks the accepted chain to detect skipped reviews. Rewriting an earlier record can invalidate that chain.
 

@@ -147,6 +147,7 @@ import argparse
 import fcntl
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import stat
@@ -1099,10 +1100,19 @@ def render_view(sections: list[ViewSection], as_json: bool) -> str:
 # --- Context and store -------------------------------------------------------
 
 
+def worktree_root(cwd: Optional[str] = None) -> str:
+    command = ["git", "rev-parse", "--show-toplevel"]
+    try:
+        path = subprocess.check_output(command, cwd=cwd, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        raise GitError(" ".join(command), error.stderr.decode("utf-8", errors="replace").strip()) from error
+    return os.fsdecode(path.removesuffix(b"\n"))
+
+
 def snapshot_worktree() -> Snapshot:
     """Capture working files without changing the user's index or refs."""
     try:
-        root = run_git(["rev-parse", "--show-toplevel"]).strip()
+        root = worktree_root()
         source = run_git(["rev-parse", "--verify", "HEAD^{commit}"], root).strip()
         with tempfile.TemporaryDirectory(prefix="review-code-index-") as directory:
             env = dict(os.environ, GIT_INDEX_FILE=os.path.join(directory, "index"))
@@ -1144,19 +1154,20 @@ def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
 
 
 def infer_repository(cwd: Optional[str] = None) -> Optional[str]:
-    """Return `owner/repo` from the `origin` remote URL, else the working tree's absolute path, else None."""
+    """Use a remote coordinate or the checkout path, escaped as a file URI when needed."""
     try:
         url = run_git(["remote", "get-url", "origin"], cwd).strip()
     except GitError:
         url = ""
     cleaned = url[:-4] if url.endswith(".git") else url
     match = re.search(r"[:/]([^/:\s]+/[^/:\s]+)\Z", cleaned)
-    if match:
+    if match and re.match(r"[^/:]+:", url) and not url.lower().startswith("file://"):
         return match.group(1)
     try:
-        return run_git(["rev-parse", "--show-toplevel"], cwd).rstrip("\n") or None
-    except GitError:
+        root = worktree_root(cwd)
+    except (GitError, OSError):
         return None
+    return root if root.isprintable() else Path(root).as_uri()
 
 
 def build_commit_messages(merge_base: str, real_head: str, cwd: Optional[str] = None) -> str:
