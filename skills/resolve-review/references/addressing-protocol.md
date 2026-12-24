@@ -33,7 +33,7 @@ Ask a focused question only after checking code, spec, standards and history. As
 
 Answer a line [Question] with `answered` and resolve its thread. For each whole-change question under `## Open questions`, copy the exact `question id` into the summary entry and its `reply to` trailer. Never add or strip `question/`. The next reviewer drops answered questions and gives any resulting defect a new finding id.
 
-Decline optional suggestions by default. Implement optional changes only for a real defect, a documented standard or code this change already touches. Preference or scope suffices to decline an optional item. A blocking decline needs a technical case.
+Judge whether each optional finding is worth fixing in this change. Proof alone doesn't decide it, because reviewers prove optional findings too. Weigh who hits the problem, how often and what it costs them against the size of the fix and the new code the next review must cover. Correcting a wrong sentence is usually worth it. Supporting a rare input usually isn't. Implementing all, some or none can be right. Say in each reply what decided it. If you decline a finding that deserves its own issue, say that too. Preference or scope suffices to decline an optional item. A blocking decline needs a technical case.
 
 ## Thread state
 

@@ -1630,3 +1630,15 @@ The reviewer used to work alone, and a paragraph asked it to look twice. In blin
 The final version was compared with `v5b-42` on eleven pull requests kept out of its development, two Sonnet 5.6 reviews each, with blind grading. It found 42 of 46 serious problems against 38, and 40 of 58 others against 23. Reviews with a refuted claim were 3 of 22 against 1. Mean cost rose from $0.58 to $1.08. Saved reviews by Claude Code's built-in reviewer found 40 and 27. Eight other arrangements with one to three readers, each tried once or twice on five other pull requests, found less for their cost or made more wrong claims.
 
 Superseded rules: the 64,000-byte first call and 24,000-byte later calls, function context at any size, whole oversized chunks, the full chunk inventory in a `--base` build, probing whenever a trace left a question, "Do not spawn subagents or review workers." and the "Second look" paragraph. Existing stores and finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.
+
+## Optional findings on follow-ups (`v5b-44`)
+
+A follow-up could report a new `consider` finding anywhere in the pull request. `resolve-review` declined optional findings by default but allowed a fix for any "real defect" or for code the change already touched. Every proven finding is a real defect, so the exception covered nearly all of them.
+
+Three pull requests reviewed on 2026-12-23 and 2026-12-24 (#479, #481 and one in another repository) had 19 optional findings. All 19 were implemented, though #479 later reverted some of those fixes. Their follow-ups raised 20 new findings, 17 of them on lines changed since the previous review.
+
+A follow-up now reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, or an earlier review left its file unreviewed. `resolve-review` still answers every optional finding. It now weighs the harm against the size of the fix and the new code to review, and the reply says what decided it.
+
+A follow-up also accepts a declined `consider` item when the reason holds. Before, a decline alone never settled a finding, so an optional one could become `disputed` and keep rounds going.
+
+`finish-it` still runs a round when an approval carries optional findings. The effect on the number of rounds has not been measured.
