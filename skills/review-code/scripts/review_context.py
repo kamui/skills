@@ -154,8 +154,15 @@ import subprocess
 import sys
 import tempfile
 from typing import Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
+from urllib.parse import unquote
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
+REMOTE_HOST = r"(?:\[[^/\]]+\]|[^/:@\[\]]+)"
+REMOTE_ADDRESS = re.compile(
+    rf"(?:(?:https?|ftps?|git|ssh|git\+ssh|ssh\+git)://(?:[^/]*@)?{REMOTE_HOST}(?::[0-9]+)?/"
+    rf"|(?:[^/:]*@)?{REMOTE_HOST}:(?!//))"
+    r"(?P<path>[^@:?#\[\]]+)"
+)
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
 STORE_FORMAT = "review-context-store/1"
 DEFAULT_CHUNK_BYTES = 28000
@@ -1143,17 +1150,32 @@ def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
     return run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd).strip()
 
 
+def repository_name(address: str) -> Optional[str]:
+    """Return the last two path parts of a remote address, or None for any other form.
+
+    Git's own split decides what is path, so no login, host or port can reach the
+    name. `@`, `:`, `?` and `#` in the path suggest a misplaced login or a token.
+    """
+    if not re.fullmatch(r"[!-~]+", address):
+        return None
+    remote = REMOTE_ADDRESS.fullmatch(address)
+    if remote is None:
+        return None
+    path = remote["path"].rstrip("/")
+    path = path.removesuffix("/.git") if path.endswith("/.git") else path.removesuffix(".git")
+    parts = path.split("/")[-2:]
+    if len(parts) < 2 or any(unquote(part) in ("", ".", "..") for part in parts):
+        return None
+    return "/".join(parts)
+
+
 def infer_repository(cwd: Optional[str] = None) -> Optional[str]:
-    """Return `owner/repo` from `origin` remote URL when available, else None."""
-    try:
-        url = run_git(["remote", "get-url", "origin"], cwd).strip()
-    except GitError:
+    """Return `owner/name` from the `origin` address when it has one, else None."""
+    # Bytes, because text mode would fold a trailing carriage return into Git's newline.
+    completed = subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True)
+    if completed.returncode != 0:
         return None
-    if not url:
-        return None
-    cleaned = url[:-4] if url.endswith(".git") else url
-    match = re.search(r"[:/]([^/:\s]+/[^/:\s]+)\Z", cleaned)
-    return match.group(1) if match else None
+    return repository_name(completed.stdout.removesuffix(b"\n").decode("utf-8", errors="replace"))
 
 
 def build_commit_messages(merge_base: str, real_head: str, cwd: Optional[str] = None) -> str:

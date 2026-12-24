@@ -1630,3 +1630,9 @@ The reviewer used to work alone, and a paragraph asked it to look twice. In blin
 The final version was compared with `v5b-42` on eleven pull requests kept out of its development, two Sonnet 5.6 reviews each, with blind grading. It found 42 of 46 serious problems against 38, and 40 of 58 others against 23. Reviews with a refuted claim were 3 of 22 against 1. Mean cost rose from $0.58 to $1.08. Saved reviews by Claude Code's built-in reviewer found 40 and 27. Eight other arrangements with one to three readers, each tried once or twice on five other pull requests, found less for their cost or made more wrong claims.
 
 Superseded rules: the 64,000-byte first call and 24,000-byte later calls, function context at any size, whole oversized chunks, the full chunk inventory in a `--base` build, probing whenever a trace left a question, "Do not spawn subagents or review workers." and the "Second look" paragraph. Existing stores and finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.
+
+## Repository names from `origin`, issue #480
+
+The context builder took the repository name from the last `x/y` after any `:` or `/` in the whole `origin` address. A one-part path let part of a login, a host or a port into the name, and a local mirror got a name from its parent directory.
+
+[#479](https://github.com/kamui/skills/pull/479) tried a stricter parser that fell back to the checkout path, then dropped both. The path changed with the locale, broke ASCII output and could name a different directory from the one the snapshot read. Addresses without a name now record nothing. Nested groups keep their last two parts, so earlier records for them still match.

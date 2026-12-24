@@ -102,6 +102,10 @@ The summary keeps open items, unfinished checks and coverage gaps visible. Routi
 
 A local follow-up uses the latest accepted `review-code-record/1` for the same repository and base. It writes a complete record in a new directory. The finalizer checks one predecessor and extends its lineage. The caller tracks the accepted chain to detect skipped reviews. Rewriting an earlier record can invalidate that chain.
 
+`review_context.py` names the repository by the last two parts of the path in its `origin` address. It accepts HTTP(S), FTP(S), SSH and Git URLs and Git's `host:path` form. It splits the address where Git does, so no login, host or port enters the name. The host is left out, so the same path on two hosts gets the same name.
+
+A local path, a path with one part or any other address records no name, and neither does a missing `origin`. The finalizer then asks the reviewer for one. The context builder never falls back to the checkout path, because that would tie a follow-up to one checkout.
+
 The reviewer classifies every prior finding and question. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
 
 Unfinished work survives until a task or a check at the reviewed head accounts for the same identifier. The local validator accepts `accepted`, `reviewer-executed`, `pending` and `failed` for this purpose. A pending job can settle the obligation to check its status without proving that the code passed. Neither `historical` nor `unavailable` closes the item.

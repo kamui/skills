@@ -2654,7 +2654,8 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
         for key in RECORD_SECTIONS:
             if key not in record:
                 hint = {
-                    "repository": ("on a follow-up, reuse the prior record's exact value. Otherwise write the repository's "
+                    "repository": ("on a follow-up, reuse the prior record's exact value. If that value holds part of a "
+                                   "login, host or port, start a fresh review instead. Otherwise write the repository's "
                                    "`owner/name` or its absolute path. Use a percent-encoded file URI for paths with "
                                    "nonprintable characters or undecodable bytes"),
                     "verification": 'write `{"tasks": [], "outstanding": []}` when both lists are empty',

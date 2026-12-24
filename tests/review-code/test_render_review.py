@@ -1576,6 +1576,7 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("`owner/name` or its absolute path", result.stdout)
         self.assertIn("percent-encoded file URI", result.stdout)
+        self.assertIn("login, host or port, start a fresh review", result.stdout)
         self.assertNotIn("empty list", result.stdout)
         for repository in (str(self.repo.resolve()), (self.root / "a\nb").as_uri()):
             with self.subTest(repository=repository):
