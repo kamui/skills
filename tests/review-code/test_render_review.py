@@ -1034,9 +1034,24 @@ class PriorRecord(unittest.TestCase):
         del follow_up["record"]["repository"]
         self.refused(self.finalize(self.directory(), 1, follow_up, r1), "on a follow-up, reuse the prior record's exact value", "accounting")
         follow_up["record"]["repository"] = Path(literal).as_uri()
-        self.refused(self.finalize(self.directory(), 1, follow_up, r1), "but the prior record reviewed")
+        mismatch = self.finalize(self.directory(), 1, follow_up, r1)
+        self.refused(mismatch, "but the prior record reviewed")
+        self.assertIn("set `record.repository` to the prior value", mismatch.stdout)
         follow_up["record"]["repository"] = literal
         self.accepted(self.directory(), 1, follow_up, r1)
+
+    def test_prior_repository_holding_part_of_an_address_needs_a_fresh_review(self):
+        r1 = self.accepted(self.directory(), 0, self.composition(findings=[self.must_fix()], tasks=[self.proof()]))
+        saved = json.loads(r1.read_text(encoding="utf-8"))
+        follow_up = self.composition(status="Approved", prior_items=self.open_items("fixed")[:1])
+        for repository in ("dummy@example.invalid/project", "git/https%3A%2F%2Fuser%3Adummy%40example.invalid%2Fproject",
+                           "acme/payments.git?token=dummy"):
+            with self.subTest(repository=repository):
+                saved["record"]["repository"] = repository
+                r1.write_text(json.dumps(saved), encoding="utf-8")
+                result = self.finalize(self.directory(), 1, follow_up, r1)
+                self.refused(result, "start a fresh review without a prior record", "prior-record")
+                self.assertNotIn("dummy", result.stdout + result.stderr)
 
     def test_a_record_from_when_verifiers_ruled_continues(self):
         """A record finalized before v5b-39 passes --check and continues; its confirmation is proved again, not carried."""
@@ -1576,7 +1591,7 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("`owner/name` or its absolute path", result.stdout)
         self.assertIn("percent-encoded file URI", result.stdout)
-        self.assertIn("login, host or port, start a fresh review", result.stdout)
+        self.assertIn("login, host, port or token, start a fresh review", result.stdout)
         self.assertNotIn("empty list", result.stdout)
         for repository in (str(self.repo.resolve()), (self.root / "a\nb").as_uri()):
             with self.subTest(repository=repository):
@@ -1591,7 +1606,10 @@ class CompactAuthoringTests(unittest.TestCase):
         saved = json.loads(store.read_text(encoding="utf-8"))
         saved["context"]["repository"] = "dummy@example.invalid/project"
         store.write_text(json.dumps(saved), encoding="utf-8")
-        for repository in (None, "dummy@example.invalid/project", "https://example.invalid/acme/payments", "example.invalid:2222/project"):
+        for repository in (None, "dummy@example.invalid/project", "https://example.invalid/acme/payments", "example.invalid:2222/project",
+                           "git/https%3A%2F%2Fuser%3Adummy%40example.invalid%2Fproject", "user%253Adummy%2540example.invalid/project",
+                           "acme/payments.git?token=dummy", "acme/payments#dummy", "file://user:dummy@example.invalid/project",
+                           "file://user%3Adummy%40example.invalid/project"):
             with self.subTest(repository=repository):
                 if repository:
                     composition["record"]["repository"] = repository
@@ -1600,7 +1618,8 @@ class CompactAuthoringTests(unittest.TestCase):
                 self.assertIn("holds part of an address", result.stdout)
                 self.assertNotIn("dummy", result.stdout)
                 self.assertFalse((self.root / "record.json").exists())
-        for repository in ("acme/payments", "@acme/payments", "/srv/me@host:2222/repo", "file:///srv/a%0Ab"):
+        for repository in ("acme/payments", "@acme/payments", "My%20Team/payments", "/srv/me@host:2222/repo", "/srv/a?b#c%40d",
+                           "file:///srv/a%0Ab", "file:///srv/me@host:2222/repo", "file://example.invalid/srv/repo"):
             with self.subTest(repository=repository):
                 composition["record"]["repository"] = repository
                 result = run(args, cwd=self.repo, stdin=json.dumps(composition))

@@ -1756,6 +1756,18 @@ def same_path(explicit: Any, owned: str) -> bool:
                                           or os.path.realpath(explicit) == os.path.realpath(owned))
 
 
+def holds_address_part(repository: str) -> bool:
+    """Whether a repository value may carry a login, a port or a token from a remote address.
+
+    Absolute paths may hold any character. In a file URI only the part before the path can hold a login.
+    """
+    if repository.startswith("/"):
+        return False
+    if repository.startswith("file://"):
+        return re.search(r"[@:]", urllib.parse.unquote(repository[len("file://"):].split("/", 1)[0])) is not None
+    return re.search(r"[^/]@|[:?#%]", urllib.parse.unquote(repository)) is not None
+
+
 class PriorItem(TypedDict):
     type: Literal["finding", "question"]
     action: str
@@ -1816,6 +1828,10 @@ def load_prior(path: str) -> tuple[PriorState | None, list[str]]:
             and isinstance(record.get("repository"), str) and isinstance(record.get("files"), list)):
         report.add(where, "prior-record", f"`{path}` lacks the prior run identity or file accounting")
         return None, report.lines
+    if holds_address_part(record["repository"]):
+        report.add(where, "prior-record", f"`{path}` has a repository name that holds part of an address, which can include a "
+                   "login; start a fresh review without a prior record, and say so in coverage")
+        return None, report.lines
     items: dict[str, PriorItem] = {}
     for item in doc["items"]:
         if not isinstance(item, dict) or item.get("type") not in ("finding", "question", "observation"):
@@ -1868,7 +1884,8 @@ def check_prior(report: Report, prior: PriorState, run: dict[str, Any], record: 
     if not (repository == prior["repository"] or (isinstance(repository, str) and isinstance(prior["repository"], str)
                                                    and repository.startswith("/") and same_path(repository, prior["repository"]))):
         report.add("record.repository", "prior-record", f"reviews {json.dumps(repository)}, but the prior record reviewed "
-                   f"{json.dumps(prior['repository'])}")
+                   f"{json.dumps(prior['repository'])}. If both name this repository, set `record.repository` to the prior "
+                   "value. If that value holds part of a login, host, port or token, start a fresh review instead")
     for key in ("base_ref", "base_sha"):
         if run.get(key) != prior[key]:
             report.add(f"run.{key}", "prior-record", f"`{run.get(key)}` differs from the prior record's `{prior[key]}`; a "
@@ -2655,14 +2672,14 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
             if key not in record:
                 hint = {
                     "repository": ("on a follow-up, reuse the prior record's exact value. If that value holds part of a "
-                                   "login, host or port, start a fresh review instead. Otherwise write the repository's "
+                                   "login, host, port or token, start a fresh review instead. Otherwise write the repository's "
                                    "`owner/name` or its absolute path. Use a percent-encoded file URI for paths with "
                                    "nonprintable characters or undecodable bytes"),
                     "verification": 'write `{"tasks": [], "outstanding": []}` when both lists are empty',
                 }.get(key, "write an empty list when there is none")
                 report.add("record", "accounting", f"`{key}` is required; {hint}")
         repository = record.get("repository")
-        if isinstance(repository, str) and not repository.startswith(("/", "file://")) and re.search(r"[^/]@|:", repository):
+        if isinstance(repository, str) and holds_address_part(repository):
             report.add("record.repository", "accounting", "holds part of an address, which can include a login; write the "
                        "repository's `owner/name` or its absolute path. If a prior record holds the same value, start a fresh review")
         if isinstance(record.get("verification"), dict):

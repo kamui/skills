@@ -112,7 +112,7 @@ The builder records no name when:
 - the address contains a space, a control character or a non-ASCII character
 - a URL's port isn't a number, or its login contains a raw `/`, `?` or `#`
 
-The finalizer then asks the reviewer for the value. The builder never falls back to the checkout path, because that would tie a follow-up to one checkout. The finalizer refuses a supplied or stored value that looks like part of an address, unless it is an absolute path or file URI. `--check` still accepts older records.
+The finalizer then asks the reviewer for the value. The builder never falls back to the checkout path, because that would tie a follow-up to one checkout. The finalizer refuses a supplied or stored value that looks like part of an address once percent-decoded. It accepts any absolute path, and a file URI without a login or port. It also refuses to continue a prior record that holds such a value. `--check` still accepts older records.
 
 The reviewer classifies every prior finding and question. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
 
