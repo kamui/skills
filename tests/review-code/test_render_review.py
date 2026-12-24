@@ -1584,6 +1584,28 @@ class CompactAuthoringTests(unittest.TestCase):
                 result = run(args, cwd=self.repo, stdin=json.dumps(composition))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_repository_holding_part_of_an_address_is_refused(self):
+        store = Path(self.build_store(self.root))
+        args = [RENDER, "--store", store, "--stdin", self.root]
+        composition = self.base_compact()
+        saved = json.loads(store.read_text(encoding="utf-8"))
+        saved["context"]["repository"] = "dummy@example.invalid/project"
+        store.write_text(json.dumps(saved), encoding="utf-8")
+        for repository in (None, "dummy@example.invalid/project", "https://example.invalid/acme/payments", "example.invalid:2222/project"):
+            with self.subTest(repository=repository):
+                if repository:
+                    composition["record"]["repository"] = repository
+                result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("holds part of an address", result.stdout)
+                self.assertNotIn("dummy", result.stdout)
+                self.assertFalse((self.root / "record.json").exists())
+        for repository in ("acme/payments", "@acme/payments", "/srv/me@host:2222/repo", "file:///srv/a%0Ab"):
+            with self.subTest(repository=repository):
+                composition["record"]["repository"] = repository
+                result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_compact_guards_refuse_conflicts_and_routed(self):
         private = self.root / "p2"
         private.mkdir()

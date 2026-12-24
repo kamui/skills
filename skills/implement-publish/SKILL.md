@@ -39,7 +39,7 @@ Read `report.md` and validate the record under the gate before accepting it. Kee
 
 After fixes or new information, even without a code change, continue the review by resuming the completed reviewer or using another isolated one. Supply the latest accepted record as `prior_record`, the unchanged base and specification sources, the previously reviewed and final commit SHAs, fixed finding ids, and updated evidence with retention or invalidation reasons.
 
-`review-code` owns review scope, finding classification, proof of open findings, and unresolved questions. A replacement reviewer cannot bypass pending work. A record from before `review-code-record/1` cannot be a prior record; brief a full base-to-head review without `prior_record` instead, and have its coverage name the earlier record.
+`review-code` owns review scope, finding classification, proof of open findings, and unresolved questions. A replacement reviewer cannot bypass pending work. A record from before `review-code-record/1`, or one whose repository name holds part of a login, host or port, cannot be a prior record. Brief a full base-to-head review without `prior_record` instead, have its coverage name the earlier record, and start a new list of accepted records with the new one.
 
 ## Gate
 

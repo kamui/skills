@@ -157,11 +157,11 @@ from typing import Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
 from urllib.parse import unquote
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
-REMOTE_HOST = r"(?:\[[^/\]]+\]|[^/:@\[\]]+)"
+REMOTE_HOST = r"(?:\[[^/?#\]]+\]|[^/?#:@\[\]]+)"
 REMOTE_ADDRESS = re.compile(
-    rf"(?:(?:https?|ftps?|git|ssh|git\+ssh|ssh\+git)://(?:[^/]*@)?{REMOTE_HOST}(?::[0-9]+)?/"
-    rf"|(?:[^/:]*@)?{REMOTE_HOST}:(?!//))"
-    r"(?P<path>[^@:?#\[\]]+)"
+    rf"(?:(?:https?|ftps?|git|ssh|git\+ssh|ssh\+git)://(?:[^/?#]*@)?{REMOTE_HOST}(?::[0-9]+)?/"
+    rf"|(?:[^/:\[]*@)?{REMOTE_HOST}:(?!//))"
+    r"(?P<path>.+)"
 )
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
 STORE_FORMAT = "review-context-store/1"
@@ -1154,19 +1154,21 @@ def repository_name(address: str) -> Optional[str]:
     """Return the last two path parts of a remote address, or None for any other form.
 
     Git's own split decides what is path, so no login, host or port can reach the
-    name. `@`, `:`, `?` and `#` in the path suggest a misplaced login or a token.
+    name. A path holding URL punctuation, even percent-encoded, may carry a
+    misplaced login, a token or another address, so it gives no name.
     """
     if not re.fullmatch(r"[!-~]+", address):
         return None
     remote = REMOTE_ADDRESS.fullmatch(address)
     if remote is None:
         return None
-    path = remote["path"].rstrip("/")
-    path = path.removesuffix("/.git") if path.endswith("/.git") else path.removesuffix(".git")
-    parts = path.split("/")[-2:]
-    if len(parts) < 2 or any(unquote(part) in ("", ".", "..") for part in parts):
+    parts = remote["path"].rstrip("/").removesuffix("/.git").removesuffix(".git").split("/")
+    decoded = [unquote(part) for part in parts]
+    if any(re.search(r"[][@:?#%/]", part) for part in decoded):
         return None
-    return "/".join(parts)
+    if len(parts) < 2 or any(part in ("", ".", "..") for part in decoded[-2:]):
+        return None
+    return "/".join(parts[-2:])
 
 
 def infer_repository(cwd: Optional[str] = None) -> Optional[str]:

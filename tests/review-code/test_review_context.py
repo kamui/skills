@@ -135,7 +135,8 @@ class SnapshotTests(unittest.TestCase):
 
     def test_repository_name_from_origin(self):
         self.assertIsNone(self.recorded_repository())
-        self.git('remote', 'add', 'origin', 'placeholder')
+        config = self.root / '.git/config'
+        before = config.read_text(encoding='utf-8')
         for expected, origins in {
             'acme/payments': (
                 'https://example.invalid/acme/payments',
@@ -150,6 +151,7 @@ class SnapshotTests(unittest.TestCase):
                 'git+ssh://git@example.invalid/acme/payments.git',
                 'git://example.invalid/acme/payments.git',
                 'git@example.invalid:acme/payments.git',
+                'git@example.invalid:acme/payments.git/.git',
                 'git@example.invalid:/acme/payments.git',
                 'name@realm@example.invalid:acme/payments.git',
                 'example.invalid:acme/payments.git',
@@ -159,13 +161,24 @@ class SnapshotTests(unittest.TestCase):
                 'https://example.invalid/group/sub/acme/payments.git',
             ),
             '~acme/payments': ('https://example.invalid/~acme/payments',),
+            'My%20Team/payments': ('https://example.invalid/My%20Team/payments.git',),
             '2222/payments': ('git@example.invalid:2222/payments.git',),
             None: (
                 'https://user:dummy@example.invalid/project.git',
                 'https://user:dummy@example.invalid/project/.git',
                 'https://user:dummy/part@example.invalid/project.git',
                 'https://user:start/dummy/part#rest@example.invalid/project.git',
+                'https://proxy.invalid/git/https%3A%2F%2Fuser%3Adummy%40example.invalid%2Fproject.git',
+                'https://proxy.invalid/git/example.invalid%2Fproject.git',
+                'https://user%3Adummy/part%40example.invalid/project.git',
+                'https://user%3Adummy/part%2540example.invalid/project.git',
                 'https://example.invalid/acme/payments.git?token=dummy',
+                'https://example.invalid?token=dummy/part/secret',
+                'https://example.invalid#dummy/part/secret',
+                'https://example.invalid?dummy@part/acme/payments',
+                'https://example.invalid/@acme/payments.git',
+                'ssh://git@example.invalid:/acme/payments.git',
+                'persistent-https://example.invalid/acme/payments.git',
                 'https://example.invalid/acme/payments#dummy',
                 'user:dummy@example.invalid/project.git',
                 'user:dummy@example.invalid:acme/payments.git',
@@ -197,7 +210,9 @@ class SnapshotTests(unittest.TestCase):
         }.items():
             for origin in origins:
                 with self.subTest(origin=origin):
-                    self.git('config', 'remote.origin.url', origin)
+                    # Older Git writes a trailing carriage return unquoted, then drops it when reading.
+                    url = origin.replace('\n', '\\n')
+                    config.write_text(f'{before}[remote "origin"]\n\turl = "{url}"\n', encoding='utf-8')
                     self.assertEqual(self.recorded_repository(), expected)
 
     def test_store_and_unborn_head(self):

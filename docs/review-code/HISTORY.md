@@ -1635,4 +1635,8 @@ Superseded rules: the 64,000-byte first call and 24,000-byte later calls, functi
 
 The context builder took the repository name from the last `x/y` after any `:` or `/` in the whole `origin` address. A one-part path let part of a login, a host or a port into the name, and a local mirror got a name from its parent directory.
 
-[#479](https://github.com/kamui/skills/pull/479) tried a stricter parser that fell back to the checkout path, then dropped both. The path changed with the locale, broke ASCII output and could name a different directory from the one the snapshot read. Addresses without a name now record nothing. Nested groups keep their last two parts, so earlier records for them still match.
+[#479](https://github.com/kamui/skills/pull/479) tried a stricter parser that fell back to the checkout path, then dropped both. The path changed with the locale, broke ASCII output and could name a different directory from the one the snapshot read. Addresses without a name now record nothing. No address gets a different name from before:
+
+- **Same name:** `owner/name` addresses, including nested groups and `git@host:/owner/name.git`.
+- **New name:** addresses ending in `/` or `/.git`. If an earlier record holds another value, such as the checkout path, set `record.repository` to that value to continue it.
+- **No name any more:** local paths, `file:` and other schemes such as `persistent-https:`, an empty or non-numeric URL port, non-ASCII characters, trailing whitespace, a final `.` or `..` part, a raw `/`, `?` or `#` in a URL's login, and a path that contains `@`, `:`, `?`, `#`, `[`, `]`, `%` or an extra `/` once percent-decoded. This includes `https://host/@owner/name`. To continue an earlier record, supply its value again. If that value holds part of a login, host or port, start a fresh review.

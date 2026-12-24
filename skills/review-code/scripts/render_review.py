@@ -2661,6 +2661,10 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
                     "verification": 'write `{"tasks": [], "outstanding": []}` when both lists are empty',
                 }.get(key, "write an empty list when there is none")
                 report.add("record", "accounting", f"`{key}` is required; {hint}")
+        repository = record.get("repository")
+        if isinstance(repository, str) and not repository.startswith(("/", "file://")) and re.search(r"[^/]@|:", repository):
+            report.add("record.repository", "accounting", "holds part of an address, which can include a login; write the "
+                       "repository's `owner/name` or its absolute path. If a prior record holds the same value, start a fresh review")
         if isinstance(record.get("verification"), dict):
             for inner in VERIFICATION_SECTIONS:
                 if inner not in record["verification"]:
