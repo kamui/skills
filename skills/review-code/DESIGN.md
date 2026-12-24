@@ -100,7 +100,9 @@ The summary keeps open items, unfinished checks and coverage gaps visible. Routi
 
 ### What survives a follow-up
 
-The context builder takes `owner/name` from the last two components of a remote `origin` path, ignoring trailing slashes and the `.git` suffix. For a local or missing origin, or one without a usable coordinate, it records the absolute checkout path. It uses a percent-encoded file URI for paths with nonprintable characters or undecodable bytes.
+The context builder infers `owner/name` from simple HTTP(S), SSH, Git and scp-style origins. After trailing slashes and a `.git` suffix or final `/.git` directory are removed, the whole remote path must be two names. Each starts with an ASCII letter, digit or underscore and may also contain dots and hyphens. This keeps dot segments and nested groups from becoming misleading coordinates. The coordinate omits the host.
+
+For a local, missing or unrecognized origin, the builder records the absolute checkout path. It uses a percent-encoded file URI for paths with nonprintable characters or undecodable bytes.
 
 If a prior record used a literal path containing a tab or another nonprintable character, the inferred URI won’t match it. Set `record.repository` to the prior single-line path to continue that review, or start a fresh review with the URI.
 

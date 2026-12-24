@@ -145,6 +145,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -1155,27 +1156,44 @@ def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
 
 
 def remote_coordinate(url: str) -> Optional[str]:
+    if not re.fullmatch(r"[!-~]+", url):
+        return None
+    host = r"(\w[\w.-]*|\[[a-fA-F0-9:.]+\])"
     if "://" in url:
         try:
             remote = urlsplit(url)
+            if remote.scheme not in ("https", "http", "ssh", "git") or remote.port == 0:
+                return None
         except ValueError:
             return None
-        if not remote.scheme or remote.scheme == "file" or not remote.hostname:
+        if remote.scheme in ("ssh", "git") and ("?" in url or "#" in url):
             return None
-        path = remote.path
+        authority = re.fullmatch(host + r"(?::[0-9]+)?", remote.netloc.rpartition("@")[2])
+        if not authority:
+            return None
+        path = remote.path.removeprefix("/")
     else:
-        scp = re.fullmatch(r"(?:[^/:]+@)?(?:\[[^]]+\]|[^/:@]+):(.+)", url)
-        if not scp:
+        authority = re.fullmatch(r"(?:[\w.+@-]+@)?" + host + r":(.+)", url)
+        if not authority:
             return None
-        path = scp.group(1)
-    match = re.search(r"(?:^|/)([^/:\s]+/[^/:\s]+)\Z", path.rstrip("/").removesuffix(".git"))
-    return match.group(1) if match else None
+        path = authority.group(2)
+    hostname = authority.group(1)
+    if hostname.startswith("["):
+        try:
+            ipaddress.IPv6Address(hostname[1:-1])
+        except ValueError:
+            return None
+    path = path.rstrip("/")
+    coordinate = path.removesuffix("/.git") if path.endswith("/.git") else path.removesuffix(".git")
+    if re.fullmatch(r"\w[\w.-]*/\w[\w.-]*", coordinate):
+        return coordinate
+    return None
 
 
 def infer_repository(cwd: Optional[str] = None) -> Optional[str]:
     """Use a remote coordinate or the checkout path, escaped as a file URI when needed."""
     try:
-        url = run_git(["remote", "get-url", "origin"], cwd).strip()
+        url = run_git(["remote", "get-url", "origin"], cwd).removesuffix("\n")
     except GitError:
         url = ""
     coordinate = remote_coordinate(url)
