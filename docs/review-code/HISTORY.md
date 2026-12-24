@@ -1631,11 +1631,41 @@ The final version was compared with `v5b-42` on eleven pull requests kept out of
 
 Superseded rules: the 64,000-byte first call and 24,000-byte later calls, function context at any size, whole oversized chunks, the full chunk inventory in a `--base` build, probing whenever a trace left a question, "Do not spawn subagents or review workers." and the "Second look" paragraph. Existing stores and finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.
 
-## Two searches, one written form (`v5b-44`)
+## Repository names from `origin`, issue #480
+
+The context builder took the repository name from the last `x/y` after any `:` or `/` in the whole `origin` address. A one-part path let part of a login, a host or a port into the name, and a local mirror got a name from its parent directory.
+
+[#479](https://github.com/kamui/skills/pull/479) tried a stricter parser that fell back to the checkout path, then dropped both. The path changed with the locale, broke ASCII output and could name a different directory from the one the snapshot read. Addresses without a name now record nothing. No address gets a different name from before:
+
+- **Same name:** `owner/name` addresses, including nested groups and `git@host:/owner/name.git`.
+- **New name:** addresses ending in `/` or `/.git`. If an earlier record holds another value, such as the checkout path, set `record.repository` to that value to continue it.
+- **No name any more:** local paths, `file:` and other schemes such as `persistent-https:`, an empty or non-numeric URL port, non-ASCII characters, whitespace or a control character anywhere in the address, a final `.` or `..` part, a raw `/`, `?` or `#` in a URL's login, and a path that contains `@`, `:`, `?`, `#`, `[`, `]`, `%` or an extra `/` once percent-decoded. This includes `https://host/@owner/name`. To continue an earlier record, supply its value again. Start a fresh review instead if that value holds part of a login, host, port or token, or has a character the finalizer refuses. Unless the value is an absolute path or a file URI, those are the characters listed for paths above, even percent-encoded, except an `@` that starts the name. Names such as `acme/c%23` and `c#/payments` can't continue for that reason.
+
+## Optional findings on follow-ups (`v5b-44`)
+
+A follow-up could report a new `consider` finding anywhere in the pull request. `resolve-review` declined optional findings by default but allowed a fix for any "real defect" or for code the change already touched. Every proven finding is a real defect, so the exception covered nearly all of them.
+
+Three pull requests reviewed on 2026-12-23 and 2026-12-24 (#479, #481 and one in another repository) had 19 optional findings. All 19 were implemented, though #479 later reverted some of those fixes. Their follow-ups raised 20 new findings, 17 of them on lines changed since the previous review.
+
+A follow-up now reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. A requested full re-review lifts the limit. `resolve-review` still answers every optional finding. It now weighs the harm against the size of the fix and the new code to review, and the reply says what decided it.
+
+A follow-up also accepts a `consider` item the author declined for a reason that holds, or whose thread anyone resolved without a reply or fix. Before, a decline alone never settled a finding, so an optional one could become `disputed` and keep rounds going.
+
+`finish-it` still runs a round when an approval carries optional findings. The effect on the number of rounds has not been measured.
+
+## Carried premises at an unchanged head (`v5b-45`), issue #483
+
+The finalizer refused every carried premise that named the reviewed head. A follow-up at the same head as the previous review therefore had to prove its settled premises again, although nothing had changed. It now accepts one when `run.prior_head` is also the reviewed head, and it refuses a `run.prior_head` that differs from the prior head the store was built for. A premise that names the reviewed head is still refused once the head has moved.
+
+The instructions never named `run.prior_head`. In saved transcripts from other repositories, 11 of 19 reviews that carried premises were refused. Nine were delta reviews that left it out. One was at an unchanged head and hit the refusal described above. The last copied premises into a full follow-up after a rebase, and the refusal cost it another verifier batch. That one ran Fable 5.2 and the other 18 ran Opus 5.5, all on earlier versions. `prior-state.md` now says to set `run.prior_head` on a delta review and leave it out of a full one, and that a full review carries no premises. To make room, the local steps no longer repeat the rule for unfinished checks. The effect hasn't been measured.
+
+## Two searches, one written form (`v5b-46`)
+
+This version went through unreleased trial builds. Commit `91554b2` was the first and `6d55e51` the second. Both carried workflow ids that `main` later gave to other versions, so they are named here by commit. Neither is the released `v5b-44` or `v5b-45` described above.
 
 `v5b-43` paid for three searches and wrote most findings three times: as a lead, as a finding and as proof. In saved Opus 5.6 reviews, every credited problem had been raised by a reader, so the reviewer's own search added none. On Sonnet 5.6 it added 2 of 82. Most refuted claims were a wrong detail in a true finding, often a sweeping word or a statement about earlier behavior.
 
-This version searches twice, once per brief. Opus and Fable do both in one context, because a second search there gave Claude Code's built-in reviewer 7 more finds on Opus. Other models use the two readers alone. An earlier trial that gated a second search on Opus, without these briefs, found 70 of 92 known problems against 77 for `v5b-43`. No benchmark review of this version had run when it was written.
+It now searches twice, once per brief. Opus and Fable do both in one context, because a second search there gave Claude Code's built-in reviewer 7 more finds on Opus. Other models use the two readers alone. An earlier trial that gated a second search on Opus, without these briefs, found 70 of 92 known problems against 77 for `v5b-43`. No benchmark review of the first trial build had run when it was written.
 
 Superseded rules:
 
@@ -1647,9 +1677,9 @@ Superseded rules:
 
 Finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.
 
-## Final text is held to the lines that show it (`v5b-45`)
+### Second trial build: final text is held to the lines that show it
 
-On three pull requests, `v5b-44` found 16 of 22 known problems with Opus 5.6 and 12 of 22 with Sonnet 5.6. On Opus it cost 39% less than `v5b-43` and took a third less time. On Sonnet it cost 12% less. Every step ran in order. All three Opus reviews still had a refuted detail inside a true finding. Of the six details, two were added in the final answer, three were kept or rewritten after a flag, and one misdescribed the diff. Three true failures were lost: two to probes of a different failure and one merged into a candidate that became a question.
+On three pull requests, the unreleased trial build `91554b2` found 16 of 22 known problems with Opus 5.6 and 12 of 22 with Sonnet 5.6. On Opus it cost 39% less than `v5b-43` and took a third less time. On Sonnet it cost 12% less. Every step ran in order. All three Opus reviews still had a refuted detail inside a true finding. Of the six details, two were added in the final answer, three were kept or rewritten after a flag, and one misdescribed the diff. Three true failures were lost: two to probes of a different failure and one merged into a candidate that became a question.
 
 Superseded rules:
 
@@ -1659,15 +1689,15 @@ Superseded rules:
 - Diffs without line numbers. Toy reviews then recorded and published some locations one line off.
 - Readers who printed the diff themselves. In toy runs that took one or two extra calls each, and each reader sent its whole list back after recording it.
 
-## Fewer avoidable refusals (`v5b-46`)
+### Fewer avoidable refusals
 
-`v5b-44` and `v5b-45` were cheaper and faster than `v5b-43`, but neither reduced false claims. In its first Opus 5.6 test, on nine pull requests, `v5b-45` cost 38% less and took 32% less time. It found as many serious problems and made slightly more false claims. Requiring `holds` did not change that.
+The unreleased trial builds `91554b2` and `6d55e51` were cheaper and faster than `v5b-43`, but neither reduced false claims. In its first Opus 5.6 test, on nine pull requests, `6d55e51` cost 38% less and took 32% less time. It found as many serious problems and made slightly more false claims. Requiring `holds` did not change that.
 
 Seven of those nine reviews also had one finalizer refusal, each costing a round. Three were about the form of `issues`. The finalizer now accepts issue addresses and short numbers, and names an entry from another tracker. The others repeated a flag the reviewer had been shown or cited a file without a line.
 
 Superseded rules:
 
-- A "Flagged" sentence after each tightening rule. The words now stand in brackets on the candidate's own row, which also takes fewer bytes.
+- A "Flagged" sentence after each tightening rule. The words now stand in brackets on the candidate's own row, which also takes fewer bytes. The heading adds that a question publishes its recorded trigger and result, because reviewers rewrote a question's evidence and overlooked them.
 - One general message for any `seen` entry without a line. The refusal now names each entry and still does not guess the line.
 - Probing without comparing the result to the record. A probe that shows no failure now drops or narrows the candidate, and one that shows another cause leaves only the failure.
 - Sentences in the references that repeated `SKILL.md` or a script's own message.

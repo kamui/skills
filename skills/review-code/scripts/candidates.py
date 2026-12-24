@@ -295,7 +295,7 @@ def tighten(store: Any, record: str) -> str:
     unplaced = [item["id"] for item in items if not item["placed"]]
     text = section("Tighten", record=record, merge_base=store["context"]["merge_base"],
                    long=f"Too long: {', '.join(long)}." if long else "", unplaced=f"Needed for: {', '.join(unplaced)}." if unplaced else "")
-    return "## Candidates (flagged words in brackets)\n\n" + "\n".join(rows) + "\n\n" + re.sub(r" +\n", "\n", text)
+    return "## Candidates (flagged words in brackets; a question also publishes its trigger and result)\n\n" + "\n".join(rows) + "\n\n" + re.sub(r" +\n", "\n", text)
 
 
 # --- answers ------------------------------------------------------------------

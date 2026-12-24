@@ -20,6 +20,7 @@ CONTEXT = SKILL / "scripts" / "review_context.py"
 RENDER = SKILL / "scripts" / "render_review.py"
 sys.path.insert(0, str(SKILL / "scripts"))
 
+import render_review as rr
 import review_context as rc
 
 RELEASED = "Brief B: start from the people who depend on it"
@@ -368,7 +369,7 @@ class Candidates(unittest.TestCase):
         self.build()
         self.record("A", *(line(result=text) for text in texts))
         shown = self.record("B", "none | the callers")
-        self.assertIn("## Candidates (flagged words in brackets)", shown)
+        self.assertIn("## Candidates (flagged words in brackets; a question also publishes its trigger and result)\n", shown)
         for number, mark in enumerate(("[never, any] ", "[no longer] ", "[skips] ", ""), 1):
             self.assertIn(f"\nA{number} {mark}cart.py:7 | A caller passes 1. | {texts[number - 1]} | ", shown)
         self.assertNotIn("Flagged:", shown)
@@ -546,16 +547,41 @@ class Candidates(unittest.TestCase):
     def test_other_trackers_are_named(self):
         self.both()
         others = ["CART-42", "https://tracker.example/browse/CART-42", "https://github.com/acme/cart/discussions/4",
-                  "https://user@github.com/acme/cart/issues/9", "https://github.com.example/acme/cart/issues/9", "12"]
+                  "https://github.com.example/acme/cart/issues/9", "12"]
         out = self.issues("#7", *others, code=1)
         for entry in others:
             self.assertEqual(out.count(f"run.issues: trailer-grammar: `{entry}` is not a GitHub issue or pull request; leave it out of `issues` "
                                        "and mention it in `summary.issue_fit`"), 1)
         self.assertEqual(out.count("run.issues"), len(others))
+        # An address with a login or token is refused without repeating either.
+        for entry in ("https://dummy@github.com/acme/cart/issues/9", "https://us/er:dummy@github.com/acme/cart/issues/9",
+                      "https://tracker.example/T-1?token=dummy", "https://tracker.example/T-1#dummy"):
+            out = self.issues(entry, code=1)
+            self.assertIn("is not a GitHub issue or pull request", out)
+            self.assertNotIn("dummy", out)
         out = self.issues("#7", "acme/cart#8", code=1, repository=str(self.repo))
         self.assertIn("`#7` does not say which repository; write `owner/repo#7`", out)
         self.assertEqual(out.count("run.issues"), 1)
         self.assertIn("must be a list of `owner/repo#number`", self.issues(7, code=1))
+
+    def test_issue_numbers_follow_the_repository_name_rules(self):
+        """A short number is completed only from a name the context builder or the accounting check accepts."""
+        def name(record=None, stored=None, url=None):
+            return rr.known_repository({"repository": record}, {"repository_url": url}, {"context": {"repository": stored}})
+
+        self.assertEqual(name(stored="@acme/cart"), ("@acme/cart", None))
+        self.assertEqual(name(record="My%20Team/cart")[0], "My%20Team/cart")
+        self.assertEqual(name(record="acme/other", stored="acme/cart")[0], "acme/cart")
+        self.assertEqual(name(stored="acme/cart", url="https://git.example:8443/group/sub/lib.git"), ("sub/lib", "git.example"))
+        for value in ("dummy@example.invalid/cart", "example.invalid:2222/cart", "user%3Adummy/cart", "file:/cart", "/srv/cart", "/cart", "cart", None):
+            with self.subTest(value=value):
+                self.assertEqual(name(record=value), (None, None))
+                self.assertEqual(name(stored=value), (None, None))
+        self.assertEqual(name(url="https://example.invalid/dummy@host/cart"), (None, None))
+        self.git("remote", "add", "origin", "https://dummy:dummy@git.example/acme/cart.git/")
+        self.both()
+        self.assertEqual(json.loads(self.store.read_text(encoding="utf-8"))["context"]["repository"], "acme/cart")
+        self.assertEqual(self.issues("#7", repository=str(self.repo)), ["acme/cart#7"])
 
     def test_both_lists_are_required(self):
         self.build()
@@ -593,6 +619,12 @@ class Candidates(unittest.TestCase):
         self.finalize({"A1": {"keep": "P1 must-fix bug", "id": "cart/return-c", **proof}, "B1": {"keep": "P2 consider bug"}},
                       "--prior-record", prior, **changes)
         self.assertEqual([item["id"] for item in self.payload()], ["cart/return-c", "cart/return-c-2"])
+        self.finalize({"A1": {"keep": "P1 must-fix bug", "id": "cart/return-c", **proof}, "B1": {"drop": "outside re-review scope"}},
+                      "--prior-record", prior, **changes)
+        self.assertEqual([item["id"] for item in self.payload()], ["cart/return-c"])
+        changes["run"]["prior_head"] = self.git("rev-parse", "main")
+        out = self.finalize({"A1": {"drop": "x"}, "B1": {"drop": "x"}}, "--prior-record", prior, code=1, **changes)
+        self.assertIn("the store was built for prior head", out)
 
     def test_build_with_prior_head_leaves_the_scope_to_the_reviewer(self):
         out = self.script(CONTEXT, "--base", "main", "--head", "topic", "--store", self.root / "s.json", "--brief", "A", "--prior-head", "main", code=2)

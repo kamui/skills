@@ -33,11 +33,11 @@ Ask a focused question only after checking code, spec, standards and history. As
 
 Answer a line [Question] with `answered` and resolve its thread. For each whole-change question under `## Open questions`, copy the exact `question id` into the summary entry and its `reply to` trailer. Never add or strip `question/`. The next reviewer drops answered questions and gives any resulting defect a new finding id.
 
-Decline optional suggestions by default. Implement optional changes only for a real defect, a documented standard or code this change already touches. Preference or scope suffices to decline an optional item. A blocking decline needs a technical case.
+Judge whether each optional finding is worth fixing in this change. Proof alone doesn't decide it, because reviewers prove optional findings too. Weigh who hits the problem, how often and what it costs them against the size of the fix and the new code the next review must cover. Correcting a wrong sentence is usually worth it. Supporting a rare input usually isn't. Implementing all, some or none can be right. Say in each reply what decided it. If you decline a finding that deserves its own issue, say that too. Preference or scope suffices to decline an optional item. A blocking decline needs a technical case.
 
 ## Thread state
 
-Pair each action with its confirmed replies and live work, never as a detached sweep of resolutions after the replies. Resolve when work is complete, including withdrawn or irrelevant items. Outdated alone never proves a fix. Leave stale threads from earlier rounds to the reviewer. Keep declined, unanswered and blocked items open pending settlement. Reopen the original thread with an explanation if a fix regressed, was undone or a reply overstated it.
+Pair each action with its confirmed replies and live work, never as a detached sweep of resolutions after the replies. Resolve when work is complete, including withdrawn or irrelevant items. When declining an optional finding, post the reason and resolve the thread. Outdated alone never proves a fix. Leave stale threads from earlier rounds to the reviewer. Keep a declined blocking finding open until the reviewer or a person settles it. Reading a finding defines optional and blocking; unmarked feedback, including human feedback, is blocking. Keep `needs-info` and `blocked` items open. On a thread shared by several items, resolve only when every item allows it. Reopen the original thread with an explanation if a fix regressed, was undone or a reply overstated it.
 
 ## Verdicts and the round cap
 
@@ -48,11 +48,12 @@ The original reviewer checks code. `fixed` (satisfied), `accepted` (decline acce
 Match title and description to final diff and spec. Preserve links and valid context. Mention only edits made this round. Describe resulting behavior. Post one general comment per round, updating the same-head summary on reruns.
 
 ```markdown
-**Addressed** at `5844a3c` — 2 implemented, 1 answered, 1 declined.
+**Addressed** at `5844a3c` — 2 implemented, 1 answered, 2 declined.
 
 - `implemented` — [verdict vocabulary](url), [dismissal authority](url)
 - `answered` — `retry-order` — retries preserve request order
-- `declined` — [axis tag rename](url), open for your verdict
+- `declined` — [optional helper](url): out of scope
+- `declined` — [axis tag rename](url): breaks existing callers, open for your verdict
 
 `pnpm test` green at `5844a3c`.
 
@@ -60,7 +61,7 @@ Match title and description to final diff and spec. Preserve links and valid con
 <!-- addressed head=5844a3c1c954730a374572ff2d9a9903c7da422b -->
 ```
 
-Include the addressed full SHA in the final trailer, commits, counts, linked thread index, check evidence and open items with who owes what. Never state thread status, that the round is finished or that nothing is outstanding: feedback can still arrive during publication, and `publish` reports it above the summary. Keep details in threads except whole-change answers, each with its own trailer. Link named coordinates outside thread links as code-formatted text pointing to `https://<host>/<owner>/<repo>/blob/<full sha>/<path>?plain=1#L<line>` (range `#L<start>-L<end>`, whole file omits query and fragment).
+Include the addressed full SHA in the final trailer, commits, counts, linked thread index, check evidence and open items with who owes what. List every declined item with a short reason, and say "open for your verdict" only for the ones left open. Never state thread status, that the round is finished or that nothing is outstanding: feedback can still arrive during publication, and `publish` reports it above the summary. Keep further details in threads except whole-change answers, each with its own trailer. Link named coordinates outside thread links as code-formatted text pointing to `https://<host>/<owner>/<repo>/blob/<full sha>/<path>?plain=1#L<line>` (range `#L<start>-L<end>`, whole file omits query and fragment).
 
 `publish` routes re-review: apps are left to the orchestrator and never requested or mentioned, users are requested. When the reviewer is the PR author, or the forge has no requests, put `Re-requesting review from @<login>.` in the summary.
 
@@ -88,7 +89,7 @@ You are the reviewer. Work read-only: probe in a temporary directory, start no a
 
 1. Assess every concern and question yourself. Is it valid, does the final head settle it, and what does the change break in callers, boundaries or tests? Recorded checks count at the head and inputs they name, so probe what they leave open.
 2. Submit that assessment through the `drafts --assess` command printed below. It opens the proposed replies, waiting if they are still being written. Never look for them earlier. When only the drafts change later, run `drafts` without `--assess`.
-3. Check each claim, disposition, thread action and the summary against the code, the evidence and Addressing summary. A decline or an unanswered item must stay open.
+3. Check each claim, disposition, thread action and the summary against the code, the evidence, Thread state and Addressing summary. Declined optional findings resolve after posting the reason; declined blocking findings, `needs-info` and `blocked` items stay open; shared threads resolve only when every item allows it.
 
 The assessment is now recorded, so do not repeat it. Return `approved` with the head and digest, or the blocking problems with `file:line` evidence. Add only optional follow-ups and coverage gaps.
 
@@ -374,7 +375,7 @@ Exit 0 lists runs (flagging `other-head`) then `complete <file>`. Use `check-run
 {"head":"<full SHA>","review_ids":[42],"replies":[{"id":"<key>","comment_id":123,"body":"<exact reply>","action":"resolve"}],"summary":"<exact summary including answers and trailer>"}
 ```
 
-`review_ids` names the addressed reviews. `comment_id` is the thread's first comment. `action` is `resolve`, `reopen`, or `none` for declined, blocked and unanswered items. When items share a thread, only its last row acts. Add `title` or `body` only to correct the PR's own, which `publish` then replaces. Write the file to a temporary name and rename it into place.
+`review_ids` names the addressed reviews. `comment_id` is the thread's first comment. `action` is `resolve`, `reopen`, or `none` under Thread state. When items share a thread, only its last row acts. Add `title` or `body` only to correct the PR's own, which `publish` then replaces. Write the file to a temporary name and rename it into place.
 
 ### Manual steps
 
@@ -392,10 +393,10 @@ Use the host file writer to put one JSON object per fetched thread item in `writ
 - `id`: the ledger key, the finding id or the comment id.
 - `comment_id`: the thread's `firstCommentId`; `thread_id`: its node `id` from `threads.json`.
 - `body`: the drafted reply exactly as drafted, or null when this identity's reply on that item is already confirmed. A null body never excuses a missing reply.
-- `action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, and for a thread gone outdated or irrelevant whose work is complete; `reopen` for a thread resolved too early (the fix regressed, a later commit undid it, or a reply over-claimed), with the reply saying why; `none` for `declined`, `needs-info`, and `blocked`. Outdated is a reason to resolve, not a new disposition.
+- `action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, for declined optional findings, and for a thread gone outdated or irrelevant whose work is complete; `reopen` for a thread resolved too early (the fix regressed, a later commit undid it, or a reply over-claimed), with the reply saying why; `none` for declined blocking findings, `needs-info`, and `blocked`. Outdated is a reason to resolve, not a new disposition.
 - `is_resolved` (optional): the thread's `isResolved` from `threads.json`, so an already-satisfied state is skipped rather than written again.
 
-When ledger items share one thread, only the thread's last row carries its `action`, and the earlier rows carry `none`; the action then waits until every reply on the thread is confirmed. The action is `reopen` when any item needs the thread reopened. Otherwise it is `none` when any item is `declined`, `needs-info`, or `blocked`, and `resolve` only when every item on the thread resolves. Each item keeps its own reply row.
+When ledger items share one thread, only the thread's last row carries its `action`, and the earlier rows carry `none`; the action then waits until every reply on the thread is confirmed. The action is `reopen` when any item needs the thread reopened. Otherwise it is `none` when any item must stay open under Thread state, and `resolve` only when every item on the thread allows it. Each item keeps its own reply row.
 
 ```console
 unset GH_REPO

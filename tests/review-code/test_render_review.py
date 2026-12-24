@@ -11,7 +11,7 @@ equal to that payload's projection, and a report carrying the summary body, each
 comment's full body, every ledger row, and each drafted reply exactly once. Every failure must leave no report and no consumable output, and a retry must
 restore the clean run's bytes. The prior-record fixtures cover each refusal of the
 one-hop check, a two-hop lineage that proves an open blocker again at each head, a prior
-written while verifiers ruled on findings, settled premises a delta review carries, a gap
+written while verifiers ruled on findings, settled premises a follow-up carries, a gap
 tied to no file that only a task or a check settles, and a sibling fork that only the
 caller's lineage check can reject.
 """
@@ -1046,9 +1046,24 @@ class PriorRecord(unittest.TestCase):
         del follow_up["record"]["repository"]
         self.refused(self.finalize(self.directory(), 1, follow_up, r1), "on a follow-up, reuse the prior record's exact value", "accounting")
         follow_up["record"]["repository"] = Path(literal).as_uri()
-        self.refused(self.finalize(self.directory(), 1, follow_up, r1), "but the prior record reviewed")
+        mismatch = self.finalize(self.directory(), 1, follow_up, r1)
+        self.refused(mismatch, "but the prior record reviewed")
+        self.assertIn("set `record.repository` to the prior value", mismatch.stdout)
         follow_up["record"]["repository"] = literal
         self.accepted(self.directory(), 1, follow_up, r1)
+
+    def test_prior_repository_holding_part_of_an_address_needs_a_fresh_review(self):
+        r1 = self.accepted(self.directory(), 0, self.composition(findings=[self.must_fix()], tasks=[self.proof()]))
+        saved = json.loads(r1.read_text(encoding="utf-8"))
+        follow_up = self.composition(status="Approved", prior_items=self.open_items("fixed")[:1])
+        for repository in ("dummy@example.invalid/project", "git/https%3A%2F%2Fuser%3Adummy%40example.invalid%2Fproject",
+                           "acme/payments.git?token=dummy", "dummy%2F@example.invalid/project"):
+            with self.subTest(repository=repository):
+                saved["record"]["repository"] = repository
+                r1.write_text(json.dumps(saved), encoding="utf-8")
+                result = self.finalize(self.directory(), 1, follow_up, r1)
+                self.refused(result, "start a fresh review without a prior record", "prior-record")
+                self.assertNotIn("dummy", result.stdout + result.stderr)
 
     def test_a_record_from_when_verifiers_ruled_continues(self):
         """A record finalized before v5b-39 passes --check and continues; its confirmation is proved again, not carried."""
@@ -1200,6 +1215,34 @@ class PriorRecord(unittest.TestCase):
                                  outstanding=waiting)
         value["record"]["verification"]["carried_premises"] = [carried]
         self.refused(self.finalize(self.directory(), 1, value, r1), "only a delta review carries settled premises")
+
+    def test_follow_up_at_an_unchanged_head_carries_settled_premises(self):
+        # The author declines the optional finding and pushes nothing, so R2 reviews R1's head again.
+        holds = fixtures.premise_task()
+        r1 = self.accepted(self.directory(), 0, self.composition(status="Approved", findings=[self.consider()], tasks=[holds]))
+        carried = {"id": holds["id"], "area": holds["area"], "premise": holds["premise"], "head": self.heads[0]}
+        declined = self.open_items(consider="accepted")[1:]
+
+        def follow_up(premise=carried, **change):
+            value = self.delta(0, **{"status": "Approved", "prior_items": declined, **change})
+            value["record"]["verification"]["carried_premises"] = [premise]
+            return value
+
+        r2 = self.accepted(self.directory(), 0, follow_up(), r1)
+        body = json.loads(r2.read_text(encoding="utf-8"))["summary"]["body"]
+        self.assertIn(f"- `premise-1` (data-integrity) at `{self.heads[0]}` — ", body)
+        # The next round carries it through R2, with the head that settled it, whether or not the head has moved.
+        for head_index in (0, 1):
+            with self.subTest(head_index=head_index):
+                self.accepted(self.directory(), head_index, follow_up(prior_items=[]), r2)
+        self.refused(self.finalize(self.directory(), 0, follow_up(dict(carried, id="premise-2")), r1),
+                     "a premise no earlier round settled is challenged")
+        self.refused(self.finalize(self.directory(), 0, follow_up(tasks=[holds]), r1), "both carried and challenged again")
+        full = follow_up()
+        del full["run"]["prior_head"]
+        result = self.finalize(self.directory(), 0, full, r1)
+        self.refused(result, "only a delta review carries settled premises, and it sets `run.prior_head`")
+        self.assertNotIn("a premise challenged at this head is a task", result.stdout)
 
     def test_a_gap_tied_to_no_file_carries_until_a_check_settles_it(self):
         check = "python3 -m unittest ledger_test"
@@ -1449,6 +1492,28 @@ class CompactAuthoringTests(unittest.TestCase):
                 result = finalize(value, source)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_pull_request_prior_head_must_be_the_stores(self):
+        # A pull request has no prior record, so only the store shows whether the head moved since the last review.
+        private = self.root / "pr"
+        private.mkdir()
+        context = json.loads(self.build_store(private).read_text(encoding="utf-8"))["context"]
+        head = context["head"]
+        saved = packet({})
+        saved["pr"].update(head_sha=head, base_sha=context["base_sha"])
+        (private / "packet.json").write_text(json.dumps(saved), encoding="utf-8")
+        premise = fixtures.premise_task()
+        value = self.base_compact()
+        value["run"] = {"specs": [], "prior_head": head}
+        value["record"]["files"] = [{"path": "a.py", "state": "reviewed"}]
+        value["record"]["verification"] = {"tasks": [], "outstanding": [], "carried_premises": [
+            {"id": premise["id"], "area": premise["area"], "premise": premise["premise"], "head": head}]}
+        for prior, message in (("topic", None), ("main", "the store was built for prior head")):
+            with self.subTest(prior=prior):
+                store = self.build_store(private, "--prior-head", prior, "--base-ref", "main")
+                result = self.finalize_composition(private, store, value, "--packet", private / "packet.json")
+                self.assertEqual(result.returncode, 0 if message is None else 1, result.stdout + result.stderr)
+                self.assertIn(message or "status Changes Requested", result.stdout)
+
     def test_all_reviewed_needs_a_valid_delivery_inventory(self):
         private = self.root / "delivery"
         private.mkdir()
@@ -1551,8 +1616,39 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("`owner/name` or its absolute path", result.stdout)
         self.assertIn("percent-encoded file URI", result.stdout)
+        self.assertIn("login, host, port or token, start a fresh review", result.stdout)
         self.assertNotIn("empty list", result.stdout)
         for repository in (str(self.repo.resolve()), (self.root / "a\nb").as_uri()):
+            with self.subTest(repository=repository):
+                composition["record"]["repository"] = repository
+                result = self.finalize_composition(self.root, store, composition)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_repository_holding_part_of_an_address_is_refused(self):
+        store = Path(self.build_store(self.root))
+        composition = self.base_compact()
+        saved = json.loads(store.read_text(encoding="utf-8"))
+        saved["context"]["repository"] = "dummy@example.invalid/project"
+        store.write_text(json.dumps(saved), encoding="utf-8")
+        for repository in (None, "dummy@example.invalid/project", "https://example.invalid/acme/payments", "example.invalid:2222/project",
+                           "git/https%3A%2F%2Fuser%3Adummy%40example.invalid%2Fproject", "user%253Adummy%2540example.invalid/project",
+                           "acme/payments.git?token=dummy", "acme/payments#dummy", "file://user:dummy@example.invalid/project",
+                           "file://user%3Adummy%40example.invalid/project", "dummy%2F@example.invalid/project",
+                           "dummy/@example.invalid", "%40dummy%40example.invalid/project", "acme/%40dummy", "1]/project",
+                           "FILE://user:dummy@example.invalid/project", "file://user:dummy@example.invalid",
+                           "file://user%253Adummy%2540example.invalid/project", "file://us?er:dummy@example.invalid/project",
+                           "file://[::1]:2222/project", "file:dummy@example.invalid/project"):
+            with self.subTest(repository=repository):
+                if repository:
+                    composition["record"]["repository"] = repository
+                result = self.finalize_composition(self.root, store, composition)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("may hold part of an address", result.stdout)
+                self.assertNotIn("dummy", result.stdout)
+                self.assertFalse((self.root / "record.json").exists())
+        for repository in ("acme/payments", "@acme/payments", "%40acme/payments", "My%20Team/payments", "/srv/me@host:2222/repo", "/srv/a?b#c%40d",
+                           "file:///srv/a%0Ab", "file:///srv/me@host:2222/repo", "file://example.invalid/srv/repo",
+                           "file:/srv/repo", "FILE:///srv/repo", "file://[::1]/srv/repo"):
             with self.subTest(repository=repository):
                 composition["record"]["repository"] = repository
                 result = self.finalize_composition(self.root, store, composition)

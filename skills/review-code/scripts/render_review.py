@@ -50,7 +50,9 @@ for a range, `base_ref`, `base_sha`, `issues`, `specs` and
 `--prior-record` makes the run a re-review of a finalized local
 `review-code-record/1` after fixes. It is refused unless that record carries
 this finalization protocol with its report present, reviewed a local target,
-and shares this run's repository, base ref and base SHA. Then the composition
+identifies its repository by an absolute path, a file URI without a login or
+port, or a name without characters that may be part of an address, and
+shares this run's repository, base ref and base SHA. Then the composition
 must classify every finding and question the prior renders, exactly once and
 with its action, in `prior_items`; render an open one (`still-open`,
 `not-verifiable`, `disputed`) again under its id, a must-fix staying must-fix,
@@ -80,9 +82,10 @@ and observation as `reviewer-executed` at the pinned head. Other checks
 use `check`, `head`, `outcome` and `reason`.
 
 A settled premise is a `holds` safety-premise task, settled at this head, or
-a `carried_premises` entry (`id`, `area`, `premise`, and the earlier `head`
-that settled it), which only a delta review records and no task here may
-share. The summary lists both under `Settled premises` for the next round.
+a `carried_premises` entry (`id`, `area`, `premise`, and the `head` that
+settled it), which only a delta review records and no task here may share.
+That `head` is an earlier one unless `run.prior_head` is this head too. The
+summary lists both under `Settled premises` for the next round.
 
 Each prior item may add `reply` (drafted reply prose, or null), `thread_id`
 and `comment_id`: both null for an item without a forge thread, otherwise the
@@ -1526,6 +1529,10 @@ def check_store(report: Report, store: dict[str, Any], run: dict[str, Any], item
     for key, run_key in (("head", "head"), ("merge_base", "merge_base")):
         if context.get(key) != run.get(run_key):
             report.add(f"run.{run_key}", "run-identity", f"the store was built for {key} `{context.get(key)}`, not `{run.get(run_key)}`")
+    delta = context.get("delta")
+    if isinstance(delta, dict) and run.get("prior_head") not in (None, delta.get("prior_head")):
+        report.add("run.prior_head", "run-identity", f"the store was built for prior head `{delta.get('prior_head')}`, not "
+                   f"`{run.get('prior_head')}`")
     manifest = context.get("manifest")
     if not isinstance(manifest, list):
         report.add("store", "schema", "the store carries no `manifest` list")
@@ -1772,6 +1779,26 @@ def same_path(explicit: Any, owned: str) -> bool:
                                           or os.path.realpath(explicit) == os.path.realpath(owned))
 
 
+ADDRESS_PART = ("may hold part of an address, which can include a login: once percent-decoded, a part of the name or a file "
+                "URI's host has a `:`, `?`, `#`, `%`, `[`, `]`, `/` or an `@` that does not start the name")
+
+
+def holds_address_part(repository: str) -> bool:
+    """Whether a repository value may carry a login, a port or a token from a remote address.
+
+    Absolute paths may hold any character. In a file URI only the host can hold a login.
+    """
+    if repository.startswith("/"):
+        return False
+    file_uri = re.match(r"file:(?://([^/]*)|(?=/))", repository, re.IGNORECASE)
+    if file_uri:
+        host = file_uri[1] or ""
+        ipv6 = re.fullmatch(r"\[[0-9a-f:.]+\]", host, re.IGNORECASE)
+        return not ipv6 and rc.URL_PUNCTUATION.search(urllib.parse.unquote(host)) is not None
+    first, *rest = (urllib.parse.unquote(part) for part in repository.split("/"))
+    return any(rc.URL_PUNCTUATION.search(part) for part in (first.removeprefix("@"), *rest))
+
+
 class PriorItem(TypedDict):
     type: Literal["finding", "question"]
     action: str
@@ -1832,6 +1859,10 @@ def load_prior(path: str) -> tuple[PriorState | None, list[str]]:
             and isinstance(record.get("repository"), str) and isinstance(record.get("files"), list)):
         report.add(where, "prior-record", f"`{path}` lacks the prior run identity or file accounting")
         return None, report.lines
+    if holds_address_part(record["repository"]):
+        report.add(where, "prior-record", f"`{path}` has a repository name that {ADDRESS_PART}; "
+                   "start a fresh review without a prior record, and say so in coverage")
+        return None, report.lines
     items: dict[str, PriorItem] = {}
     for item in doc["items"]:
         if not isinstance(item, dict) or item.get("type") not in ("finding", "question", "observation"):
@@ -1884,7 +1915,8 @@ def check_prior(report: Report, prior: PriorState, run: dict[str, Any], record: 
     if not (repository == prior["repository"] or (isinstance(repository, str) and isinstance(prior["repository"], str)
                                                    and repository.startswith("/") and same_path(repository, prior["repository"]))):
         report.add("record.repository", "prior-record", f"reviews {json.dumps(repository)}, but the prior record reviewed "
-                   f"{json.dumps(prior['repository'])}")
+                   f"{json.dumps(prior['repository'])}. If both name this repository, set `record.repository` to the prior "
+                   "value. If that value holds part of a login, host, port or token, start a fresh review instead")
     for key in ("base_ref", "base_sha"):
         if run.get(key) != prior[key]:
             report.add(f"run.{key}", "prior-record", f"`{run.get(key)}` differs from the prior record's `{prior[key]}`; a "
@@ -1944,8 +1976,8 @@ def read_carried_premises(report: Report, where: str, value: Any, run: dict[str,
     """Each premise an earlier round settled that this delta review carries without challenging it again."""
     rows = read_rows(report, where, value, CARRIED_PREMISE_KEYS)
     if rows and run.get("prior_head") is None:
-        report.add(where, "verification", "only a delta review carries settled premises; a full review challenges each "
-                   "premise its conclusion needs")
+        report.add(where, "verification", "only a delta review carries settled premises, and it sets `run.prior_head`; a "
+                   "full review challenges each premise its conclusion needs")
     elif rows and run.get("target_kind") in LOCAL and prior is None:
         report.add(where, "prior-record", "a local target carries settled premises only from a prior record")
     for location, row in rows:
@@ -1955,7 +1987,7 @@ def read_carried_premises(report: Report, where: str, value: Any, run: dict[str,
             report.add(location, "verification", f"`area` must be one of {list(PREMISE_AREAS)}")
         if not COMMIT_SHA_RE.match(row["head"]):
             report.add(location, "trailer-sha", "`head` must be exactly 40 lowercase hexadecimal characters")
-        elif row["head"] == run.get("head"):
+        elif row["head"] == run.get("head") and run.get("prior_head") not in (None, run.get("head")):
             report.add(location, "verification", "a carried premise keeps the earlier head that settled it; a premise "
                        "challenged at this head is a task")
     return [{key: row[key] for key in CARRIED_PREMISE_KEYS} for _location, row in rows]
@@ -2367,17 +2399,23 @@ def object_or_empty(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-OWNER_NAME = r"[\w.-]+/[\w.-]+"
-
-
 def known_repository(record: Any, packet: Any, store: Any) -> tuple[str | None, str | None]:
-    """The reviewed repository as `owner/name`, and the packet's host, when the inputs name them."""
-    url = urllib.parse.urlsplit(object_or_empty(packet).get("repository_url") or "")
-    context = object_or_empty(object_or_empty(store).get("context"))
-    for name in (url.path.strip("/"), context.get("repository"), object_or_empty(record).get("repository")):
-        if isinstance(name, str) and re.fullmatch(OWNER_NAME, name):
-            return name, url.hostname
-    return None, url.hostname
+    """The reviewed repository as `owner/name`, and the packet's host, when the inputs name them.
+
+    The packet's address is split by the builder's rules, and a stored or supplied name passes the accounting
+    check's rules, so a login, host or port never completes an issue number.
+    """
+    url = object_or_empty(packet).get("repository_url")
+    named = rc.repository_name(url) if isinstance(url, str) else None
+    try:
+        host = urllib.parse.urlsplit(url).hostname if named else None
+    except ValueError:
+        host = None
+    stored = object_or_empty(object_or_empty(store).get("context")).get("repository")
+    for name in (named, stored, object_or_empty(record).get("repository")):
+        if isinstance(name, str) and re.fullmatch(r"[^/\s:]+/[^/\s:]+", name) and not holds_address_part(name):
+            return name, host
+    return None, host
 
 
 def normalize_issues(report: Report, run: dict[str, Any], repository: str | None, host: str | None) -> None:
@@ -2388,7 +2426,7 @@ def normalize_issues(report: Report, run: dict[str, Any], repository: str | None
     issues: list[str] = []
     for entry in run["issues"]:
         text = entry.strip()
-        url = re.fullmatch(rf"https?://(?:{hosts})/({OWNER_NAME})/(?:issues|pull)/([0-9]+)(?:[/?#]\S*)?", text, re.IGNORECASE)
+        url = re.fullmatch(rf"https?://(?:{hosts})/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]+)(?:[/?#]\S*)?", text, re.IGNORECASE)
         if url:
             text = f"{url[1]}#{url[2]}"
         elif re.fullmatch(r"#[0-9]+", text):
@@ -2396,8 +2434,9 @@ def normalize_issues(report: Report, run: dict[str, Any], repository: str | None
                 report.add("run.issues", "trailer-grammar", f"`{text}` does not say which repository; write `owner/repo{text}`")
                 continue
             text = repository + text
-        if not ISSUE_RE.match(text):
-            report.add("run.issues", "trailer-grammar", f"`{text[:120]}` is not a GitHub issue or pull request; leave it out of "
+        if not ISSUE_RE.match(text) or "://" in text:
+            shown = re.split(r"[?#]", re.sub(r"//.*@", "//", text))[0] if "://" in text else text  # never repeat a login or token
+            report.add("run.issues", "trailer-grammar", f"`{shown[:120]}` is not a GitHub issue or pull request; leave it out of "
                        "`issues` and mention it in `summary.issue_fit`")
         elif text not in issues:
             issues.append(text)
@@ -2632,12 +2671,17 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
         for key in RECORD_SECTIONS:
             if key not in record:
                 hint = {
-                    "repository": ("on a follow-up, reuse the prior record's exact value. Otherwise write the repository's "
+                    "repository": ("on a follow-up, reuse the prior record's exact value. If that value holds part of a "
+                                   "login, host, port or token, start a fresh review instead. Otherwise write the repository's "
                                    "`owner/name` or its absolute path. Use a percent-encoded file URI for paths with "
                                    "nonprintable characters or undecodable bytes"),
                     "verification": 'write `{"tasks": [], "outstanding": []}` when both lists are empty',
                 }.get(key, "write an empty list when there is none")
                 report.add("record", "accounting", f"`{key}` is required; {hint}")
+        repository = record.get("repository")
+        if isinstance(repository, str) and holds_address_part(repository):
+            report.add("record.repository", "accounting", f"{ADDRESS_PART}; write the "
+                       "repository's `owner/name` or its absolute path. If a prior record holds the same value, start a fresh review")
         if isinstance(record.get("verification"), dict):
             for inner in VERIFICATION_SECTIONS:
                 if inner not in record["verification"]:
