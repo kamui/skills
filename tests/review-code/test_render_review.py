@@ -1531,7 +1531,7 @@ class CompactAuthoringTests(unittest.TestCase):
         for leads, message in (
             ({"received": 2, "answers": {"A1": own}}, "2 leads received, 1 answered"),
             ({"received": 2, "answers": {"A1": own, "A3": case}}, "no answer for A2"),
-            ({"received": 2, "answers": {"A1": own, "A2": own}}, "settles A1, A2; add a `case`"),
+            ({"received": 2, "answers": {"A1": own, "A2": own}}, "settles A1, A2; add a `case` with the trigger and result to all but one and take that failure out of"),
             ({"received": 1, "answers": {"A1": {"finding": "a/other"}}}, "is no finding in this composition"),
             ({"received": 1, "answers": {"A1": {"question": "a/other"}}}, "is no question in this composition"),
             ({"received": 1, "answers": {"A1": {"same_as": "A1"}}}, "must name another lead"),
@@ -1549,6 +1549,25 @@ class CompactAuthoringTests(unittest.TestCase):
                 result = finalize(leads)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)
+
+    def test_repository_without_origin_finalizes(self):
+        subprocess.run(["git", "remote", "remove", "origin"], cwd=self.repo, check=True, capture_output=True)
+        private = self.root / "no-origin"
+        private.mkdir()
+        store = self.build_store(private)
+        composition = json.dumps(self.base_compact())
+        result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=composition)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = json.loads((private / "record.json").read_text(encoding="utf-8"))["record"]
+        self.assertEqual(os.path.realpath(record["repository"]), os.path.realpath(self.repo))
+
+        saved = json.loads(Path(store).read_text(encoding="utf-8"))
+        del saved["context"]["repository"]
+        Path(store).write_text(json.dumps(saved), encoding="utf-8")
+        result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=composition)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("`owner/name` or its absolute path", result.stdout)
+        self.assertNotIn("empty list", result.stdout)
 
     def test_compact_guards_refuse_conflicts_and_routed(self):
         private = self.root / "p2"

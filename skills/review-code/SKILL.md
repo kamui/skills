@@ -106,7 +106,7 @@ Each line of a reply is a lead, not evidence. Trace it yourself and report it on
 
 When you finalize, answer every lead in `leads` and set `received` to the total numbered lines. Count `none` as 0.
 
-- `finding` and `case`: the finding's id and one proven sentence with this lead's own trigger and result, published after `impact`. Omit `case` only if the finding already states both.
+- `finding` and `case`: the finding's id and one proven sentence with this lead's own trigger and result, published after `impact`. Only the lead that `trigger` and `impact` describe may omit `case`. State every other lead's failure only in its `case`.
 - `same_as`: another lead with the same trigger and result.
 - `question`, `prior`, `refuted` or `unproven`: the question's id, the prior item's id, what disproves it or what is missing. A new case of a prior item needs its own finding. Before you choose `unproven`, report the narrower claim you can prove.
 

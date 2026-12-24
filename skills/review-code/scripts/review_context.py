@@ -1144,16 +1144,19 @@ def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
 
 
 def infer_repository(cwd: Optional[str] = None) -> Optional[str]:
-    """Return `owner/repo` from `origin` remote URL when available, else None."""
+    """Return `owner/repo` from the `origin` remote URL, else the working tree's absolute path, else None."""
     try:
         url = run_git(["remote", "get-url", "origin"], cwd).strip()
     except GitError:
-        return None
-    if not url:
-        return None
+        url = ""
     cleaned = url[:-4] if url.endswith(".git") else url
     match = re.search(r"[:/]([^/:\s]+/[^/:\s]+)\Z", cleaned)
-    return match.group(1) if match else None
+    if match:
+        return match.group(1)
+    try:
+        return run_git(["rev-parse", "--show-toplevel"], cwd).rstrip("\n") or None
+    except GitError:
+        return None
 
 
 def build_commit_messages(merge_base: str, real_head: str, cwd: Optional[str] = None) -> str:
