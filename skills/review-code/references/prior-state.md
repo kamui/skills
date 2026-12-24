@@ -18,12 +18,14 @@ Carry every unresolved item. Keep each prior `Unfinished verification` item in `
 
 ## Local `prior_record`
 
-Continue a local finalized `review-code-record/1` in a new private directory (leave prior untouched), building the store with `--base-ref <base> --prior-head <prior head>` (delta requires no prior `unreviewed` file) and finalizing with `--prior-record <prior>`:
+Continue a local finalized `review-code-record/1` in a new private directory (leave prior untouched), building the store with `--base-ref <base> --prior-head <prior head>` (delta requires no prior `unreviewed` file) and finalizing with `--prior-record <prior>`.
+
+A record from before `review-code-record/1`, or whose `record.repository` holds part of a login, host, port or token, or a character the finalizer refuses (like `#` or `%23`, except in an absolute or file URI path), is not a prior record: review head in full without `--prior-record` and cite it in Coverage. Otherwise:
 
 1. **Classify** every rendered prior finding/question in `prior_items` (`action`, `classification`, decisive `note`; recheck claimed fixes at head; `reply`/`thread_id`/`comment_id` stay null).
 2. **Carry open items:** re-render `still-open`, `not-verifiable`, and `disputed` under their ids (`must-fix` stays `must-fix`); never re-render `fixed`, `accepted`, or `obsolete` (new defects take new ids).
 3. **Prove again:** an open mandatory finding, changed mandatory claim, new mandatory candidate, or uncarried premise needs fresh proof at head (or stays `outstanding`).
-4. **Keep state:** prior `outstanding` survives until a task or exact-head check settles it. Pre-`review-code-record/1` records are not prior records: review head in full without `--prior-record` and cite the earlier record in Coverage.
+4. **Keep state:** prior `outstanding` survives until a task or exact-head check settles it.
 
 ## Replies and classification
 
