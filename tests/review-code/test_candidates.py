@@ -153,6 +153,33 @@ class Candidates(unittest.TestCase):
         self.git("remote", "add", "origin", "https://github.com/acme/cart.git")
         self.assertNotIn("no repository was found", self.build())
 
+    def test_reader_line_numbers_match_the_files(self):
+        base = {"a.sql": "-- one\n\n" + "".join(f"row {n}\n" for n in range(30)) + "++ end", "gone.txt": "x\n\ny\n", "same.txt": "s\n"}
+        head = {"a.sql": "-- 1\n@@ -1 +1 @@\n\n" + "".join(f"row {n}\n" for n in range(30) if n not in (4, 5, 20)) + "++ end\nlast\n",
+                "new.txt": "n1\n\nn3", "same.txt": "s\n"}
+        self.git("checkout", "-q", "main")
+        self.commit(base, "Before")
+        self.git("checkout", "-qB", "topic")
+        (self.repo / "gone.txt").unlink()
+        self.commit(head, "After")
+        for setting in ("false", "true"):
+            with self.subTest(suppressBlankEmpty=setting):
+                self.git("config", "diff.suppressBlankEmpty", setting)
+                self.build()
+                body = re.search(r"```diff\n(.*?)```", self.step("--brief", "A", "--reader"), re.DOTALL)[1]
+                path, seen = "", {"head": set(), "base": set()}
+                for row in body.split("\n"):
+                    if row.startswith("diff --git "):
+                        path = row.rsplit(" b/", 1)[1]
+                    match = re.fullmatch(r" *(b?)(\d+) ([ +-]?)(.*)", row)
+                    if match:
+                        side, files = ("base", base) if match[1] else ("head", head)
+                        self.assertEqual(match[1] == "b", match[3] == "-")
+                        self.assertEqual(files[path].split("\n")[int(match[2]) - 1], match[4], row)
+                        seen[side].add((path, int(match[2])))
+                self.assertLessEqual({("a.sql", 2), ("a.sql", 31), ("new.txt", 1), ("new.txt", 2), ("new.txt", 3)}, seen["head"])
+                self.assertLessEqual({("a.sql", 1), ("a.sql", 7), ("a.sql", 23), ("gone.txt", 2), ("gone.txt", 3)}, seen["base"])
+
     def test_reviewer_follows_the_brief_of_a_reader_that_failed(self):
         for recorded, absent in (("A", "B"), ("B", "A")):
             with self.subTest(absent=absent):
@@ -245,43 +272,64 @@ class Candidates(unittest.TestCase):
             self.assertIn(flag, shown)
         for number in range(1, 5):
             self.assertIn(f"\nA{number} cart.py:7 | ", shown)
-        seen = {"seen": ["cart.py:7"]}
-        self.finalize({f"A{n}": {"keep": "P2 consider bug", **(seen if n < 4 else {})} for n in range(1, 5)})
+        holds = {"holds": "No other branch, cart.py:7."}
+        self.finalize({f"A{n}": {"keep": "P2 consider bug", **(holds if n < 4 else {})} for n in range(1, 5)})
         published = " ".join(item["markdown"] for item in self.payload())
         for text in texts:
             self.assertIn(text, published)
 
     def test_harmless_wording_is_not_flagged(self):
         texts = ["`any(x)` and `only` are code.", "It fails if any row is empty.", "It does not return at all.", "A read-only file or `x` with --skip-tests fails.",
-                 "It prints \"all files were skipped\" and stops.", "all(rows) is false, and src/any/only.py is stale.", "The key is used to sign it."]
+                 "It prints \"all files were skipped forever\" and stops.", "`forever` and --permanently-off are names, as is run-forever.", "all(rows) is false, and src/any/only.py is stale.", "The key is used to sign it."]
         self.build()
         self.record("A", *(line(result=text) for text in texts))
         self.assertNotIn("Flagged:", self.record("B", "none | the callers"))
         self.finalize({f"A{n}": {"keep": "P2 consider bug"} for n in range(1, len(texts) + 1)})
 
-    def test_flagged_final_text_needs_the_lines_that_show_it(self):
-        self.both((line(result="It never returns."), line(fix="Always return `c`, for any input."), line(trigger="A caller passes 2.", fix="Two.")))
+    def test_flagged_final_text_needs_holds(self):
+        self.both((line(result="It never returns."), line(fix="Always return `c`, for any input."), line(trigger="A caller passes 2.", fix="Two."),
+                   line(result="It stays wrong forever.", fix="Three.")))
+        proven = {"keep": "P1 must-fix bug", "seen": ["cart.py:7"], "trace": "main() calls it."}
         keep = {"keep": "P2 consider bug"}
-        ask = {"question": "Is it always so?", "evidence": "All callers pass 2.", "settled_by": "Ask any author."}
-        out = self.finalize({"A1": keep, "A2": {**keep, "result": "It skips the only check."}, "A3": ask}, code=1)
-        for name, words in (("A1", "`never`"), ("A2", "`only`, `skips`"), ("A3", "`all`")):
-            self.assertIn(f"decisions.{name}: the final text says {words}; name the case you traced instead, or cite", out)
-        seen = {"seen": ["cart.py:7"]}
-        self.assertIn("decisions.A3: `seen` lists the lines", self.finalize({"A1": keep, "A2": keep, "A3": {**ask, "seen": ["the file"]}}, code=1))
-        # Narrowed text needs no lines. A flagged fix, title or `settled_by` asks for something and claims nothing.
-        self.finalize({"A1": {**keep, "result": "It does not return for 1."}, "A2": keep, "A3": {**ask, **seen}})
-        self.finalize({"A1": {**keep, **seen}, "A2": keep, "A3": {**ask, "evidence": "main() passes 2."}})
+        ask = {"question": "Is it always so?", "evidence": "All callers pass 2, in every case.", "settled_by": "Ask any author."}
+        # `seen` and `trace` prove a must-fix finding. They do not answer for its wording.
+        out = self.finalize({"A1": proven, "A2": {**keep, "result": "It skips the only check permanently."}, "A3": {**ask, "seen": ["cart.py:7"]}, "A4": {"keep": "P9 bug"}}, code=1)
+        for name, words in (("A1", "`never`"), ("A2", "`only`, `permanently`, `skips`"), ("A3", "`all`, `every`"), ("A4", "`forever`")):
+            self.assertEqual(out.count(f"decisions.{name}: the final text says {words}; name the case you traced instead, or add `holds`"), 1)
+        self.assertIn("decisions.A4: `keep` is a priority", out)
+        holds = {"holds": "Looked for a caller that returns, main.py:12 and cart.py:7-9."}
+        rest = {"A2": keep, "A4": {**keep, "result": "It stays wrong after a retry."}}
+        out = self.finalize({"A1": {**proven, "holds": "I looked."}, "A3": {**ask, "holds": "Read main:py."}, **rest}, code=1)
+        for name in ("A1", "A3"):
+            self.assertIn(f"decisions.{name}: `holds` names where you looked", out)
+        # One `holds` covers the whole answer. Narrowed text needs none, and one that is not needed does no harm.
+        self.finalize({"A1": {**proven, **holds}, "A3": {**ask, **holds}, **rest, "A2": {**keep, **holds}}, status="Changes Requested")
         self.assertIn("It never returns.", self.payload()[0]["markdown"])
-        self.assertNotIn("seen", json.loads((self.private / "composition.json").read_text(encoding="utf-8"))["questions"][0])
+        self.assertIn("Looked for a caller", (self.private / "decisions.json").read_text(encoding="utf-8"))
+        for name in ("composition.json", "payload.json", "record.json", "batch.json", "report.md"):
+            text = (self.private / name).read_text(encoding="utf-8")
+            self.assertNotIn("Looked for a caller", text)
+            self.assertNotIn('"holds"', text)
+        # A proven finding still needs its own lines.
+        self.assertIn("needs `seen`", self.finalize({"A1": {"keep": "P1 must-fix bug", **holds}, "A3": {**ask, **holds}, **rest}, code=1))
 
     def test_reader_gets_the_diff_in_one_call_when_it_fits(self):
         self.build("--chunk-bytes", "9000")
         shown = self.step("--brief", "B", "--reader")
-        self.assertIn("+    y = x - 5", shown)
+        self.assertIn("\n 47 +    y = x - 5\n", shown)
+        self.assertIn("\nb47 -    y = x + 5\n", shown)
+        self.assertIn("note: each line starts with its number at the head.", shown)
         self.assertLess(shown.index("## Reader"), shown.index("## diff"))
         self.assertLess(shown.index("## diff"), shown.index(f"## {RELEASED}"))
         self.assertNotIn("## Large change", shown)
         self.assertNotIn("## diff", self.step("--brief", "A"))
+        # Between the two sizes the reader still gets the diff, without numbers.
+        numbered = len(shown.encode())
+        self.build("--chunk-bytes", str(numbered - 1))
+        shown = self.step("--brief", "B", "--reader")
+        self.assertIn("\n+    y = x - 5\n", shown)
+        self.assertNotIn("each line starts with its number", shown)
+        self.assertLess(len(shown.encode()), numbered)
         self.build("--chunk-bytes", "2000")
         before = self.store.read_bytes()
         shown = self.step("--brief", "B", "--reader")

@@ -4,7 +4,7 @@
 A library with no command line. review_context.py calls it for `--brief`, `--record` and `--candidates`;
 render_review.py calls it to turn `decisions` into findings and questions. The printed text lives in
 references/search-briefs.md. This module fills it in and decides nothing about a candidate. Flagged wording
-never drops or rewords one. It asks for `seen`, the lines that show the wording holds, and any cited line passes.
+never drops or rewords one. It asks for `holds`, what the reviewer checked, and judges nothing about its truth.
 
 The store keeps the lists under `candidates`, by brief:
     {"A": {"items": [ITEM, ...], "none": "what was searched" or null, "complete": true}, "B": ...}
@@ -21,8 +21,10 @@ Input of `--record`, one line per candidate, with ` | ` inside code protected by
     {"question": "...?", "evidence": "...", "settled_by": "..."}
     {"same_as": "A1"}   {"prior": "<prior item id>"}   {"drop": "reason"}
 `keep` and `question` may replace `trigger`, `result`, `title`, `at` (path:start-end) or `id`; `keep` also
-`fix`, `fix_at` (another repair site) and `source`. Either needs `seen` when its final trigger, result or
-`evidence` holds a flagged word. Fixes, titles and `settled_by` ask for something, so they are not checked.
+`fix`, `fix_at` (another repair site) and `source`. Either needs `holds` when its final trigger, result or
+`evidence` has a flagged word: one sentence naming the counterexample looked for and where, with a `path:line`. It
+covers every flagged word in the answer and stays in decisions.json. Fixes, titles and `settled_by` ask for
+something, so they are not checked.
 """
 
 from __future__ import annotations
@@ -40,11 +42,12 @@ NEAR = 3  # lines, git's usual context
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 PLACE = re.compile(r"(?P<path>.+?)(?::L?(?P<start>\d+)(?:-L?(?P<end>\d+))?(?:,\s*[\dL-]+)*)?")  # the first of several ranges
 SEEN = re.compile(r"\S.*:\d+(?:-\d+)?")
+CITED = re.compile(r"[^\s:]:\d+")  # a path:line somewhere in a sentence
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # A word inside a name, an option, a path or a call, such as `read-only`, `--skip-tests` or `any(`, is no claim.
 WORD = r"(?<![\w./-])(?:{})(?![\w/(-])"
 FLAGS = {
-    "sweeping": re.compile(WORD.format("any|all|always|never|only|every"), re.IGNORECASE),
+    "sweeping": re.compile(WORD.format("any|all|always|never|only|every|forever|permanently"), re.IGNORECASE),
     "history": re.compile(WORD.format("no longer|previously|formerly"), re.IGNORECASE),
     "skips": re.compile(WORD.format("skip(?:s|ped|ping)?|bypass(?:es|ed|ing)?"), re.IGNORECASE),
 }
@@ -52,7 +55,7 @@ HARMLESS = re.compile(r"\b(?:if any|whether any|at all|after all|above all|first
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 PROVEN_KINDS = ("security", "compatibility")
-SHARED = {"trigger", "result", "title", "at", "id"}
+SHARED = {"trigger", "result", "title", "at", "id", "holds"}
 ANSWERS = {"keep": SHARED | {"seen", "trace", "fix", "fix_at", "source"}, "question": SHARED | {"seen", "evidence", "settled_by"},
            "same_as": set(), "prior": set(), "drop": set()}
 
@@ -233,7 +236,7 @@ def changed_runs(blocks: Iterable[Any]) -> list[dict[str, Any]]:
                     last = {"path": block["path"], "start": max(line, 1), "end": max(line, 1)}
                     runs.append(last)
                 line += deleted or row[0] == "+"
-            elif inside and row[:1] == " ":
+            elif inside and row[:1] in (" ", ""):  # diff.suppressBlankEmpty prints an empty context line bare
                 line += 1
     return runs
 
@@ -257,11 +260,12 @@ def brief(letter: str, record: str) -> str:
     return "\n".join([section(f"Brief {letter}"), section("Record", record=record)])
 
 
-def reader_brief(letter: str, record: str, revisions: str, diff: str, bound: int) -> str:
-    """What a reader needs in one call: its role, the diff when that fits the bound, and its brief."""
-    whole = "\n".join([section("Reader"), diff + "\n", brief(letter, record)])
-    if len(whole.encode("utf-8")) <= bound:
-        return whole
+def reader_brief(letter: str, record: str, revisions: str, diffs: list[str], bound: int) -> str:
+    """What a reader needs in one call: its role, the first form of the diff that fits the bound, and its brief."""
+    for diff in diffs:
+        whole = "\n".join([section("Reader"), diff + "\n", brief(letter, record)])
+        if len(whole.encode("utf-8")) <= bound:
+            return whole
     return "\n".join([section("Reader"), section("Large change", range=revisions), brief(letter, record)])
 
 
@@ -408,9 +412,11 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
             taken.add(identity)
         entry: dict[str, Any] = {"id": identity, "title": title}
         words = [word for hits in flagged(trigger, result, text_of(answer, "evidence")).values() for word in hits]
-        if words and not answer.get("seen"):
-            problem(name, f"the final text says {', '.join(f'`{word}`' for word in words)}; name the case you traced instead, or cite "
-                          "the lines that show it holds in `seen`")
+        if words and "holds" not in answer:
+            problem(name, f"the final text says {', '.join(f'`{word}`' for word in words)}; name the case you traced instead, or add "
+                          "`holds`: one sentence with the counterexample you looked for and where, as `path:line`")
+        elif "holds" in answer and not CITED.search(text_of(answer, "holds")):
+            problem(name, "`holds` names where you looked for the counterexample, with at least one `path:line`")
         if kind == "question":
             if "evidence" not in answer or "settled_by" not in answer:
                 problem(name, "a question needs `evidence` (what you saw) and `settled_by` (who or what can settle it)")

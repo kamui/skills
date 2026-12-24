@@ -135,9 +135,10 @@ reply names the changed places without a candidate and prints brief B, which a
 searcher working alone cannot get earlier. `--record B` then prints what
 `--candidates` prints: both lists, the rules for tightening them and the wording
 to check. `--reader` marks one of two parallel readers: it lifts that order, and
-its brief includes the diff when that fits the bound, without marking it delivered,
-and its recording ends with a short reply. Wording never removes a candidate. A line
-without four fields is named, the others are kept, and the exit is 1.
+its brief includes the diff when that fits the bound, with line numbers if they fit
+too and without marking it delivered, and its recording ends with a short reply.
+Wording never removes a candidate. A line without four fields is named, the others
+are kept, and the exit is 1.
 
 The --worktree flag snapshots tracked and non-ignored untracked files using a
 temporary index seeded from HEAD; working files win over staged versions.
@@ -183,6 +184,7 @@ CONTINUES_NOTE = "note: the last line continues in the next chunk"
 PLAIN_CONTEXT_NOTE = "note: three context lines per hunk; read enclosing code at the head"
 NO_REPOSITORY_NOTE = ("\nnote: no repository was found; set `record.repository` to `owner/name` or the checkout's absolute path "
                       "when you finalize\n")
+NUMBERS_NOTE = "note: each line starts with its number at the head. `b` marks a deleted line, numbered in the old version"
 DiffSection = Literal["diff", "delta-diff"]
 SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
@@ -1765,6 +1767,26 @@ def store_view(
 # --- Search steps ------------------------------------------------------------
 
 
+def number_lines(diff_text: str) -> str:
+    """Put each hunk line's number before it: at the head, or at the base with a `b` for a deleted line."""
+    shown: list[str] = []
+    base = head = width = 0  # width 0 means outside a hunk
+    for row in diff_text.removesuffix("\n").split("\n") if diff_text else []:
+        hunk = HUNK_HEADER.match(row)
+        if hunk:
+            base, head = int(hunk[1]), int(hunk[3])
+            width = len(str(max(base + int(hunk[2] or 1), head + int(hunk[4] or 1)))) + 1
+        elif row[:1] not in (" ", "", "+", "-", "\\"):
+            width = 0  # the next file's header
+        elif width:
+            label = "" if row[:1] == "\\" else f"b{base}" if row[:1] == "-" else str(head)
+            base += row[:1] not in ("+", "\\")
+            head += row[:1] not in ("-", "\\")
+            row = f"{label:>{width}} {row}"
+        shown.append(row)
+    return "\n".join(shown) + ("\n" if diff_text.endswith("\n") else "")
+
+
 def step_command(path: str, section: DiffSection, letter: str, reader: bool) -> str:
     """The command that records list `letter`, ready to paste."""
     return " ".join(["python3", shlex.quote(os.path.abspath(__file__)), "--from", shlex.quote(os.path.abspath(path)),
@@ -1784,8 +1806,10 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
         if not reader:
             return candidates.brief(brief, command), 0
         notes = context["notes"] if section == "diff" else context["delta"]["notes"]
-        diff = render_verbatim_diff_section(section, section_text(context, section), notes)
-        return candidates.reader_brief(brief, command, revisions, diff, store["chunk_bytes"]), 0
+        text = section_text(context, section)
+        diffs = [render_verbatim_diff_section(section, number_lines(text), [NUMBERS_NOTE, *notes]),
+                 render_verbatim_diff_section(section, text, notes)]
+        return candidates.reader_brief(brief, command, revisions, diffs, store["chunk_bytes"]), 0
     again = step_command(path, section, "B", False)
     if record:
         unread = sum(chunk["section"] == section and not chunk["consumed"] for chunk in store["chunks"])
