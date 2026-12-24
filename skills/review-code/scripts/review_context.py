@@ -155,6 +155,7 @@ import subprocess
 import sys
 import tempfile
 from typing import Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
+from urllib.parse import urlsplit
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
@@ -1153,16 +1154,33 @@ def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
     return run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd).strip()
 
 
+def remote_coordinate(url: str) -> Optional[str]:
+    if "://" in url:
+        try:
+            remote = urlsplit(url)
+        except ValueError:
+            return None
+        if not remote.scheme or remote.scheme == "file" or not remote.hostname:
+            return None
+        path = remote.path
+    else:
+        scp = re.fullmatch(r"(?:[^/:@]+@)?(?:\[[^]]+\]|[^/:@]+):(.+)", url)
+        if not scp:
+            return None
+        path = scp.group(1)
+    match = re.search(r"(?:^|/)([^/:\s]+/[^/:\s]+)\Z", path.rstrip("/").removesuffix(".git"))
+    return match.group(1) if match else None
+
+
 def infer_repository(cwd: Optional[str] = None) -> Optional[str]:
     """Use a remote coordinate or the checkout path, escaped as a file URI when needed."""
     try:
         url = run_git(["remote", "get-url", "origin"], cwd).strip()
     except GitError:
         url = ""
-    cleaned = url[:-4] if url.endswith(".git") else url
-    match = re.search(r"[:/]([^/:\s]+/[^/:\s]+)\Z", cleaned)
-    if match and re.match(r"[^/:]+:", url) and not url.lower().startswith("file://"):
-        return match.group(1)
+    coordinate = remote_coordinate(url)
+    if coordinate:
+        return coordinate
     try:
         root = worktree_root(cwd)
     except (GitError, OSError):

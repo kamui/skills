@@ -100,7 +100,9 @@ The summary keeps open items, unfinished checks and coverage gaps visible. Routi
 
 ### What survives a follow-up
 
-The context builder takes `owner/name` from a remote `origin`. For a local or missing origin, or one without a usable coordinate, it records the absolute checkout path. It uses a percent-encoded file URI for paths with nonprintable characters or undecodable bytes.
+The context builder takes `owner/name` from the last two components of a remote `origin` path, ignoring trailing slashes and the `.git` suffix. For a local or missing origin, or one without a usable coordinate, it records the absolute checkout path. It uses a percent-encoded file URI for paths with nonprintable characters or undecodable bytes.
+
+If a prior record used a literal path containing a tab or another nonprintable character, the inferred URI won’t match it. Set `record.repository` to the prior single-line path to continue that review, or start a fresh review with the URI.
 
 A local follow-up uses the latest accepted `review-code-record/1` for the same repository and base. It writes a complete record in a new directory. The finalizer checks one predecessor and extends its lineage. The caller tracks the accepted chain to detect skipped reviews. Rewriting an earlier record can invalidate that chain.
 

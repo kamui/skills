@@ -2653,7 +2653,8 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
         for key in RECORD_SECTIONS:
             if key not in record:
                 hint = {
-                    "repository": "write the repository's `owner/name` or its absolute path",
+                    "repository": ("write the repository's `owner/name` or its absolute path. Use a percent-encoded "
+                                   "file URI for paths with nonprintable characters or undecodable bytes"),
                     "verification": 'write `{"tasks": [], "outstanding": []}` when both lists are empty',
                 }.get(key, "write an empty list when there is none")
                 report.add("record", "accounting", f"`{key}` is required; {hint}")
