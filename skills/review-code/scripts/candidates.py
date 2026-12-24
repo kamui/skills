@@ -3,8 +3,8 @@
 
 A library with no command line. review_context.py calls it for `--brief`, `--record` and `--candidates`;
 render_review.py calls it to turn `decisions` into findings and questions. The printed text lives in
-references/search-briefs.md. This module fills it in and decides nothing about a candidate: flagged wording
-is reported for the reviewer to inspect and never drops, rewords or refuses one.
+references/search-briefs.md. This module fills it in and decides nothing about a candidate. Flagged wording
+never drops or rewords one. It asks for `seen`, the lines that show the wording holds, and any cited line passes.
 
 The store keeps the lists under `candidates`, by brief:
     {"A": {"items": [ITEM, ...], "none": "what was searched" or null, "complete": true}, "B": ...}
@@ -21,7 +21,8 @@ Input of `--record`, one line per candidate, with ` | ` inside code protected by
     {"question": "...?", "evidence": "...", "settled_by": "..."}
     {"same_as": "A1"}   {"prior": "<prior item id>"}   {"drop": "reason"}
 `keep` and `question` may replace `trigger`, `result`, `title`, `at` (path:start-end) or `id`; `keep` also
-`fix`, `fix_at` (another repair site) and `source`.
+`fix`, `fix_at` (another repair site) and `source`. Either needs `seen` when its final trigger, result or
+`evidence` holds a flagged word. Fixes, titles and `settled_by` ask for something, so they are not checked.
 """
 
 from __future__ import annotations
@@ -40,16 +41,19 @@ CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 PLACE = re.compile(r"(?P<path>.+?)(?::L?(?P<start>\d+)(?:-L?(?P<end>\d+))?(?:,\s*[\dL-]+)*)?")  # the first of several ranges
 SEEN = re.compile(r"\S.*:\d+(?:-\d+)?")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+# A word inside a name, an option, a path or a call, such as `read-only`, `--skip-tests` or `any(`, is no claim.
+WORD = r"(?<![\w./-])(?:{})(?![\w/(-])"
 FLAGS = {
-    "sweeping": re.compile(r"\b(any|all|always|never|only|every|none)\b", re.IGNORECASE),
-    "history": re.compile(r"\b(no longer|previously|used to|formerly)\b", re.IGNORECASE),
-    "skips": re.compile(r"\b(skip(?:s|ped|ping)?|bypass(?:es|ed|ing)?)\b", re.IGNORECASE),
+    "sweeping": re.compile(WORD.format("any|all|always|never|only|every"), re.IGNORECASE),
+    "history": re.compile(WORD.format("no longer|previously|formerly"), re.IGNORECASE),
+    "skips": re.compile(WORD.format("skip(?:s|ped|ping)?|bypass(?:es|ed|ing)?"), re.IGNORECASE),
 }
+HARMLESS = re.compile(r"\b(?:if any|whether any|at all|after all|above all|first of all|not only)\b|\"[^\"\n]*\"|“[^”\n]*”", re.IGNORECASE)
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 PROVEN_KINDS = ("security", "compatibility")
 SHARED = {"trigger", "result", "title", "at", "id"}
-ANSWERS = {"keep": SHARED | {"seen", "trace", "fix", "fix_at", "source"}, "question": SHARED | {"evidence", "settled_by"},
+ANSWERS = {"keep": SHARED | {"seen", "trace", "fix", "fix_at", "source"}, "question": SHARED | {"seen", "evidence", "settled_by"},
            "same_as": set(), "prior": set(), "drop": set()}
 
 
@@ -77,6 +81,13 @@ def mask(text: str) -> str:
     return CODE_SPAN.sub(lambda match: "x" * len(match[0]), text)
 
 
+def flagged(*texts: str) -> dict[str, list[str]]:
+    """The words in published text that claim reach, history or a skipped step, by the rule that covers them."""
+    text = HARMLESS.sub(lambda match: "x" * len(match[0]), mask("\n".join(texts)))
+    found = {name: list(dict.fromkeys(match[0].lower() for match in words.finditer(text))) for name, words in FLAGS.items()}
+    return {name: hits for name, hits in found.items() if hits}
+
+
 def sentence(text: str) -> str:
     text = " ".join(text.split())
     return text if text.endswith((".", "!", "?")) else text + "."
@@ -85,7 +96,7 @@ def sentence(text: str) -> str:
 def title_of(fix: str) -> str:
     """The fix's first sentence, cut between words when it is long."""
     fix = " ".join(fix.split())
-    end = re.search(r"[.;!?](?=\s|$)", mask(fix))
+    end = re.search(r"[.!?](?=\s|$)", mask(fix))
     title = fix[:end.start()] if end else fix
     if len(title) > MAX_TITLE:
         title = title[:MAX_TITLE].rsplit(" ", 1)[0].rstrip(",:")
@@ -242,9 +253,16 @@ def span(items: list[dict[str, Any]]) -> str:
     return "no candidate" if not ids else ids[0] if len(ids) == 1 else f"{ids[0]} to {ids[-1]}"
 
 
-def brief(letter: str, record: str, revisions: str, reader: bool) -> str:
-    return "\n".join([*([section("Reader", range=revisions)] if reader else []), section(f"Brief {letter}"),
-                      section("Record", record=record)])
+def brief(letter: str, record: str) -> str:
+    return "\n".join([section(f"Brief {letter}"), section("Record", record=record)])
+
+
+def reader_brief(letter: str, record: str, revisions: str, diff: str, bound: int) -> str:
+    """What a reader needs in one call: its role, the diff when that fits the bound, and its brief."""
+    whole = "\n".join([section("Reader"), diff + "\n", brief(letter, record)])
+    if len(whole.encode("utf-8")) <= bound:
+        return whole
+    return "\n".join([section("Reader"), section("Large change", range=revisions), brief(letter, record)])
 
 
 def second_search(store: Any, blocks: Iterable[Any], record: str) -> str:
@@ -265,17 +283,14 @@ def tighten(store: Any, record: str) -> str:
     for item in items:
         doubt = f" | doubt: {item['doubt']}" if item["doubt"] else ""
         rows.append(f"{item['id']} {place_text(item)} | {item['trigger']} | {item['result']} | {item['fix']}{doubt}")
-        claim = f"{item['trigger']} {item['result']}"
-        for name, words in FLAGS.items():
-            hits = list(dict.fromkeys(match[0].lower() for match in words.finditer(mask(claim))))
-            if hits:
-                found[name].append(f"{item['id']} {'/'.join(hits)}")
-        if len(claim.split()) > MAX_WORDS:
+        for name, hits in flagged(item["trigger"], item["result"]).items():
+            found[name].append(f"{item['id']} {'/'.join(hits)}")
+        if len(f"{item['trigger']} {item['result']}".split()) > MAX_WORDS:
             long.append(item["id"])
-    flagged = {name: f"Flagged: {', '.join(hits)}." if hits else "" for name, hits in {**found, "long": long}.items()}
+    marks = {name: f"Flagged: {', '.join(hits)}." if hits else "" for name, hits in {**found, "long": long}.items()}
     unplaced = [item["id"] for item in items if not item["placed"]]
-    flagged["unplaced"] = f"Needed for: {', '.join(unplaced)}." if unplaced else ""
-    text = section("Tighten", record=record, merge_base=store["context"]["merge_base"], **flagged)
+    marks["unplaced"] = f"Needed for: {', '.join(unplaced)}." if unplaced else ""
+    text = section("Tighten", record=record, merge_base=store["context"]["merge_base"], **marks)
     return "## Candidates\n\n" + "\n".join(rows) + "\n\n" + re.sub(r" +\n", "\n", text)
 
 
@@ -392,19 +407,26 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
                 identity, count = f"{base}-{count}", count + 1
             taken.add(identity)
         entry: dict[str, Any] = {"id": identity, "title": title}
+        words = [word for hits in flagged(trigger, result, text_of(answer, "evidence")).values() for word in hits]
+        if words and not answer.get("seen"):
+            problem(name, f"the final text says {', '.join(f'`{word}`' for word in words)}; name the case you traced instead, or cite "
+                          "the lines that show it holds in `seen`")
         if kind == "question":
             if "evidence" not in answer or "settled_by" not in answer:
                 problem(name, "a question needs `evidence` (what you saw) and `settled_by` (who or what can settle it)")
                 built.reported.add(identity)
+            wrong = proof_of(answer, False)[1]
+            if wrong:
+                problem(name, wrong)
             entry.update(evidence=text_of(answer, "evidence"), why_it_matters=f"Possible failure: {trigger} {result}",
                          answer=text_of(answer, "settled_by"), anchor=anchor)
             built.items["questions"].append(entry)
             built.origin["questions"].append(name)
             continue
-        words = value.split()
-        priority = [word for word in words if word in PRIORITIES]
-        action = [word for word in words if word in ACTIONS]
-        rest = [word for word in words if word not in PRIORITIES + ACTIONS]
+        verdict = value.split()
+        priority = [word for word in verdict if word in PRIORITIES]
+        action = [word for word in verdict if word in ACTIONS]
+        rest = [word for word in verdict if word not in PRIORITIES + ACTIONS]
         if not (len(priority) == len(action) == len(rest) == 1):
             problem(name, "`keep` is a priority, an action and a kind, such as `P1 must-fix bug`")
             continue

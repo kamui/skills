@@ -740,6 +740,23 @@ def main() -> int:
     unnamed["findings"][0]["change"] = "Reuse one idempotency key across every attempt."
     payload, _, _ = composed(unnamed, "unnamed cross-file fix auto-rendered into visible change")
     assert "In `src/retry-policy.ts`: Reuse one idempotency key" in payload["items"][0]["markdown"]
+    # A first sentence the title already states is not printed twice, and nothing else is lost.
+    lead = "The server commits a charge but its response times out and the client retries. The retry uses a new idempotency key and can submit a second charge."
+    for title, change, site, tail in [
+        ("Reuse one key", "Reuse one key.", None, ""),
+        ("Reuse one key", "Reuse one key. Create it before the loop.", None, " Create it before the loop."),
+        ("Reuse one key", "Reuse one key.\n\n```suggestion\nkey = old\n```", None, "\n\n```suggestion\nkey = old\n```"),
+        ("Reuse one key", "Reuse one key; then log it.", None, " Reuse one key; then log it."),
+        ("Reuse one key", "Reuse one key.ts file.", None, " Reuse one key.ts file."),
+        ("Reuse one", "Reuse one key.", None, " Reuse one key."),
+        ("Reuse one key", "Reuse one key. Log it.", {"path": "src/retry-policy.ts"}, " In `src/retry-policy.ts`: Log it."),
+        ("Reuse one key", "Reuse one key.", {"path": "src/retry-policy.ts"}, " In `src/retry-policy.ts`: Reuse one key."),
+    ]:
+        sample = base_composition()
+        sample["findings"][0].update(title=title, change=change, fix=site, source=None)
+        payload, _, _ = composed(sample, f"title and change: {change!r}")
+        assert payload["items"][0]["markdown"] == f"**[P1] [must-fix] {title}**\n\n{lead}{tail}", payload["items"][0]["markdown"]
+        assert set(payload["items"][0]) == {"type", "id", "markdown", "trailer", "priority", "action", "blocking", "kind", "anchor"}
     same_file = base_composition()
     same_file["findings"][0]["change"] = "Reuse one idempotency key across every attempt."
     same_file["findings"][0]["fix"] = {"path": "src/payments.ts", "start_line": 40, "end_line": 41}

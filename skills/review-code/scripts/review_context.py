@@ -135,7 +135,8 @@ reply names the changed places without a candidate and prints brief B, which a
 searcher working alone cannot get earlier. `--record B` then prints what
 `--candidates` prints: both lists, the rules for tightening them and the wording
 to check. `--reader` marks one of two parallel readers: it lifts that order, and
-its recording ends with a short reply. Wording never removes a candidate. A line
+its brief includes the diff when that fits the bound, without marking it delivered,
+and its recording ends with a short reply. Wording never removes a candidate. A line
 without four fields is named, the others are kept, and the exit is 1.
 
 The --worktree flag snapshots tracked and non-ignored untracked files using a
@@ -1779,7 +1780,12 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
     if letter == "B" and not reader and "A" in candidates.missing_lists(store):
         raise OutOfOrder("record list A first; its reply prints brief B")
     if brief:
-        return candidates.brief(brief, step_command(path, section, brief, reader), revisions, reader), 0
+        command = step_command(path, section, brief, reader)
+        if not reader:
+            return candidates.brief(brief, command), 0
+        notes = context["notes"] if section == "diff" else context["delta"]["notes"]
+        diff = render_verbatim_diff_section(section, section_text(context, section), notes)
+        return candidates.reader_brief(brief, command, revisions, diff, store["chunk_bytes"]), 0
     again = step_command(path, section, "B", False)
     if record:
         unread = sum(chunk["section"] == section and not chunk["consumed"] for chunk in store["chunks"])
@@ -1793,7 +1799,7 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
                               "Send only the corrected lines with the same command."]) + "\n", 1
         if reader:
             count = len(candidates.lists_of(store)[record]["items"])
-            return f"{note} Reply with `{record}: {count} recorded` and nothing else.\n", 0
+            return f"{note} The reviewer reads the list from the store. Reply with `{record}: {count} recorded` and nothing else.\n", 0
         if not before:
             return f"{note} Answer every candidate when you finalize.\n", 0
         if "B" in candidates.missing_lists(store):

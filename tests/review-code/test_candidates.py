@@ -126,8 +126,7 @@ class Candidates(unittest.TestCase):
             shown = self.step("--brief", letter, "--reader")
             self.assertIn("The reviewer who sent you", shown)
             self.assertIn(f"--record {letter} --reader <<'LIST'", shown)
-            self.assertIn(f"{self.git('merge-base', 'main', 'topic')}...{self.git('rev-parse', 'topic')}", shown)
-            self.assertNotIn("{", shown.split("```")[0])
+            self.assertIsNone(re.search(r"\{[a-z_]+\}", shown))
         with ThreadPoolExecutor(2) as pool:
             replies = list(pool.map(lambda letter: self.record(letter, line(), line(fix="Undo it."), reader=True), "AB"))
         for letter, reply in zip("AB", replies):
@@ -238,21 +237,57 @@ class Candidates(unittest.TestCase):
 
     def test_flags_point_at_wording_and_drop_nothing(self):
         wordy = " ".join(["word"] * 60)
-        lines = [line(result="It never returns, for any input."), line(result="It no longer adds."), line(result="It skips the check."),
-                 line(result="`any(x)` and `only` are code."), line(result=wordy)]
+        texts = ["It never returns, for any input.", "It no longer adds.", "It skips the check.", wordy]
         self.build()
-        self.record("A", *lines)
+        self.record("A", *(line(result=text) for text in texts))
         shown = self.record("B", "none | the callers")
-        self.assertIn("Flagged: A1 never/any.", shown)
-        self.assertIn("Flagged: A2 no longer.", shown)
-        self.assertIn("Flagged: A3 skips.", shown)
-        self.assertIn("shorten. Flagged: A5.", shown)
-        for number in range(1, 6):
+        for flag in ("Flagged: A1 never/any.", "Flagged: A2 no longer.", "Flagged: A3 skips.", "shorten. Flagged: A4."):
+            self.assertIn(flag, shown)
+        for number in range(1, 5):
             self.assertIn(f"\nA{number} cart.py:7 | ", shown)
-        self.finalize({f"A{n}": {"keep": "P2 consider bug"} for n in range(1, 6)})
+        seen = {"seen": ["cart.py:7"]}
+        self.finalize({f"A{n}": {"keep": "P2 consider bug", **(seen if n < 4 else {})} for n in range(1, 5)})
         published = " ".join(item["markdown"] for item in self.payload())
-        for text in ("It never returns, for any input.", "It no longer adds.", "It skips the check.", wordy):
+        for text in texts:
             self.assertIn(text, published)
+
+    def test_harmless_wording_is_not_flagged(self):
+        texts = ["`any(x)` and `only` are code.", "It fails if any row is empty.", "It does not return at all.", "A read-only file or `x` with --skip-tests fails.",
+                 "It prints \"all files were skipped\" and stops.", "all(rows) is false, and src/any/only.py is stale.", "The key is used to sign it."]
+        self.build()
+        self.record("A", *(line(result=text) for text in texts))
+        self.assertNotIn("Flagged:", self.record("B", "none | the callers"))
+        self.finalize({f"A{n}": {"keep": "P2 consider bug"} for n in range(1, len(texts) + 1)})
+
+    def test_flagged_final_text_needs_the_lines_that_show_it(self):
+        self.both((line(result="It never returns."), line(fix="Always return `c`, for any input."), line(trigger="A caller passes 2.", fix="Two.")))
+        keep = {"keep": "P2 consider bug"}
+        ask = {"question": "Is it always so?", "evidence": "All callers pass 2.", "settled_by": "Ask any author."}
+        out = self.finalize({"A1": keep, "A2": {**keep, "result": "It skips the only check."}, "A3": ask}, code=1)
+        for name, words in (("A1", "`never`"), ("A2", "`only`, `skips`"), ("A3", "`all`")):
+            self.assertIn(f"decisions.{name}: the final text says {words}; name the case you traced instead, or cite", out)
+        seen = {"seen": ["cart.py:7"]}
+        self.assertIn("decisions.A3: `seen` lists the lines", self.finalize({"A1": keep, "A2": keep, "A3": {**ask, "seen": ["the file"]}}, code=1))
+        # Narrowed text needs no lines. A flagged fix, title or `settled_by` asks for something and claims nothing.
+        self.finalize({"A1": {**keep, "result": "It does not return for 1."}, "A2": keep, "A3": {**ask, **seen}})
+        self.finalize({"A1": {**keep, **seen}, "A2": keep, "A3": {**ask, "evidence": "main() passes 2."}})
+        self.assertIn("It never returns.", self.payload()[0]["markdown"])
+        self.assertNotIn("seen", json.loads((self.private / "composition.json").read_text(encoding="utf-8"))["questions"][0])
+
+    def test_reader_gets_the_diff_in_one_call_when_it_fits(self):
+        self.build("--chunk-bytes", "9000")
+        shown = self.step("--brief", "B", "--reader")
+        self.assertIn("+    y = x - 5", shown)
+        self.assertLess(shown.index("## Reader"), shown.index("## diff"))
+        self.assertLess(shown.index("## diff"), shown.index(f"## {RELEASED}"))
+        self.assertNotIn("## Large change", shown)
+        self.assertNotIn("## diff", self.step("--brief", "A"))
+        self.build("--chunk-bytes", "2000")
+        before = self.store.read_bytes()
+        shown = self.step("--brief", "B", "--reader")
+        self.assertNotIn("+    y = x - 5", shown)
+        self.assertIn(f"Print the change with `git diff {self.git('rev-parse', 'main')}...{self.git('rev-parse', 'topic')}`", shown)
+        self.assertEqual(self.store.read_bytes(), before)
 
     # --- deciding -------------------------------------------------------------
 
@@ -270,9 +305,9 @@ class Candidates(unittest.TestCase):
         items = {item["id"]: item for item in self.payload()}
         self.assertEqual(list(items), ["cart/return-c", "old/keep-gone", "notes/restore-the-notes", "cart/is-5-subtracted-on-purpose"])
         self.assertEqual(items["cart/return-c"]["markdown"],
-                         "**[P1] [must-fix] Return `c`**\n\nA caller passes 1. `f0` returns the wrong value. Return `c`.")
+                         "**[P1] [must-fix] Return `c`**\n\nA caller passes 1. `f0` returns the wrong value.")
         notes = items["notes/restore-the-notes"]
-        self.assertIn("A reader opens the notes. They are stale. Restore the notes. Then link them. README.", notes["markdown"])
+        self.assertIn("A reader opens the notes. They are stale. Then link them. README.", notes["markdown"])
         self.assertEqual(notes["anchor"]["start_line"], 1)
         self.assertEqual(items["old/keep-gone"]["anchor"]["side"], "LEFT")
         self.assertIn("**Why it matters:** Possible failure: A caller passes 1.", items["cart/is-5-subtracted-on-purpose"]["markdown"])

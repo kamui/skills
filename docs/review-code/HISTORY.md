@@ -1646,3 +1646,14 @@ Superseded rules:
 - `second-readers.md`, which is now `search-briefs.md`. The text of both briefs is unchanged. The reply format became the recorded line.
 
 Finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.
+
+## Final text is held to the lines that show it (`v5b-45`)
+
+On three pull requests, `v5b-44` found 16 of 22 known problems with Opus 5.6 and 12 of 22 with Sonnet 5.6. On Opus it cost 39% less than `v5b-43` and took a third less time. On Sonnet it cost 12% less. Every step ran in order. All three Opus reviews still had a refuted detail inside a true finding. Of the six details, two were added in the final answer, three were kept or rewritten after a flag, and one misdescribed the diff. Three true failures were lost: two to probes of a different failure and one merged into a candidate that became a question.
+
+Superseded rules:
+
+- Flagged wording as a prompt only. A finding or question whose final text still has it now needs `seen`. The words "none" and "used to" are no longer flagged, because they mostly have ordinary uses.
+- "Before you drop a candidate, keep the narrower failure you can prove" as the only rule on drops. A drop must now disprove the recorded trigger and result, or show that the failure is out of scope.
+- The fix's first sentence printed as the title and again in the body.
+- Readers who printed the diff themselves. In toy runs that took one or two extra calls each, and each reader sent its whole list back after recording it.

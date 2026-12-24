@@ -150,7 +150,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-44"
+WORKFLOW = "v5b-45"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -1116,6 +1116,14 @@ def render_finding_prose(prose: dict[str, str | None]) -> str:
     return "\n\n".join([" ".join(words), *blocks])
 
 
+def after_title(change: str, title: str) -> str | None:
+    """The change without a first sentence that the title already states, or None when nothing else is left."""
+    rest = change[len(title):]
+    if not change.startswith(title) or not re.match(r"[.!?](?!\S)|\Z", rest):
+        return change
+    return rest[1:].strip() or None
+
+
 def compose_finding(report: Report, location: str, finding: Any, head: str) -> dict[str, Any] | None:
     if not isinstance(finding, dict):
         report.add(location, "schema", "a finding must be an object")
@@ -1152,17 +1160,19 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
             check_prose_labels(report, location, key, text)
     anchor = finding.get("anchor")
     check_anchor_input(report, f"{location}.anchor", anchor)
-    fix = None
+    fix = site = None
     if finding.get("fix") is not None:
         fix = compose_fix(report, f"{location}.fix", finding["fix"])
         fix_path = finding["fix"].get("path") if isinstance(finding["fix"], dict) else None
         anchor_path = anchor.get("path") if isinstance(anchor, dict) else None
         if isinstance(fix_path, str) and fix_path != anchor_path and prose["change"] is not None and fix_path not in prose["change"]:
-            prose["change"] = f"In `{fix_path}`: {prose['change']}"
+            site = fix_path
     if identity is None or title is None or any(prose[key] is None for key in ("trigger", "impact", "change")):
         return None
     if priority not in PRIORITIES or action not in ACTIONS or kind not in KINDS or not isinstance(blocking, bool):
         return None
+    shown = after_title(prose["change"], title)
+    prose["change"] = shown if site is None else f"In `{site}`: {shown or prose['change']}"
     paragraphs = [f"**[{priority}] [{action}] {title}**", render_finding_prose(prose)]
     if action == "consider":
         paragraphs.append(PERMISSION_SENTENCE)
@@ -2225,7 +2235,7 @@ def example_decisions(target: str = "pull-request") -> dict[str, Any]:
             "A2": {"question": "Must retries preserve request order?",
                    "evidence": "The new queue retries at the tail, while existing callers consume it as FIFO.",
                    "settled_by": "The maintainer confirms whether retry order is part of the contract."},
-            "A3": {"keep": "P3 consider maintainability", "result": "Shorter text that states only what the code shows."},
+            "A3": {"keep": "P3 consider maintainability", "result": "Shorter text without the detail that nothing showed."},
             "B1": {"same_as": "A1"}, "B2": {"prior": "queue/drop-on-full"}, "B3": {"drop": "src/queue.ts:9 returns before this line"}},
     }
     answers["prior_items"] = [{"id": "queue/drop-on-full", "classification": "fixed", "action": "must-fix",

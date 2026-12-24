@@ -56,9 +56,9 @@ Use this file alone unless one of the following applies. Skip `--example` and do
   needed to understand the behavior.
 
 - **Isolation.** Leave the reviewed source, ignored caches and
-  forge unchanged. Keep scratch files outside the checkout.
-  Never link them into the source tree or create scratch
-  symlinks that point into it.
+  forge unchanged. Keep probes and scratch files in the
+  private directory and reach the source by absolute path.
+  Create no links between the two.
 
 - **Commands.** Run Git, review scripts and tests directly in
   the shell without interpreter wrappers or `eval`. Include
@@ -88,7 +88,7 @@ Use this file alone unless one of the following applies. Skip `--example` and do
 Claude Opus and Claude Fable search the change themselves. Every other model starts two readers, or searches itself if readers cannot start.
 
 - **Search yourself.** Follow the brief that `--brief A` printed after the diff. To print it later, run `review_context.py --from <store> --brief A`. Run no tests or probes yet. Record your list with the command it gives. The reply starts a second search, and the reply to that list says how to tighten both. Do each step in order and in its own message.
-- **Start two readers.** Do not search. Start two general-purpose subagents in one message and wait for both in the foreground. Use your own model unless applicable instructions choose another. Send this request to reader A and reader B, and add nothing else:
+- **Start two readers.** Do not search. Start two general-purpose subagents in one message and wait for both in the foreground. Use your own model unless applicable instructions choose another. Send this request to reader A and reader B, and add nothing else. Never ask for the list back:
 
   > Run `python3 <skill-dir>/scripts/review_context.py --from <store> --brief <A or B> --reader` and do what it prints. Repository: `<path>`. Requirements: `<text or path>`. Limits: `<caller's limits and dependency source paths>`.
 
@@ -98,7 +98,7 @@ For a delta review, add `--section delta-diff` to each of these commands.
 
 ## Admission
 
-- **Findings.** Keep every distinct failure that the code shows, however rare or minor. A complete trace through opened code suffices. Never run scripts at the merge base. A probe tests the smallest real interaction at the head, includes a working case and gets at most one correction. A mock that assumes the disputed behavior proves nothing.
+- **Findings.** Keep every distinct failure that the code shows, however rare or minor. A complete trace through opened code suffices. Never run scripts at the merge base. A probe tests the smallest real interaction at the head, includes a working case and gets at most one correction. Mocking the disputed behavior proves nothing.
 - **Scope.** Include defects the change introduces, worsens or exposes. Keep an older defect only if the change touches the affected code or sets a rule that code must follow. State that it predates the change. Use `consider` unless an explicit requirement covers it.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. Record a broken one as a candidate and an unresolved one as a question or `outstanding` work.
 - **Priority and action.** Choose them separately. Use `P0` for critical, universally blocking defects, `P1` for serious or urgent defects, `P2` for material defects and `P3` for minor defects.
@@ -134,7 +134,7 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
     "A2": {"keep": "P3 consider maintainability", "result": "Replacement text without the unproven detail."},
     "A3": {"question": "One question?", "evidence": "What you saw.", "settled_by": "Who or what can settle it."},
     "B1": {"same_as": "A1"},
-    "B2": {"drop": "What disproves it, with path:line."}
+    "B2": {"drop": "path:line or probe result that disproves this trigger and result."}
   },
   "prior_items": [],
   "record": {"requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": [], "outstanding": []}}
@@ -148,12 +148,16 @@ JSON
   `must-fix`, security and compatibility finding needs `seen`
   and `trace`.
 - Add `trigger`, `result`, `fix`, `title` or `at` only to
-  replace recorded text or its location. Use `same_as` only
-  when trigger and result both match. Before you drop
-  a candidate, keep the narrower failure you can prove.
-- With a `--base` store, the finalizer supplies target and
-  revision metadata, description, repository when available,
-  paths and lineage.
+  narrow recorded text or move its location. A finding or
+  question with a flagged word needs `seen`.
+- Use `same_as` only when trigger and result both match.
+  Never fold a proven failure into a question.
+- Drop a candidate only if a line or probe disproves that
+  same trigger and result, or if it is out of scope. A probe
+  of another input proves nothing. Otherwise keep the
+  narrower failure you can prove or ask a question.
+- A `--base` store supplies the metadata, and the repository
+  when available.
 - Leave `requirements` empty without a formal requirement.
   Each row has `source`, `class` (`acceptance`,
   `supporting` or `artifact`), `disposition` (`met`,
