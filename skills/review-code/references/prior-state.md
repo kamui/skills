@@ -18,7 +18,7 @@ Carry every unresolved item and classify it. Keep each prior `Unfinished verific
 
 Continue a local finalized `review-code-record/1` in a new private directory (leave prior untouched), building the store with `--base-ref <base> --prior-head <prior head>` (delta requires no prior `unreviewed` file) and finalizing with `--prior-record <prior>`.
 
-First check that the record can be continued. One from before `review-code-record/1`, or one whose `record.repository` holds part of a login, host, port or token, is not a prior record: review head in full without `--prior-record` and cite the earlier record in Coverage. Otherwise:
+First check the record. One from before `review-code-record/1`, or whose `record.repository` holds part of a login, host, port or token, or a character the finalizer refuses (such as `#` or `%23`), is not a prior record: review head in full without `--prior-record` and cite the earlier record in Coverage. Otherwise:
 
 1. **Classify** every rendered prior finding/question in `prior_items` (`action`, `classification`, decisive `note`; recheck claimed fixes at head; `reply`/`thread_id`/`comment_id` stay null).
 2. **Carry open items:** re-render `still-open`, `not-verifiable`, and `disputed` under their ids (`must-fix` stays `must-fix`); never re-render `fixed`, `accepted`, or `obsolete` (new defects take new ids).

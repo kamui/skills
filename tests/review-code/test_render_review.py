@@ -1045,7 +1045,7 @@ class PriorRecord(unittest.TestCase):
         saved = json.loads(r1.read_text(encoding="utf-8"))
         follow_up = self.composition(status="Approved", prior_items=self.open_items("fixed")[:1])
         for repository in ("dummy@example.invalid/project", "git/https%3A%2F%2Fuser%3Adummy%40example.invalid%2Fproject",
-                           "acme/payments.git?token=dummy"):
+                           "acme/payments.git?token=dummy", "dummy%2F@example.invalid/project"):
             with self.subTest(repository=repository):
                 saved["record"]["repository"] = repository
                 r1.write_text(json.dumps(saved), encoding="utf-8")
@@ -1609,17 +1609,22 @@ class CompactAuthoringTests(unittest.TestCase):
         for repository in (None, "dummy@example.invalid/project", "https://example.invalid/acme/payments", "example.invalid:2222/project",
                            "git/https%3A%2F%2Fuser%3Adummy%40example.invalid%2Fproject", "user%253Adummy%2540example.invalid/project",
                            "acme/payments.git?token=dummy", "acme/payments#dummy", "file://user:dummy@example.invalid/project",
-                           "file://user%3Adummy%40example.invalid/project"):
+                           "file://user%3Adummy%40example.invalid/project", "dummy%2F@example.invalid/project",
+                           "dummy/@example.invalid", "1]/project",
+                           "FILE://user:dummy@example.invalid/project", "file://user:dummy@example.invalid",
+                           "file://user%253Adummy%2540example.invalid/project", "file://us?er:dummy@example.invalid/project",
+                           "file://[::1]:2222/project", "file:dummy@example.invalid/project"):
             with self.subTest(repository=repository):
                 if repository:
                     composition["record"]["repository"] = repository
                 result = run(args, cwd=self.repo, stdin=json.dumps(composition))
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("holds part of an address", result.stdout)
+                self.assertIn("may hold part of an address", result.stdout)
                 self.assertNotIn("dummy", result.stdout)
                 self.assertFalse((self.root / "record.json").exists())
         for repository in ("acme/payments", "@acme/payments", "My%20Team/payments", "/srv/me@host:2222/repo", "/srv/a?b#c%40d",
-                           "file:///srv/a%0Ab", "file:///srv/me@host:2222/repo", "file://example.invalid/srv/repo"):
+                           "file:///srv/a%0Ab", "file:///srv/me@host:2222/repo", "file://example.invalid/srv/repo",
+                           "file:/srv/repo", "FILE:///srv/repo", "file://[::1]/srv/repo"):
             with self.subTest(repository=repository):
                 composition["record"]["repository"] = repository
                 result = run(args, cwd=self.repo, stdin=json.dumps(composition))

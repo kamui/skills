@@ -1148,6 +1148,7 @@ def snapshot_section(snapshot: Snapshot) -> ViewSection:
 def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
     """Resolve a ref or SHA to its full 40-hex commit SHA."""
     return run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd).strip()
+URL_PUNCTUATION = re.compile(r"[][@:?#%/]")
 
 
 def repository_name(address: str) -> Optional[str]:
@@ -1164,7 +1165,7 @@ def repository_name(address: str) -> Optional[str]:
         return None
     parts = remote["path"].rstrip("/").removesuffix("/.git").removesuffix(".git").split("/")
     decoded = [unquote(part) for part in parts]
-    if any(re.search(r"[][@:?#%/]", part) for part in decoded):
+    if any(URL_PUNCTUATION.search(part) for part in decoded):
         return None
     if len(parts) < 2 or any(part in ("", ".", "..") for part in decoded[-2:]):
         return None

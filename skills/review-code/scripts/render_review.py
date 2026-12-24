@@ -39,7 +39,8 @@ for a range, `base_ref`, `base_sha`, `issues`, `specs` and
 `--prior-record` makes the run a re-review of a finalized local
 `review-code-record/1` after fixes. It is refused unless that record carries
 this finalization protocol with its report present, reviewed a local target,
-and shares this run's repository, base ref and base SHA. Then the composition
+names its repository without characters that may be part of an address, and
+shares this run's repository, base ref and base SHA. Then the composition
 must classify every finding and question the prior renders, exactly once and
 with its action, in `prior_items`; render an open one (`still-open`,
 `not-verifiable`, `disputed`) again under its id, a must-fix staying must-fix,
@@ -1756,16 +1757,23 @@ def same_path(explicit: Any, owned: str) -> bool:
                                           or os.path.realpath(explicit) == os.path.realpath(owned))
 
 
+ADDRESS_PART = ("may hold part of an address, which can include a login: once percent-decoded, a part of the name or a file "
+                "URI's host has a `:`, `?`, `#`, `%`, `[`, `]`, `/` or an `@` that does not start the name")
+
+
 def holds_address_part(repository: str) -> bool:
     """Whether a repository value may carry a login, a port or a token from a remote address.
 
-    Absolute paths may hold any character. In a file URI only the part before the path can hold a login.
+    Absolute paths may hold any character. In a file URI only the host can hold a login.
     """
     if repository.startswith("/"):
         return False
-    if repository.startswith("file://"):
-        return re.search(r"[@:]", urllib.parse.unquote(repository[len("file://"):].split("/", 1)[0])) is not None
-    return re.search(r"[^/]@|[:?#%]", urllib.parse.unquote(repository)) is not None
+    file_uri = re.match(r"file:(?://([^/]*)|(?=/))", repository, re.IGNORECASE)
+    if file_uri:
+        host = file_uri[1] or ""
+        ipv6 = re.fullmatch(r"\[[0-9a-f:.]+\]", host, re.IGNORECASE)
+        return not ipv6 and rc.URL_PUNCTUATION.search(urllib.parse.unquote(host)) is not None
+    return any(rc.URL_PUNCTUATION.search(urllib.parse.unquote(part)) for part in repository.removeprefix("@").split("/"))
 
 
 class PriorItem(TypedDict):
@@ -1829,8 +1837,8 @@ def load_prior(path: str) -> tuple[PriorState | None, list[str]]:
         report.add(where, "prior-record", f"`{path}` lacks the prior run identity or file accounting")
         return None, report.lines
     if holds_address_part(record["repository"]):
-        report.add(where, "prior-record", f"`{path}` has a repository name that holds part of an address, which can include a "
-                   "login; start a fresh review without a prior record, and say so in coverage")
+        report.add(where, "prior-record", f"`{path}` has a repository name that {ADDRESS_PART}; "
+                   "start a fresh review without a prior record, and say so in coverage")
         return None, report.lines
     items: dict[str, PriorItem] = {}
     for item in doc["items"]:
@@ -2680,7 +2688,7 @@ def check_accounting(composition: Any, packet: Any) -> list[str]:
                 report.add("record", "accounting", f"`{key}` is required; {hint}")
         repository = record.get("repository")
         if isinstance(repository, str) and holds_address_part(repository):
-            report.add("record.repository", "accounting", "holds part of an address, which can include a login; write the "
+            report.add("record.repository", "accounting", f"{ADDRESS_PART}; write the "
                        "repository's `owner/name` or its absolute path. If a prior record holds the same value, start a fresh review")
         if isinstance(record.get("verification"), dict):
             for inner in VERIFICATION_SECTIONS:
