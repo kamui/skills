@@ -10,10 +10,10 @@ GitHub Settings, Developer settings, GitHub Apps, New GitHub App. Pick a name: i
 
 **Permissions**, under Repository permissions:
 
-- **Pull requests: Read and write.** Covers the review POST, its inline comments, dismissals, and GraphQL `resolveReviewThread`.
+- **Pull requests: Read and write.** Covers the review POST, its inline comments, replies, and dismissals.
 - **Issues: Read and write.** Covers the general-comment fallback in `review-code-publish`'s `publication.md` (`role=summary`, the issues-comments endpoint). Leave it at No access only if you accept that this fallback is unavailable to the app.
 - **Metadata: Read** is granted automatically.
-- **Contents** is not needed.
+- **Contents: No access.** GraphQL `resolveReviewThread` requires Contents: Read and write, which would also let the app push code. The app works without it: reviews, replies, and dismissals still publish, while `finish-it` or the pull request's author resolves settled threads.
 
 **Where can this GitHub App be installed?** Choose "Any account" when the app's owner is not the owner of every repository it will review; "Only on this account" cannot be installed elsewhere. Installing on an organisation may need an organisation owner's approval.
 

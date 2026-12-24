@@ -231,7 +231,7 @@ class Round(unittest.TestCase):
         self.run_cli("check", directory, sys.executable, "-c", "pass")
         (directory / "round.json").write_text('{"summary":"private draft"}', encoding="utf-8")
         output = self.run_cli("brief", directory)
-        for expected in ["You are the reviewer", '"body":"second"', "+new = 1", '"exit":0', f"drafts --assess {directory.resolve()} <<"]:
+        for expected in ["You are the reviewer", "action=consider blocking=false", '"body":"second"', "+new = 1", '"exit":0', f"drafts --assess {directory.resolve()} <<"]:
             self.assertIn(expected, output)
         self.assertNotIn("private draft", output)
         (self.repo / "source.py").write_text("uncommitted = 1\n", encoding="utf-8")

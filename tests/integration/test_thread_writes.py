@@ -198,9 +198,10 @@ class Loop(unittest.TestCase):
         addressing = ADDRESSING.read_text(encoding="utf-8")
         self.assertIn("`action`: `resolve` for `fixed`, `accepted`, and `obsolete`; `none` for `still-open`, "
                       "`not-verifiable`, disputed items", publication)
-        self.assertIn("`action`: `resolve` for `implemented`, `already-addressed`, and `answered` items", addressing)
+        self.assertIn("`action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, "
+                      "for declined optional findings", addressing)
         self.assertIn("`reopen` for a thread resolved too early", addressing)
-        self.assertIn("`none` for `declined`, `needs-info`, and `blocked`", addressing)
+        self.assertIn("`none` for declined blocking findings, `needs-info`, and `blocked`", addressing)
         self.assertNotIn("rather than batching resolutions at the end", addressing)
         self.assertIn("never as a detached sweep of resolutions after the replies", addressing)
 

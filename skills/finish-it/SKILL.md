@@ -15,7 +15,7 @@ Three terms carry the skill:
 
 ## Boundaries
 
-Invoking this skill authorizes every write the underlying skills make on its behalf: creating an issue from a prose spec, opening the pull request, publishing reviews, replies, thread resolutions, and addressing summaries. It never merges, never closes an issue, and leaves labels and assignees alone.
+Invoking this skill authorizes the writes this skill and its underlying skills make: creating an issue from a prose spec, opening the pull request, publishing reviews, replies, thread resolutions, and addressing summaries. It never merges, never closes an issue, and leaves labels and assignees alone.
 
 The delivery runs unattended. Questions the underlying skills would put to a user land on the pull request once it exists; a stop names the step and its reason.
 
@@ -81,7 +81,13 @@ Artifact: exactly one open pull request whose head is the branch. Record its URL
 
 Brief the subagent to invoke `review-code-publish` on the pull request with the spec source and the packet's review instructions verbatim.
 
-Artifact: a review by the reviewer identity whose reviewed head is the pull request's current head. Compare logins with a trailing `[bot]` ignored on both sides: GitHub's REST records carry the suffix its GraphQL `author.login` omits, so an unnormalized compare never matches an app's own review. `review-code-publish`'s `duplicate-review` stop names such a review already there, so it is a successful review step; read that review from the forge. Record the status, open questions, and disputed findings.
+Artifact: a review by the reviewer identity whose reviewed head is the pull request's current head. Compare logins with a trailing `[bot]` ignored on both sides: GitHub's REST records carry the suffix its GraphQL `author.login` omits, so an unnormalized compare never matches an app's own review. `review-code-publish`'s `duplicate-review` stop names such a review already there, so it is a successful review step; read that review from the forge. Once that review is confirmed on the forge, a forge refusal of the reviewing app's thread resolution is a failed write to report, not a failed step.
+
+After confirming that review on the forge, read the pull request's open review threads and resolve, as the author identity, each thread where this review settled at least one item and every concern on it is settled. A reviewer item is proved settled only by the reviewer identity's own reply on the thread (using the same login comparison) carrying a `<!-- prior-item id=... classification=... head=... -->` trailer with `fixed`, `accepted`, or `obsolete` at the reviewed head; nothing else proves it settled, including a subagent's report.
+
+That limit covers proof only: still read every comment on the thread and the review's `## Disputed` list (disputed items get no reply with a trailer) for reasons to leave it open. Leave the thread open for another person's unsettled concern, a `needs-info`, `blocked`, or blocking `declined` item not settled since, another reviewer item that is `still-open`, `disputed`, or `not-verifiable`, or any comment outside this review's settling replies posted or edited after one of them. When in doubt, leave the thread open.
+
+Record the status, open questions, disputed findings, and any failed writes.
 
 ### 6. Rounds
 
@@ -95,4 +101,4 @@ When this delivery ran step 5 and its review is `Approved` at the current head w
 
 ### 7. Report
 
-Finish with the pull request URL and head SHA, the final review status, rounds run this delivery and D found at entry, disputed findings, open questions, and any step that stopped with its reason. Every file coordinate is the forge's immutable link at the reported head.
+Finish with the pull request URL and head SHA, the final review status, rounds run this delivery and D found at entry, disputed findings, open questions, any failed writes to the forge (what failed and why), and any step that stopped with its reason. Every file coordinate is the forge's immutable link at the reported head.
