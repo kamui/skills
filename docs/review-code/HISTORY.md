@@ -1656,3 +1656,5 @@ A follow-up also accepts a `consider` item the author declined for a reason that
 ## Carried premises at an unchanged head (`v5b-45`), issue #483
 
 The finalizer refused every carried premise that named the reviewed head. A follow-up at the same head as the previous review therefore had to prove its settled premises again, although nothing had changed. It now accepts one when `run.prior_head` is also the reviewed head, and it refuses a `run.prior_head` that differs from the prior head the store was built for. A premise that names the reviewed head is still refused once the head has moved.
+
+The instructions never named `run.prior_head`. In saved transcripts from other repositories, 10 of 19 reviews that carried premises were refused once for leaving it out. All of them ran Opus 5.5 on earlier versions. `prior-state.md` now says to set it on a delta review and leave it out of a full one. To make room, the local steps no longer repeat the rule for unfinished checks. The effect hasn't been measured.
