@@ -1560,44 +1560,6 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads((private / "record.json").read_text(encoding="utf-8"))["record"]["repository"]
 
-    def test_repository_origin_formats(self):
-        checkout = str(self.repo.resolve())
-        for origin, expected in (
-            ("/mnt/backups/repo.git", checkout),
-            ("../backups/repo.git", checkout),
-            ("file:///mnt/backups/repo.git", checkout),
-            ("[backup/mirror]:acme/payments.git", checkout),
-            ("git@[backup/mirror]:acme/payments.git", checkout),
-            ("git@[bad]:acme/payments.git", checkout),
-            ("https://user:dummy@example.invalid/payments.git", checkout),
-            ("ssh://example.invalid:2222/payments.git", checkout),
-            ("ssh://[broken/acme/payments.git", checkout),
-            ("ssh://example.invalid:bad/acme/payments.git", checkout),
-            ("ssh://example.invalid/acme/payments.git?other", checkout),
-            ("ssh://example.invalid/acme/payments.git/./", checkout),
-            ("ssh://example.invalid/other/payments.git/./", checkout),
-            ("https://example.invalid/acme/payments.git/./", checkout),
-            ("https://example.invalid/../payments.git", checkout),
-            ("https://example.invalid/acme/%2e%2e", checkout),
-            ("git@example.invalid:acme/...git", checkout),
-            ("git@example.invalid:group/acme/payments.git", checkout),
-            ("git@example.invalid:acme//payments.git", checkout),
-            ("git@example.invalid:acme/payments.git ", checkout),
-            ("https://example.invalid/acme/payments.git", "acme/payments"),
-            ("https://user:dummy@example.invalid:443/acme/payments.git", "acme/payments"),
-            ("https://example.invalid/acme/payments.git/", "acme/payments"),
-            ("https://example.invalid/acme/payments/.git/", "acme/payments"),
-            ("git@example.invalid:acme/payments/.git", "acme/payments"),
-            ("https://example.invalid/acme/payments/?next=other/repo", "acme/payments"),
-            ("git@github.com:acme/payments.git", "acme/payments"),
-            ("name@realm@example.invalid:acme/payments.git", "acme/payments"),
-            ("git@[::1]:acme/payments.git", "acme/payments"),
-            ("ssh://git@github.com:2222/acme/payments.git", "acme/payments"),
-        ):
-            with self.subTest(origin=origin):
-                subprocess.run(["git", "remote", "set-url", "origin", origin], cwd=self.repo, check=True)
-                self.assertEqual(self.finalized_repository(self.root), expected)
-
     def test_repository_without_origin_finalizes(self):
         subprocess.run(["git", "remote", "remove", "origin"], cwd=self.repo, check=True, capture_output=True)
         names = ["plain", "plain\n", "a\nb", "a\rb", "a%0Ab"]

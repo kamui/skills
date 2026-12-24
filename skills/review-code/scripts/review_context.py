@@ -145,7 +145,6 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -156,7 +155,6 @@ import subprocess
 import sys
 import tempfile
 from typing import Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
-from urllib.parse import urlsplit
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
@@ -1102,19 +1100,10 @@ def render_view(sections: list[ViewSection], as_json: bool) -> str:
 # --- Context and store -------------------------------------------------------
 
 
-def worktree_root(cwd: Optional[str] = None) -> str:
-    command = ["git", "rev-parse", "--show-toplevel"]
-    try:
-        path = subprocess.check_output(command, cwd=cwd, stderr=subprocess.PIPE)
-    except subprocess.CalledProcessError as error:
-        raise GitError(" ".join(command), error.stderr.decode("utf-8", errors="replace").strip()) from error
-    return os.fsdecode(path.removesuffix(b"\n"))
-
-
 def snapshot_worktree() -> Snapshot:
     """Capture working files without changing the user's index or refs."""
     try:
-        root = worktree_root()
+        root = run_git(["rev-parse", "--show-toplevel"]).strip()
         source = run_git(["rev-parse", "--verify", "HEAD^{commit}"], root).strip()
         with tempfile.TemporaryDirectory(prefix="review-code-index-") as directory:
             env = dict(os.environ, GIT_INDEX_FILE=os.path.join(directory, "index"))
@@ -1155,55 +1144,27 @@ def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
     return run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd).strip()
 
 
-def remote_coordinate(url: str) -> Optional[str]:
-    if not re.fullmatch(r"[!-~]+", url):
+def checkout_identity(cwd: Optional[str] = None) -> Optional[str]:
+    """The checkout's absolute path, as a file URI when it would not fit on one printable line."""
+    try:
+        path = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=cwd, stderr=subprocess.DEVNULL)
+    except (subprocess.CalledProcessError, OSError):
         return None
-    host = r"(\w[\w.-]*|\[[a-fA-F0-9:.]+\])"
-    if "://" in url:
-        try:
-            remote = urlsplit(url)
-            if remote.scheme not in ("https", "http", "ssh", "git") or remote.port == 0:
-                return None
-        except ValueError:
-            return None
-        if remote.scheme in ("ssh", "git") and ("?" in url or "#" in url):
-            return None
-        authority = re.fullmatch(host + r"(?::[0-9]+)?", remote.netloc.rpartition("@")[2])
-        if not authority:
-            return None
-        path = remote.path.removeprefix("/")
-    else:
-        authority = re.fullmatch(r"(?:[\w.+@-]+@)?" + host + r":(.+)", url)
-        if not authority:
-            return None
-        path = authority.group(2)
-    hostname = authority.group(1)
-    if hostname.startswith("["):
-        try:
-            ipaddress.IPv6Address(hostname[1:-1])
-        except ValueError:
-            return None
-    path = path.rstrip("/")
-    coordinate = path.removesuffix("/.git") if path.endswith("/.git") else path.removesuffix(".git")
-    if re.fullmatch(r"\w[\w.-]*/\w[\w.-]*", coordinate):
-        return coordinate
-    return None
+    root = os.fsdecode(path.removesuffix(b"\n"))
+    return root if root.isprintable() else Path(root).as_uri()
 
 
 def infer_repository(cwd: Optional[str] = None) -> Optional[str]:
-    """Use a remote coordinate or the checkout path, escaped as a file URI when needed."""
+    """Return `owner/repo` from the `origin` remote URL, or the checkout's path when there is no `origin`."""
     try:
-        url = run_git(["remote", "get-url", "origin"], cwd).removesuffix("\n")
+        url = run_git(["remote", "get-url", "origin"], cwd).strip()
     except GitError:
-        url = ""
-    coordinate = remote_coordinate(url)
-    if coordinate:
-        return coordinate
-    try:
-        root = worktree_root(cwd)
-    except (GitError, OSError):
+        return checkout_identity(cwd)
+    if not url:
         return None
-    return root if root.isprintable() else Path(root).as_uri()
+    cleaned = url[:-4] if url.endswith(".git") else url
+    match = re.search(r"[:/]([^/:\s]+/[^/:\s]+)\Z", cleaned)
+    return match.group(1) if match else None
 
 
 def build_commit_messages(merge_base: str, real_head: str, cwd: Optional[str] = None) -> str:
