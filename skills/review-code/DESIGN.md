@@ -102,6 +102,18 @@ The summary keeps open items, unfinished checks and coverage gaps visible. Routi
 
 A local follow-up uses the latest accepted `review-code-record/1` for the same repository and base. It writes a complete record in a new directory. The finalizer checks one predecessor and extends its lineage. The caller tracks the accepted chain to detect skipped reviews. Rewriting an earlier record can invalidate that chain.
 
+`review_context.py` names the repository by the last two parts of the path in its `origin` address. It accepts HTTP(S), FTP(S), SSH and Git URLs and Git's `host:path` form. It splits the address where Git does, so no login, host or port enters the name. The host is left out, so the same path on two hosts gets the same name.
+
+The builder records no name when:
+
+- there is no `origin`, or it is a local path or uses another scheme
+- the path has one part, or ends in an empty, `.` or `..` part
+- the path, once percent-decoded, contains `@`, `:`, `?`, `#`, `[`, `]`, `%` or an extra `/`
+- the address contains a space, a control character or a non-ASCII character
+- a URL's port isn't a number, or its login contains a raw `/`, `?` or `#`
+
+The finalizer then asks the reviewer for the value. The builder never falls back to the checkout path, because that would tie a follow-up to one checkout. The finalizer refuses a supplied or stored value with any of those path characters, except an `@` that starts the name. It accepts any absolute path, and a file URI without a login or port. It also refuses to continue a prior record that holds such a value. `--check` still accepts older records.
+
 The reviewer classifies every prior finding and question. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
 
 Unfinished work survives until a task or a check at the reviewed head accounts for the same identifier. The local validator accepts `accepted`, `reviewer-executed`, `pending` and `failed` for this purpose. A pending job can settle the obligation to check its status without proving that the code passed. Neither `historical` nor `unavailable` closes the item.
