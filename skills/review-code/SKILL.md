@@ -56,9 +56,9 @@ Use this file alone unless one of the following applies. Skip `--example` and do
   needed to understand the behavior.
 
 - **Isolation.** Leave the reviewed source, ignored caches and
-  forge unchanged. Keep probes and scratch files in the
-  private directory and reach the source by absolute path.
-  Create no links between the two.
+  forge unchanged. Keep probes and scratch files in the private
+  directory. Access the source by absolute path. Create no links
+  between the two.
 
 - **Commands.** Run Git, review scripts and tests directly in
   the shell without interpreter wrappers or `eval`. Include
@@ -88,7 +88,7 @@ Use this file alone unless one of the following applies. Skip `--example` and do
 Claude Opus and Claude Fable search the change themselves. Every other model starts two readers, or searches itself if readers cannot start.
 
 - **Search yourself.** Follow the brief that `--brief A` printed after the diff. To print it later, run `review_context.py --from <store> --brief A`. Run no tests or probes yet. Record your list with the command it gives. The reply starts a second search, and the reply to that list says how to tighten both. Do each step in order and in its own message.
-- **Start two readers.** Do not search. Start two general-purpose subagents in one message and wait for both in the foreground. Use your own model unless applicable instructions choose another. Send this request to reader A and reader B, and add nothing else. Never ask for the list back:
+- **Start two readers.** Do not search. Start two general-purpose subagents in one message. Wait for both in the foreground. Use your own model unless applicable instructions specify another. Never ask for the list back. Send this request to reader A and reader B, and add nothing else:
 
   > Run `python3 <skill-dir>/scripts/review_context.py --from <store> --brief <A or B> --reader` and do what it prints. Repository: `<path>`. Requirements: `<text or path>`. Limits: `<caller's limits and dependency source paths>`.
 
@@ -98,7 +98,7 @@ For a delta review, add `--section delta-diff` to each of these commands.
 
 ## Admission
 
-- **Findings.** Keep every distinct failure that the code shows, however rare or minor. A complete trace through opened code suffices. Never run scripts at the merge base. A probe tests the smallest real interaction at the head, includes a working case and gets at most one correction. Mocking the disputed behavior proves nothing.
+- **Findings.** Keep every distinct failure the code shows, however rare or minor. A complete trace through opened code is enough. Never run scripts at the merge base. A probe tests the smallest real interaction at the head and includes a working case. Correct each probe at most once. Mocking the disputed behavior proves nothing.
 - **Scope.** Include defects the change introduces, worsens or exposes. Keep an older defect only if the change touches the affected code or sets a rule that code must follow. State that it predates the change. Use `consider` unless an explicit requirement covers it.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. Record a broken one as a candidate and an unresolved one as a question or `outstanding` work.
 - **Priority and action.** Choose them separately. Use `P0` for critical, universally blocking defects, `P1` for serious or urgent defects, `P2` for material defects and `P3` for minor defects.
@@ -147,15 +147,16 @@ JSON
   `performance`, `maintainability` or `requirement`. Every
   `must-fix`, security and compatibility finding needs `seen`
   and `trace`.
-- Add `trigger`, `result`, `fix`, `title` or `at` only to
-  narrow recorded text or move its location. A finding or
-  question with a flagged word needs `seen`.
-- Use `same_as` only when trigger and result both match.
-  Never fold a proven failure into a question.
-- Drop a candidate only if a line or probe disproves that
-  same trigger and result, or if it is out of scope. A probe
-  of another input proves nothing. Otherwise keep the
-  narrower failure you can prove or ask a question.
+- Use `trigger`, `result`, `fix`, `title` or `at` only to narrow
+  or correct recorded text, or move the location. Add nothing
+  else to the text. A finding or question with a flagged word
+  needs `seen`.
+- Use `same_as` only when trigger and result both match. Never
+  merge a proven failure into a question.
+- Drop a candidate only if it is out of scope, or a line or
+  probe disproves that same trigger and result. A probe of
+  another input proves nothing. Otherwise keep the narrower
+  failure you can prove, or ask a question.
 - A `--base` store supplies the metadata, and the repository
   when available.
 - Leave `requirements` empty without a formal requirement.

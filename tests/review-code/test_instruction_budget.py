@@ -18,14 +18,14 @@ SKILL = Path(__file__).resolve().parents[2] / "skills" / "review-code"
 CORE_AND_REFS = ("SKILL.md", "references/review-evidence.md", "references/output.md")
 TARGETS = {"pull request": ("pull-request.md", "pull-request"), "local": ("local.md", "range")}
 LIMITS = {
-    "runtime total": 33_500,
-    "explicit local range": 10_600,
-    "explicit local range + search text": 15_600,
-    "core + evidence + output": 18_000,
-    "review, pull request": 26_700,
-    "review, local": 27_500,
-    "re-review, pull request": 31_900,
-    "re-review, local": 32_600,
+    "runtime total": 34_300,
+    "explicit local range": 10_900,
+    "explicit local range + search text": 16_400,
+    "core + evidence + output": 18_300,
+    "review, pull request": 27_100,
+    "review, local": 27_800,
+    "re-review, pull request": 32_200,
+    "re-review, local": 33_000,
 }
 
 

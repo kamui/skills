@@ -31,7 +31,7 @@ Use the diff only to learn which names, settings and documented promises it touc
 
 ## Record
 
-Where you found one failure, look for a second in the same lines before you record. List every failure you can name, doubtful ones included, at most 15 lines, most serious first. Send the list with this command, alone in its message, and follow the reply:
+Where you found one failure, check the same lines for a second before you record. List every failure you can name, even doubtful ones. Write at most 15 lines, most serious first. Send the list with this command, alone in its message, and follow the reply:
 
 ```sh
 {record} <<'LIST'
@@ -40,9 +40,9 @@ src/pay.py:42-44 | A client retries after a timeout. | `charge()` makes a new ke
 LIST
 ```
 
-- The author will read the first four fields exactly as you write them. Use full sentences as in the example, with at most 45 words before the fix. The first sentence of the fix becomes the title, so keep it short and in words.
-- The location is always in a changed file: the lines that cause the failure, or the path alone for a whole file. Mention an unchanged caller or document in the text.
-- Give each failure its own line with one trigger and one result, even if one fix covers several. Leave out how common it is, who else it affects, what tests cover and what the change did nearby, unless that is the failure. Include a failure that predates the change when the change rewrote or relies on those lines, and say so in the result.
+- The author reads the first four fields exactly as you write them. Use full sentences as in the example, with at most 45 words before the fix. The first sentence of the fix becomes the title, so keep it short and in words.
+- Always put the location in a changed file. Use the lines that cause the failure, or the path alone for a whole file. Mention an unchanged caller or document in the text.
+- Give each failure its own line with one trigger and one result, even if one fix covers several. Leave out how common it is, who else it affects, what tests cover and what the change did nearby, unless that is the failure. Include a failure that predates the change if the change rewrote or relies on its lines, and say so in the result.
 - Put code that contains ` | ` in backticks. If you found nothing, send `none | what you searched`.
 
 ## Second search
@@ -55,16 +55,16 @@ Your next message must open code. Follow the brief below and add only failures t
 
 ## Tighten
 
-Open the line that fails and the caller that reaches it for each candidate, unless the printed diff or an earlier read shows them. Put these reads in one message. Keep the finding and delete any detail that nothing you opened shows.
+For each candidate, open the failing line and the caller that reaches it, unless the printed diff or an earlier read shows them. Put these reads in one message. Keep the finding and delete any detail not shown in what you opened.
 
-These rules cover all text the author will read, replacements and question evidence included. A replacement may only remove or narrow. Before you add a fact, open the code that shows it. If the final text still has a flagged word, cite the lines that show it holds in `seen`, or name the case you traced instead. Most flagged findings are true.
+These rules cover all text the author reads, including replacements and question evidence. A replacement may only remove, narrow, or add a fact needed for accuracy. Open the code that shows any new fact first. To keep a flagged word in the final text, cite in `seen` the lines that show it holds. Otherwise name the case you traced. Most flagged findings are true.
 
 - `any`, `all`, `always`, `never`, `only`: look for a counterexample. {sweeping}
 - `no longer`, `previously`: open the merge-base version with `git show {merge_base}:<path>`. {history}
 - "Skips X", `bypasses`: open X. {skips}
-- The fix: check that the sibling callers still work with it.
+- The fix: check that sibling callers still work with it.
 - Behavior of a platform or library whose source you cannot open: keep the finding if repository or dependency source shows the failure. Otherwise make it a question.
 - Over 45 words before the fix: shorten. {long}
-- A location outside the changed files: name the changed lines that cause the failure in `at`. {unplaced}
+- Location outside the changed files: set `at` to the changed lines that cause the failure. {unplaced}
 
-Settle what only a run can decide in at most one probe script, with each recorded trigger and result as written. Record a failure you discover now with `{record}`. Then finalize with one answer for every candidate.
+Settle what only a run can decide in at most one probe script. For each candidate you probe, test its recorded trigger and result as written. Use `{record}` for any failure you find now. Then finalize with one answer for every candidate.
