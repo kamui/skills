@@ -1513,6 +1513,10 @@ def check_store(report: Report, store: dict[str, Any], run: dict[str, Any], item
     for key, run_key in (("head", "head"), ("merge_base", "merge_base")):
         if context.get(key) != run.get(run_key):
             report.add(f"run.{run_key}", "run-identity", f"the store was built for {key} `{context.get(key)}`, not `{run.get(run_key)}`")
+    delta = context.get("delta")
+    if isinstance(delta, dict) and run.get("prior_head") not in (None, delta.get("prior_head")):
+        report.add("run.prior_head", "run-identity", f"the store was built for prior head `{delta.get('prior_head')}`, not "
+                   f"`{run.get('prior_head')}`")
     manifest = context.get("manifest")
     if not isinstance(manifest, list):
         report.add("store", "schema", "the store carries no `manifest` list")
@@ -1956,8 +1960,8 @@ def read_carried_premises(report: Report, where: str, value: Any, run: dict[str,
     """Each premise an earlier round settled that this delta review carries without challenging it again."""
     rows = read_rows(report, where, value, CARRIED_PREMISE_KEYS)
     if rows and run.get("prior_head") is None:
-        report.add(where, "verification", "only a delta review carries settled premises; a full review challenges each "
-                   "premise its conclusion needs")
+        report.add(where, "verification", "only a delta review carries settled premises, and it sets `run.prior_head`; a "
+                   "full review challenges each premise its conclusion needs")
     elif rows and run.get("target_kind") in LOCAL and prior is None:
         report.add(where, "prior-record", "a local target carries settled premises only from a prior record")
     for location, row in rows:
@@ -1967,7 +1971,7 @@ def read_carried_premises(report: Report, where: str, value: Any, run: dict[str,
             report.add(location, "verification", f"`area` must be one of {list(PREMISE_AREAS)}")
         if not COMMIT_SHA_RE.match(row["head"]):
             report.add(location, "trailer-sha", "`head` must be exactly 40 lowercase hexadecimal characters")
-        elif row["head"] == run.get("head") and run.get("prior_head") != run.get("head"):
+        elif row["head"] == run.get("head") and run.get("prior_head") not in (None, run.get("head")):
             report.add(location, "verification", "a carried premise keeps the earlier head that settled it; a premise "
                        "challenged at this head is a task")
     return [{key: row[key] for key in CARRIED_PREMISE_KEYS} for _location, row in rows]

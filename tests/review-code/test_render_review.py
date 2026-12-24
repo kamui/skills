@@ -1228,7 +1228,9 @@ class PriorRecord(unittest.TestCase):
         self.refused(self.finalize(self.directory(), 0, follow_up(tasks=[holds]), r1), "both carried and challenged again")
         full = follow_up()
         del full["run"]["prior_head"]
-        self.refused(self.finalize(self.directory(), 0, full, r1), "only a delta review carries settled premises")
+        result = self.finalize(self.directory(), 0, full, r1)
+        self.refused(result, "only a delta review carries settled premises, and it sets `run.prior_head`")
+        self.assertNotIn("a premise challenged at this head is a task", result.stdout)
 
     def test_a_gap_tied_to_no_file_carries_until_a_check_settles_it(self):
         check = "python3 -m unittest ledger_test"
@@ -1468,6 +1470,29 @@ class CompactAuthoringTests(unittest.TestCase):
                 value["record"]["files"] = [{"path": "a.py", "state": "reviewed"}]
                 result = finalize(value, source)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_pull_request_prior_head_must_be_the_stores(self):
+        # A pull request has no prior record, so only the store shows whether the head moved since the last review.
+        private = self.root / "pr"
+        private.mkdir()
+        context = json.loads(self.build_store(private).read_text(encoding="utf-8"))["context"]
+        head = context["head"]
+        saved = packet({})
+        saved["pr"].update(head_sha=head, base_sha=context["base_sha"])
+        (private / "packet.json").write_text(json.dumps(saved), encoding="utf-8")
+        premise = fixtures.premise_task()
+        value = self.base_compact()
+        value["run"] = {"specs": [], "prior_head": head}
+        value["record"]["files"] = [{"path": "a.py", "state": "reviewed"}]
+        value["record"]["verification"] = {"tasks": [], "outstanding": [], "carried_premises": [
+            {"id": premise["id"], "area": premise["area"], "premise": premise["premise"], "head": head}]}
+        for prior, message in (("topic", None), ("main", "the store was built for prior head")):
+            with self.subTest(prior=prior):
+                store = self.build_store(private, "--prior-head", prior, "--base-ref", "main")
+                result = run([RENDER, "--store", store, "--packet", private / "packet.json", "--stdin", private],
+                             cwd=self.repo, stdin=json.dumps(value))
+                self.assertEqual(result.returncode, 0 if message is None else 1, result.stdout + result.stderr)
+                self.assertIn(message or "status Changes Requested", result.stdout)
 
     def test_all_reviewed_needs_a_valid_delivery_inventory(self):
         private = self.root / "delivery"
