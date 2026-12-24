@@ -34,11 +34,12 @@ Where you found one failure, look for a second in the same lines before you reco
 ```sh
 {record} <<'LIST'
 path:start-end | who triggers it and how | the faulty step and what they see | the fix | your doubt, if any
+src/pay.py:42-44 | A client retries after a timeout. | `charge()` makes a new key, so the customer pays twice. | Reuse one key across retries. Create it before the loop. | Does the client retry?
 LIST
 ```
 
-- The author will read the first four fields exactly as you write them. Use full sentences, with at most 45 words before the fix. The first sentence of the fix becomes the title. The doubt stays private.
-- Name the changed lines that show the fault, relative to the repository, or the path alone for a whole file.
+- The author will read the first four fields exactly as you write them. Use full sentences as in the example, with at most 45 words before the fix. The first sentence of the fix becomes the title, so keep it short and in words. The doubt stays private.
+- The location is always in a changed file: the lines that cause the failure, or the path alone for a whole file. Mention an unchanged caller or document in the text.
 - Give each failure its own line with one trigger and one result, even if one fix covers several. Include a failure that predates the change when the change rewrote or relies on those lines, and say so in the result.
 - Put code that contains ` | ` in backticks. If you found nothing, send `none | what you searched`.
 
@@ -60,5 +61,6 @@ Open the line that fails and the caller that reaches it for each candidate, unle
 - The fix: check that the sibling callers still work with it.
 - Behavior of a platform or library whose source you cannot open: keep the finding if repository or dependency source shows the failure. Otherwise make it a question.
 - Over 45 words before the fix: shorten. {long}
+- A location outside the changed files: name the changed lines that cause the failure in `at`. {unplaced}
 
 Settle what only a run can decide in at most one probe script. Record a failure you discover now with `{record}`. Then finalize with one answer for every candidate.

@@ -42,7 +42,7 @@ On the first route `review_context.py` controls the order. It prints brief B onl
 
 ### Candidates are written once
 
-A searcher records each failure in the words the author will read: location, trigger, faulty step with its result, and fix. The store holds the lists. The script numbers the lines, resolves each location to a changed file and keeps usable lines when others need correction. A private fifth field takes the searcher's doubt.
+A searcher records each failure in the words the author will read: location, trigger, faulty step with its result, and fix. The store holds the lists. The script numbers the lines and keeps usable ones when others need correction. It also keeps a line whose location is not in a changed file. The answer then has to name the changed lines, which saves the searcher a round. A private fifth field takes the searcher's doubt.
 
 The tightening step follows once both lists are in. The script prints every candidate, the rules and the candidates whose wording each rule covers. Most refuted claims were wrong details inside true findings, so the reviewer opens the evidence, keeps the finding and deletes what was not shown. Flagged wording is only a prompt to look. No script removes, rewords or refuses a candidate for its wording, because most flagged findings are true.
 
@@ -99,7 +99,7 @@ Advance `WORKFLOW` in [render_review.py](scripts/render_review.py) when a change
 
 ### What makes a record usable
 
-Each private directory has one writer. The finalizer saves `--stdin` input as `decisions.json` and builds `composition.json` from it and the recorded candidates. It refuses a hand-written composition when the store holds candidates. It derives identity, supplied inputs, paths and lineage from saved sources and rejects contradictions. It stages `payload.json`, the advisory `batch.json`, `record.json` and `report.md`. It moves the report into place last to mark success. An export copies the composition and four outputs.
+Each private directory has one writer. The finalizer saves `--stdin` input as `decisions.json` and builds `composition.json` from it and the recorded candidates. It refuses a hand-written composition when the store holds candidates. It derives identity, supplied inputs, paths and lineage from saved sources, naming a local repository without a remote by its path, and rejects contradictions. It stages `payload.json`, the advisory `batch.json`, `record.json` and `report.md`. It moves the report into place last to mark success. An export copies the composition and four outputs.
 
 The summary keeps open items, unfinished checks and coverage gaps visible. Routine details and settled assumptions appear under **Review details**. A session presents the review and report path. A one-shot caller receives status lines, paths and unresolved questions.
 

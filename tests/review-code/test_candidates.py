@@ -91,8 +91,8 @@ class Candidates(unittest.TestCase):
         value = {"run": {"issues": [], "specs": []},
                  "summary": {"status": status, "intent": "Change f0.", "issue_fit": "Matches.", "coverage": "Full diff.", "check_details": []},
                  "decisions": decisions, "prior_items": [],
-                 "record": {"repository": "acme/cart", "requirements": [], "files": "all-reviewed", "check_evidence": [],
-                            "verification": {"tasks": [], "outstanding": []}}, **changes}
+                 "record": {"requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": [], "outstanding": []}},
+                 **changes}
         return self.script(RENDER, "--store", self.store, *extra, *([] if again else ["--stdin"]), self.private, stdin=json.dumps(value), code=code)
 
     def payload(self):
@@ -175,11 +175,9 @@ class Candidates(unittest.TestCase):
         self.build()
         reply = self.record(
             "A", line("cart.py:7", "A caller passes `a | b`", "It fails", "Accept both", "Is it reachable?"),
-            line("other.py:3"), "cart.py:7 | too few", line("cart.py:900"), code=1)
+            "cart.py:7 | too few", code=1)
         self.assertIn("Recorded A1.", reply)
-        self.assertIn("`other.py` is not a changed file", reply)
         self.assertIn("got 2", reply)
-        self.assertIn("no line range of the file", reply)
         self.assertNotIn(RELEASED, reply)
         item = self.lists()["A"]["items"][0]
         self.assertEqual((item["trigger"], item["result"], item["fix"], item["doubt"]),
@@ -189,6 +187,27 @@ class Candidates(unittest.TestCase):
         # A resent line is not a second candidate, and list markers are not fields.
         self.record("A", line("a/cart.py:47"), "3 | " + line("./notes.md"))
         self.assertEqual([i["path"] for i in self.lists()["A"]["items"]], ["cart.py", "cart.py", "notes.md"])
+
+    def test_unchanged_location_is_kept_until_the_answer_names_changed_lines(self):
+        self.both((line("docs/guide.md:3", "A reader opens the guide.", "It is stale.", "Update it."), line("cart.py:900"),
+                   line("cart.py:7,47-48", fix="Fix both.")))
+        shown = self.step("--candidates")
+        self.assertIn("\nA1 docs/guide.md:3 | ", shown)
+        self.assertIn("Needed for: A1, A2.", shown)
+        keep = {"keep": "P3 consider bug"}
+        out = self.finalize({"A1": keep, "A2": keep, "A3": keep}, code=1)
+        for name in ("A1", "A2"):
+            self.assertIn(f"decisions.{name}: `", out)
+        self.assertIn("add `at` with the changed lines", out)
+        self.assertNotIn("decisions.A3", out)
+        self.assertIn("at: `docs/guide.md` is not a changed file", self.finalize({"A1": {**keep, "at": "docs/guide.md"}, "A2": {"drop": "x"}, "A3": keep}, code=1))
+        self.finalize({"A1": {**keep, "at": "cart.py:7"}, "A2": {"drop": "x"}, "A3": keep})
+        self.assertEqual([item["anchor"]["start_line"] for item in self.payload()], [7, 7])
+
+    def test_scripts_run_isolated(self):
+        self.build()
+        result = subprocess.run([sys.executable, "-I", str(CONTEXT), "--from", str(self.store), "--brief", "A"], cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_empty_list_says_what_was_searched(self):
         self.build()
@@ -239,6 +258,7 @@ class Candidates(unittest.TestCase):
         self.assertEqual(items["old/keep-gone"]["anchor"]["side"], "LEFT")
         self.assertIn("**Why it matters:** Possible failure: A caller passes 1.", items["cart/is-5-subtracted-on-purpose"]["markdown"])
         record = json.loads((self.private / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["record"]["repository"], str(self.repo.resolve()))
         self.assertEqual([(task["id"], task["evidence"]) for task in record["record"]["verification"]["tasks"]],
                          [("cart/return-c", "main() calls `f0`. Lines: cart.py:7, lib/x.py:3-9."),
                           ("old/keep-gone", "A plugin imports it. Lines: old.py:1.")])
@@ -317,7 +337,7 @@ class Candidates(unittest.TestCase):
         self.step(*section, "--record", "B", stdin=line(trigger="Another caller passes 2.") + "\n")
         open_item = {"id": "cart/return-c", "classification": "still-open", "action": "must-fix", "note": "Still returns b."}
         changes = dict(status="Changes Requested", prior_items=[open_item], run={"issues": [], "specs": [], "prior_head": old},
-                       record={"repository": "acme/cart", "requirements": [], "files": files, "check_evidence": [],
+                       record={"requirements": [], "files": files, "check_evidence": [],
                                "verification": {"tasks": [], "outstanding": []}})
         proof = {"seen": ["cart.py:7"], "trace": "main() still calls it."}
         out = self.finalize({"A1": {"prior": "cart/return-c"}, "B1": {"drop": "x"}}, "--prior-record", prior, code=1, **changes)

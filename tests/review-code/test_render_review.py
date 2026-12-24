@@ -1548,6 +1548,14 @@ class CompactAuthoringTests(unittest.TestCase):
         store = self.build_store(self.root)
         composition = self.base_compact()
         result = self.finalize_composition(self.root, store, composition)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = json.loads((self.root / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["record"]["repository"], str(self.repo.resolve()))
+        # A path that cannot be named, or a pull request without a remote, leaves the store without one.
+        saved = json.loads(store.read_text(encoding="utf-8"))
+        del saved["context"]["repository"]
+        store.write_text(json.dumps(saved), encoding="utf-8")
+        result = self.finalize_composition(self.root, store, composition)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("`owner/name` or its absolute path", result.stdout)
         self.assertIn("percent-encoded file URI", result.stdout)

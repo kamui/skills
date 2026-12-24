@@ -152,8 +152,12 @@ JSON
   when the trigger and the result both match. Before you drop
   a candidate, keep the narrower failure you can prove.
 - With a `--base` store, the finalizer supplies target and
-  revision metadata, description, repository when available,
-  paths and lineage.
+  revision metadata, description, repository, paths and
+  lineage.
+- Leave `requirements` empty without a formal requirement.
+  Each row has a `source`, a `class` (`acceptance`,
+  `supporting` or `artifact`), a `disposition` (`met`,
+  `partial` or `not-verifiable`) and `evidence`.
 - Use `"files":"all-reviewed"` only on a first full review
   after reading every diff chunk. Otherwise list each file's
   `path`, `state` (`reviewed`, `ignored` or `unreviewed`)

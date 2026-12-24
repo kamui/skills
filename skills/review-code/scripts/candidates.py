@@ -8,7 +8,8 @@ is reported for the reviewer to inspect and never drops, rewords or refuses one.
 
 The store keeps the lists under `candidates`, by brief:
     {"A": {"items": [ITEM, ...], "none": "what was searched" or null, "complete": true}, "B": ...}
-    ITEM: {"id": "A1", "path", "start", "end" (null for a whole file), "trigger", "result", "fix", "doubt"}
+    ITEM: {"id": "A1", "path", "start", "end" (null for a whole file), "trigger", "result", "fix", "doubt",
+           "placed": false when the location is no changed line, so the answer must give `at`}
 
 Input of `--record`, one line per candidate, with ` | ` inside code protected by backticks:
     path:start-end | who triggers it and how | faulty step and what they see | fix | doubt, if any
@@ -36,7 +37,7 @@ MAX_TITLE = 90
 MAX_HUNKS = 40
 NEAR = 3  # lines, git's usual context
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
-PLACE = re.compile(r"(?P<path>.+?)(?::L?(?P<start>\d+)(?:-L?(?P<end>\d+))?)?")
+PLACE = re.compile(r"(?P<path>.+?)(?::L?(?P<start>\d+)(?:-L?(?P<end>\d+))?(?:,\s*[\dL-]+)*)?")  # the first of several ranges
 SEEN = re.compile(r"\S.*:\d+(?:-\d+)?")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 FLAGS = {
@@ -119,7 +120,7 @@ def parse_place(text: str, known: dict[str, Any]) -> dict[str, Any]:
         tails = {entry["path"]: entry for path, entry in known.items() if named.endswith("/" + path)}
         row = next(iter(tails.values())) if len(tails) == 1 else None
     if row is None:
-        raise BadLine(f"`{named}` is not a changed file. Name the changed lines that cause the failure and mention the other place in the text")
+        raise BadLine(f"`{named}` is not a changed file")
     if match["start"] is None:
         return {"path": row["path"], "start": None, "end": None}
     start, end = int(match["start"]), int(match["end"] or match["start"])
@@ -127,6 +128,14 @@ def parse_place(text: str, known: dict[str, Any]) -> dict[str, Any]:
     if start < 1 or end < start or (length is not None and start > length):
         raise BadLine(f"`{text.strip()}` is no line range of the file" + ("" if length is None else f", which has {row['lines']} lines"))
     return {"path": row["path"], "start": start, "end": end if length is None else min(end, length)}
+
+
+def locate(text: str, known: dict[str, Any]) -> dict[str, Any]:
+    """The recorded location, kept as written when no changed line matches it. The answer then names one."""
+    try:
+        return {**parse_place(text, known), "placed": True}
+    except BadLine:
+        return {"path": text.strip().strip("`"), "start": None, "end": None, "placed": False}
 
 
 def place_text(item: dict[str, Any]) -> str:
@@ -161,7 +170,7 @@ def parse_lines(text: str, known: dict[str, Any]) -> tuple[list[dict[str, Any]],
                 continue
             if len(fields) not in (4, 5) or not all(fields[:4]):
                 raise BadLine(f"expected 4 filled fields and an optional doubt, got {len(fields)}. Put code that contains ` | ` in backticks")
-            items.append({**parse_place(fields[0], known), "trigger": sentence(fields[1]), "result": sentence(fields[2]),
+            items.append({**locate(fields[0], known), "trigger": sentence(fields[1]), "result": sentence(fields[2]),
                           "fix": sentence(fields[3]), "doubt": fields[4] if len(fields) == 5 else ""})
         except BadLine as error:
             problems.append(f"`{line.strip()[:70]}`: {error}")
@@ -264,6 +273,8 @@ def tighten(store: Any, record: str) -> str:
         if len(claim.split()) > MAX_WORDS:
             long.append(item["id"])
     flagged = {name: f"Flagged: {', '.join(hits)}." if hits else "" for name, hits in {**found, "long": long}.items()}
+    unplaced = [item["id"] for item in items if not item["placed"]]
+    flagged["unplaced"] = f"Needed for: {', '.join(unplaced)}." if unplaced else ""
     text = section("Tighten", record=record, merge_base=store["context"]["merge_base"], **flagged)
     return "## Candidates\n\n" + "\n".join(rows) + "\n\n" + re.sub(r" +\n", "\n", text)
 
@@ -361,6 +372,10 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
                 place = parse_place(answer["at"], known)
             except BadLine as error:
                 problem(name, f"at: {error}")
+                continue
+        elif not item["placed"]:
+            problem(name, f"`{item['path']}` is no changed line; add `at` with the changed lines that cause the failure, as `path:start-end`")
+            continue
         row = known.get(place["path"], {})
         anchor: dict[str, Any] = {"type": "file", "path": place["path"]}
         if place["start"] is not None:

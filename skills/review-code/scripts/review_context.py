@@ -136,8 +136,7 @@ searcher working alone cannot get earlier. `--record B` then prints what
 `--candidates` prints: both lists, the rules for tightening them and the wording
 to check. `--reader` marks one of two parallel readers: it lifts that order, and
 its recording ends with a short reply. Wording never removes a candidate. A line
-without four fields or a changed location is named, the others are kept, and the
-exit is 1.
+without four fields is named, the others are kept, and the exit is 1.
 
 The --worktree flag snapshots tracked and non-ignored untracked files using a
 temporary index seeded from HEAD; working files win over staged versions.
@@ -172,6 +171,7 @@ import sys
 import tempfile
 from typing import Any, Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's directory out
 import candidates
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
@@ -1222,6 +1222,9 @@ def build_context(
         "commit_messages": build_commit_messages(merge_base, source_head or head, cwd),
     }
     repo = infer_repository(cwd)
+    if repo is None and base_sha is not None:  # a local target without a remote is named by its path
+        root = run_git(["rev-parse", "--show-toplevel"], cwd).rstrip("\n")
+        repo = root if root.isprintable() and "\ufffd" not in root else None
     if repo is not None:
         context["repository"] = repo
     if base_sha is not None:
