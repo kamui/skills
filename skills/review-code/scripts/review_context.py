@@ -29,6 +29,9 @@ Usage:
     python3 scripts/review_context.py --from FILE --next [--section diff|delta-diff] [--json]
     python3 scripts/review_context.py --from FILE [--section diff|delta-diff] \
         --path P [--path P ...] [--chunk K]
+    python3 scripts/review_context.py --from FILE [--section diff|delta-diff] --brief A|B [--reader]
+    python3 scripts/review_context.py --from FILE [--section diff|delta-diff] --record A|B [--reader] < LIST
+    python3 scripts/review_context.py --from FILE --candidates
 
 Run it from inside the clone under review. Default output is Markdown with one
 fenced block per section, in this order: `## manifest`, `## diff`, `## ranges`,
@@ -124,6 +127,18 @@ batch. A chunk too large to fit with its label needs an explicit --chunk read.
 Reads that mark chunks hold a lock on FILE, so --next calls issued together each
 print a different batch.
 
+The search keeps its candidates in the store, as candidates.py describes.
+`--brief A` prints the first search brief and the command that records its list,
+and a build with --store can add it after the diff, inside the same bound.
+`--record A` appends the lines on stdin to list A. Once every line is usable the
+reply names the changed places without a candidate and prints brief B, which a
+searcher working alone cannot get earlier. `--record B` then prints what
+`--candidates` prints: both lists, the rules for tightening them and the wording
+to check. `--reader` marks one of two parallel readers: it lifts that order, and
+its recording ends with a short reply. Wording never removes a candidate. A line
+without four fields or a changed location is named, the others are kept, and the
+exit is 1.
+
 The --worktree flag snapshots tracked and non-ignored untracked files using a
 temporary index seeded from HEAD; working files win over staged versions.
 It builds the usual context (merge-base defaults to the source HEAD) and adds
@@ -136,6 +151,8 @@ metadata and manifest with --store outside the working tree before reviewing.
 
 Exit codes:
     0  the context was written to stdout
+    1  --record could not use some lines, or a list is recorded or read out of
+       order; each reason is on stdout
     2  a git command failed, or the arguments are unusable (an unknown --path,
        an out-of-range --chunk, an unreadable store); the failing command or
        argument is named on stderr
@@ -153,7 +170,9 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
+from typing import Any, Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
+
+import candidates
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
@@ -269,11 +288,15 @@ class ReviewContext(DiffData, TargetFields):
     history: list[HistoryEntry]
 
 
-class Store(TypedDict):
+class DeliveryStore(TypedDict):
     format: str
     chunk_bytes: int
     context: ReviewContext
     chunks: list[Chunk]
+
+
+class Store(DeliveryStore, total=False):
+    candidates: dict[str, Any]
 
 
 class ViewSection(TypedDict):
@@ -293,6 +316,10 @@ class GitError(Exception):
 
 class InputError(Exception):
     """An argument or store the script cannot use; reported on stderr, exit 2."""
+
+
+class OutOfOrder(Exception):
+    """A search step whose earlier step is missing; reported on stdout, exit 1."""
 
 
 def start_git(
@@ -1668,19 +1695,20 @@ def times(store: Store, section: DiffSection) -> str:
     return f" {calls} times in one message" if calls > 1 else ""
 
 
-def bounded_output(store: Store, as_json: bool, render: Callable[[int], list[ViewSection]]) -> str:
+def bounded_output(store: Store, as_json: bool, render: Callable[[int], list[ViewSection]], tail: str = "") -> str:
     """Render a call whose output, labels and escaping included, stays inside the bound.
 
     `render` prints diff text into the bound less the bytes it is given and marks
     it consumed. Output past the bound may reach the reviewer as a preview, so each
     try starts from the saved delivery state and the last one withholds every diff.
+    `tail` follows the view and counts against the bound.
     """
     before = [chunk["consumed"] for chunk in store["chunks"]]
-    reserve, output = 0, ""
+    reserve, output = len(tail.encode("utf-8")), ""
     for attempt in range(6):
         for chunk, consumed in zip(store["chunks"], before):
             chunk["consumed"] = consumed
-        output = render_view(render(reserve if attempt < 5 else store["chunk_bytes"]), as_json)
+        output = render_view(render(reserve if attempt < 5 else store["chunk_bytes"]), as_json) + tail
         over = len(output.encode("utf-8")) - store["chunk_bytes"]
         if over <= 0 or before == [chunk["consumed"] for chunk in store["chunks"]]:
             break
@@ -1729,6 +1757,50 @@ def store_view(
     long_file = chunk_index is not None and section_chunks[0]["count"] > 60
     sections.append(chunks_section(chunks, (section,), paths, long_file))
     return sections
+
+
+# --- Search steps ------------------------------------------------------------
+
+
+def step_command(path: str, section: DiffSection, letter: str, reader: bool) -> str:
+    """The command that records list `letter`, ready to paste."""
+    return " ".join(["python3", shlex.quote(os.path.abspath(__file__)), "--from", shlex.quote(os.path.abspath(path)),
+                     *(["--section", section] if section != "diff" else []), "--record", letter, *(["--reader"] if reader else [])])
+
+
+def search_step(store: Store, path: str, section: DiffSection, reader: bool, brief: Optional[str], record: Optional[str]) -> tuple[str, int]:
+    """Print a brief, append to a list or print both lists; return the reply and the exit code."""
+    context = store["context"]
+    if section not in context_sections(context):
+        raise InputError(f"store {path} has no {section} section (built without --prior-head)")
+    revisions, letter = revisions_of(context, section), record or brief
+    if letter == "B" and not reader and "A" in candidates.missing_lists(store):
+        raise OutOfOrder("record list A first; its reply prints brief B")
+    if brief:
+        return candidates.brief(brief, step_command(path, section, brief, reader), revisions, reader), 0
+    again = step_command(path, section, "B", False)
+    if record:
+        unread = sum(chunk["section"] == section and not chunk["consumed"] for chunk in store["chunks"])
+        if unread and not reader:
+            raise OutOfOrder(f"{unread} chunk(s) of {section} are not printed yet; read them with --next and finish the search before you record")
+        before = candidates.missing_lists(store)
+        added, problems = candidates.add(store, record, sys.stdin.read())
+        note = f"Recorded {candidates.span(added)}."
+        if problems:
+            return "\n".join([note, "Not recorded:", *(f"- {problem}" for problem in problems),
+                              "Send only the corrected lines with the same command."]) + "\n", 1
+        if reader:
+            count = len(candidates.lists_of(store)[record]["items"])
+            return f"{note} Reply with `{record}: {count} recorded` and nothing else.\n", 0
+        if not before:
+            return f"{note} Answer every candidate when you finalize.\n", 0
+        if "B" in candidates.missing_lists(store):
+            return candidates.second_search(store, split_blocks(section_text(context, section)), again, revisions), 0
+    missing = candidates.missing_lists(store)
+    if missing:
+        raise OutOfOrder("\n".join(f"list {name} is not recorded; follow that brief yourself: run this script with "
+                                   f"--from {shlex.quote(os.path.abspath(path))} --brief {name}" for name in missing[:1]))
+    return candidates.tighten(store, again), 0
 
 
 # --- Command line ------------------------------------------------------------
@@ -1798,10 +1870,23 @@ def main() -> int:
     parser.add_argument(
         "--json", action="store_true", help="emit one JSON object instead of Markdown"
     )
+    parser.add_argument("--brief", choices=candidates.LETTERS, help="print a search brief; a --store build can add A")
+    parser.add_argument("--record", choices=candidates.LETTERS, help="with --from: append the candidate lines on stdin to a list")
+    parser.add_argument("--candidates", action="store_true", help="with --from: print both lists and what to check in them")
+    parser.add_argument("--reader", action="store_true", help="with --brief or --record: the caller is one of two parallel readers")
     arguments = parser.parse_args()
 
     if arguments.next and (not arguments.store_from or arguments.path or arguments.chunk is not None):
         parser.error("--next requires --from and cannot select --path or --chunk")
+    steps = [bool(arguments.brief), bool(arguments.record), arguments.candidates]
+    if any(steps) and (sum(steps) > 1 or arguments.next or arguments.path or arguments.json):
+        parser.error("--brief, --record and --candidates each stand alone")
+    if any(steps) and not arguments.store_from and not (arguments.brief == "A" and arguments.store):
+        parser.error("--brief, --record and --candidates require --from; only --brief A also joins a --store build")
+    if arguments.brief and arguments.prior_head:
+        parser.error("with --prior-head, choose the scope first, then run --from with --brief A, adding --section delta-diff for a delta")
+    if arguments.reader and not (arguments.store_from and (arguments.brief or arguments.record)):
+        parser.error("--reader requires --from with --brief or --record")
     if arguments.chunk_bytes is not None and arguments.chunk_bytes < 1:
         parser.error("--chunk-bytes must be at least 1")
     if arguments.worktree and (arguments.head or arguments.store_from):
@@ -1840,6 +1925,12 @@ def main() -> int:
         if arguments.store_from:
             lock = lock_store(arguments.store_from)
             saved = load_store(arguments.store_from)
+            if any(steps):
+                reply, status = search_step(saved, arguments.store_from, arguments.section, arguments.reader, arguments.brief, arguments.record)
+                if arguments.record:
+                    write_store(arguments.store_from, saved)
+                sys.stdout.write(reply)
+                return status
             if arguments.next:
                 output, delivered = next_batch(saved, arguments.section, arguments.json)
                 sys.stdout.write(output)
@@ -1904,8 +1995,11 @@ def main() -> int:
         if store is None:
             sys.stdout.write(render_view(live_view(context, arguments.path, None, None, arguments.json), arguments.json))
             return 0
+        brief = ""
+        if arguments.brief:
+            brief = "\n" + search_step(store, arguments.store, "diff", False, "A", None)[0]
         sys.stdout.write(bounded_output(store, arguments.json, lambda reserve: live_view(
-            context, arguments.path, store, arguments.store, arguments.json, reserve)))
+            context, arguments.path, store, arguments.store, arguments.json, reserve), brief))
         sys.stdout.flush()
         write_store(arguments.store, store)
     except GitError as error:
@@ -1914,6 +2008,9 @@ def main() -> int:
     except InputError as error:
         print(f"review_context: {error}", file=sys.stderr)
         return 2
+    except OutOfOrder as error:
+        print(error)
+        return 1
     return 0
 
 

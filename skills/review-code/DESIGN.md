@@ -1,6 +1,6 @@
 # Review-code design
 
-One reviewer checks whether a change meets its requirements and is safe to merge. The reviewer decides what the evidence proves. Two subagents read the change independently and only suggest candidates. Three scripts collect the inputs, pin the code and validate the review record. [`review-code-publish`](../review-code-publish/SKILL.md) owns authorization and all writes to the forge.
+One reviewer checks whether a change meets its requirements and is safe to merge. The reviewer decides what the evidence proves. On some models two subagents do the searching. Scripts collect the inputs, pin the code and validate the review record. [`review-code-publish`](../review-code-publish/SKILL.md) owns authorization and all writes to the forge.
 
 ## Rule ownership
 
@@ -8,8 +8,9 @@ One reviewer checks whether a change meets its requirements and is safe to merge
 
 | What changes | Where to change it |
 | --- | --- |
-| How the reviewer searches for defects, proves them, ranks them and chooses a verdict | [SKILL.md](SKILL.md) |
-| What the second readers look for and return | [Second readers](references/second-readers.md) |
+| Who searches, what to admit, how to rank it and which verdict applies | [SKILL.md](SKILL.md) |
+| What each search looks for, how a candidate is written and how it is tightened | [Search briefs](references/search-briefs.md). `review_context.py` prints them. |
+| How recorded lines and answers become findings and questions | [candidates.py](scripts/candidates.py) |
 | Branch selection, working-tree snapshots and diff delivery | [Local targets](references/local.md) and [review_context.py](scripts/review_context.py) |
 | Pull request inputs, pagination and issue collection | [Pull requests](references/pull-request.md) and [forge_packet.py](scripts/forge_packet.py) |
 | Requirements, versioned contracts, compatibility, tests and supplied checks | [Review evidence](references/review-evidence.md). [`implement-publish`](../implement-publish/SKILL.md) also uses its rules for supplied checks. |
@@ -33,11 +34,19 @@ For a pull request, `forge_packet.py fetch` queries the base repository and save
 
 ## Review and verification
 
-The reviewer checks every changed hunk, even after finding a blocker, and searches every file before reproducing anything. After that search and before custom probes, two subagents with fresh contexts read the same change under briefs that favor breadth. Separate reviews of one change miss different problems, even when they open the same code. Reader A starts from the changed lines. Reader B starts from the people who extend, configure, share, document or call the code.
+Every review searches the change twice, under two briefs that favor breadth. Brief A starts from the changed lines. Brief B starts from the people who extend, configure, share, document or call the code. Separate searches miss different problems, even when they open the same code.
 
-The request leaves out the reviewer's candidates so that each search stays independent, and neither reader sees the other's leads. The readers run nothing and their replies carry no authority. The reviewer traces each line and reports only what the trace proves. A lead is often right about the fault and wrong about a second path, so the reviewer opens each path before naming it. A client without a subagent tool, or a failed one, costs the review only the extra candidates. The reviewer starts each reader once and never retries it.
+The model decides who searches. Claude Opus and Claude Fable gain from a second search in the same context, so the reviewer does both. Other models gain little from looking again but do gain from fresh contexts, so the reviewer starts two readers in parallel and does not search. If a reader cannot start or fails, the reviewer follows the missing brief.
 
-Proven leads used to disappear when the reviewer folded them into a broader finding whose text named other cases. The composition therefore answers each numbered lead in `leads`. The finalizer rejects a missing answer. A lead that matches a prior item names it in `prior`, and a new case of that item needs its own finding, because the finalizer publishes cases only through findings written in the composition. When several leads share a finding, it rejects more than one missing `case` and publishes each case after the impact. The reviewer may omit a case only if the finding's trigger and impact already describe that lead. A lead can also match another lead, become a question, or be recorded as refuted or unproven. These answers stay in `composition.json`.
+On the first route `review_context.py` controls the order. It prints brief B only in reply to an accepted list A, together with the changed places that have no candidate. A lone reviewer who asks for brief B or records list B early is refused. A list waits until the diff has been delivered. The script cannot tell a reader from the reviewer, so `--reader` rests on the request the reviewer sends. Readers run nothing and see neither the conversation nor each other's list.
+
+### Candidates are written once
+
+A searcher records each failure in the words the author will read: location, trigger, faulty step with its result, and fix. The store holds the lists. The script numbers the lines, resolves each location to a changed file and keeps usable lines when others need correction. A private fifth field takes the searcher's doubt.
+
+The tightening step follows once both lists are in. The script prints every candidate, the rules and the candidates whose wording each rule covers. Most refuted claims were wrong details inside true findings, so the reviewer opens the evidence, keeps the finding and deletes what was not shown. Flagged wording is only a prompt to look. No script removes, rewords or refuses a candidate for its wording, because most flagged findings are true.
+
+The reviewer then answers every candidate in `decisions`. The finalizer builds findings and questions from the recorded text and any replacement in the answer. It takes the title from the first sentence of the fix and derives a stable id from the file and title. It adds no claim of its own. A missing answer stops the review, and all problems arrive in one reply. Each candidate has one trigger and one result, so `same_as` applies only when both match. This keeps a proven case from vanishing into a broader finding.
 
 ### What belongs in a finding
 
@@ -45,9 +54,9 @@ A finding connects the expected behavior, trigger and faulty step to the first o
 
 > When a user clears their display name, the serializer drops the empty string. The server treats the missing field as unchanged, so the old name reappears after a refresh.
 
-The reviewer verifies every factual detail, including examples and claims about prior behavior. Refuted claims have usually extended a true finding to a caller, input or outcome nobody traced, so each one needs its own trace. Cases belong together only when they share both a cause and a fix. The reviewer gives the result for each case and states shared results once.
+The reviewer verifies every factual detail, including examples and claims about prior behavior. Refuted claims have usually extended a true finding to a caller, input or outcome nobody traced, so each one needs its own trace and its own candidate.
 
-A complete trace through inspected code can prove any finding. The reviewer compares revisions through the diff or `git show`. When traces leave competing explanations, one script at the reviewed head settles them together after the search. If platform support is uncertain, the trigger states when the proven failure occurs. The reviewer records an unresolved claim as a question or unfinished work and discards refuted claims.
+A complete trace through inspected code can prove any finding. The reviewer compares revisions through the diff or `git show`. When traces leave competing explanations, one script at the reviewed head settles them together after both searches. Behavior of a platform or library whose source is unavailable supports a finding only if repository or dependency source shows the failure. Otherwise it becomes a question. The reviewer records an unresolved claim as a question or unfinished work and discards refuted claims.
 
 ### What blocks approval
 
@@ -59,7 +68,7 @@ A change can satisfy a versioned contract and still break a released caller. The
 
 ### Who checks the proof
 
-For each `must-fix`, security or compatibility finding, the finalizer requires a matching `demonstrated` candidate task with evidence. Inline `proof` creates that task. The reviewer judges whether the evidence proves the claim.
+For each `must-fix`, security or compatibility finding, the finalizer requires a matching `demonstrated` candidate task with evidence. The reviewer supplies the lines that show the failure in `seen` and a short `trace`, which become that evidence. The finalizer reports missing evidence and never writes its own. The reviewer judges whether the evidence proves the claim.
 
 The reviewer challenges each assumption behind a safety claim, including any new qualification. A supported assumption gets a `holds` task. A broken one becomes a finding. An unresolved one becomes a question or unfinished work.
 
@@ -69,7 +78,7 @@ The skill asks reviewers to examine failover. The renderer accepts only the area
 
 The reviewer cites a matching pass at the reviewed head and skips the repeat. That pass covers only the inputs, environment and behavior it exercised. For a failed job, the reviewer reads the log and reruns only the failing test when permitted. The forge enforces pending merge checks. Earlier results keep their original revisions.
 
-If the environment refuses a command, the reviewer records the command and refusal as `unavailable` and continues without retrying. If the finalizer rejects the input, the reviewer corrects `composition.json`, preserves verified findings and reruns without `--stdin`.
+If the environment refuses a command, the reviewer records the command and refusal as `unavailable` and continues without retrying. If the finalizer rejects the input, the reviewer corrects `decisions.json`, preserves verified findings and reruns without `--stdin`.
 
 The finalizer lists each `unreviewed` path from `record.files` under **Coverage gaps**, in file order, with its optional one-line `reason`. If the input repeats the paths in `summary.coverage_gaps`, they must match exactly, in any order.
 
@@ -90,7 +99,7 @@ Advance `WORKFLOW` in [render_review.py](scripts/render_review.py) when a change
 
 ### What makes a record usable
 
-Each private directory has one writer. The finalizer saves `--stdin` input as `composition.json`. It derives identity, supplied inputs, paths and lineage from saved sources and rejects contradictions. It stages `payload.json`, the advisory `batch.json`, `record.json` and `report.md`. It moves the report into place last to mark success. An export copies the composition and four outputs.
+Each private directory has one writer. The finalizer saves `--stdin` input as `decisions.json` and builds `composition.json` from it and the recorded candidates. It refuses a hand-written composition when the store holds candidates. It derives identity, supplied inputs, paths and lineage from saved sources and rejects contradictions. It stages `payload.json`, the advisory `batch.json`, `record.json` and `report.md`. It moves the report into place last to mark success. An export copies the composition and four outputs.
 
 The summary keeps open items, unfinished checks and coverage gaps visible. Routine details and settled assumptions appear under **Review details**. A session presents the review and report path. A one-shot caller receives status lines, paths and unresolved questions.
 
@@ -102,7 +111,7 @@ The summary keeps open items, unfinished checks and coverage gaps visible. Routi
 
 A local follow-up uses the latest accepted `review-code-record/1` for the same repository and base. It writes a complete record in a new directory. The finalizer checks one predecessor and extends its lineage. The caller tracks the accepted chain to detect skipped reviews. Rewriting an earlier record can invalidate that chain.
 
-The reviewer classifies every prior finding and question. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
+The reviewer classifies every prior finding and question. Open items keep their identifiers, which the reviewer names in the answer. A generated id never reuses a prior one. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
 
 Unfinished work survives until a task or a check at the reviewed head accounts for the same identifier. The local validator accepts `accepted`, `reviewer-executed`, `pending` and `failed` for this purpose. A pending job can settle the obligation to check its status without proving that the code passed. Neither `historical` nor `unavailable` closes the item.
 

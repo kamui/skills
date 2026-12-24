@@ -7,8 +7,16 @@ Usage:
     python3 scripts/render_review.py --emit-batch [--event COMMENT|REQUEST_CHANGES|APPROVE] [PAYLOAD] < payload.json
     python3 scripts/render_review.py --example [pull-request|range|worktree]
 
-Finalization reads PRIVATE_DIR/composition.json: the judgments and prose the
-reviewer authored (`--example` prints one, with each vocabulary) with the private
+The reviewer pipes its answers through --stdin, which saves them as
+PRIVATE_DIR/decisions.json (`--example` prints one, with each vocabulary). Its
+`decisions` answer every candidate in the store's two lists, as candidates.py
+describes. The finalizer builds `findings` and `questions` from the recorded text,
+writes the result as PRIVATE_DIR/composition.json and reports the problems of every
+stage at once, each under the candidate it concerns. A repair edits decisions.json
+and reruns without --stdin. A directory without decisions.json finalizes the
+composition it holds, unless the store holds candidates that nobody answered.
+
+A composition is the judgments and prose the reviewer authored with the private
 `record` accounting: `repository`, `requirements`, `files`, `check_evidence`
 and `verification` (`tasks`, `outstanding`, and optionally
 `carried_premises`), each written, empty lists included. Nothing judged is
@@ -73,13 +81,6 @@ a `carried_premises` entry (`id`, `area`, `premise`, and the earlier `head`
 that settled it), which only a delta review records and no task here may
 share. The summary lists both under `Settled premises` for the next round.
 
-`leads` answers a second reader line by line: `received` is how many lines came
-back and `answers` maps each lead (`A1`, `A2`) to one of `finding`, `question`,
-`prior`, `same_as`, `refuted` or `unproven`. When one finding settles several
-leads, at most one may omit its `case`, and only if `trigger` and `impact`
-already describe it. The finalizer appends each `case` to that finding's
-impact. The answers stay in composition.json.
-
 Each prior item may add `reply` (drafted reply prose, or null), `thread_id`
 and `comment_id`: both null for an item without a forge thread, otherwise the
 thread's node id and its first comment's numeric id in the read-only
@@ -98,7 +99,8 @@ accounting) and validates the payload it composed. A `must-fix`, security or
 compatibility finding needs a candidate task ruled `demonstrated`, with the
 reviewer's proof as its `evidence`. It decides no judgment.
 
-Stages, in order: `prior-record`, `derive`, `accounting`, `compose`, then
+Stages, in order: `prior-record`, `derive`, `accounting`, `compose` (reported
+together as `decisions` for that input), then
 `record.json`, `payload.json`, `batch.json` and `report.md`, each staged as
 `<artifact>.part` and promoted only after every stage passed, the report last:
 it is the success marker. The record carries the run, status, summary and
@@ -142,12 +144,13 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Literal, Optional, TypedDict
 
+import candidates as cd
 import forge_packet as fp
 import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-43"
+WORKFLOW = "v5b-44"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -2201,42 +2204,34 @@ def allowed_values() -> str:
     return "Allowed values:\n" + "\n".join(f"- {name}: {', '.join(values)}" for name, values in rows.items())
 
 
-def example_composition(target: str = "pull-request") -> dict[str, Any]:
+def example_decisions(target: str = "pull-request") -> dict[str, Any]:
     """What the reviewer writes for ``target``; the finalizer fills the rest, and ``--example`` prints it.
 
     The finalizer fills run identity from the store and packet, ``supplied_inputs`` from ``specs``, the record's own
-    paths, and the lineage, so the example omits them. Every judgment field is shown, with a pull request's prior item
-    carrying its drafted thread reply.
+    paths, the lineage, and each item's text and anchor from the recorded candidate, so the example omits them. Every
+    judgment field is shown, with a pull request's prior item carrying its drafted thread reply.
     """
-    finding = {
-        "id": "payments/retry-idempotency", "title": "Preserve the idempotency key across retries",
-        "priority": "P1", "action": "must-fix", "kind": "requirement",
-        "trigger": "The server commits a charge but its response times out and the client retries.",
-        "impact": "The retry uses a new idempotency key and can submit a second charge.",
-        "change": "In `src/retry-policy.ts`, reuse one idempotency key across every attempt for the same logical charge.",
-        "source": "Issue #123, acceptance criterion 2.",
-        "anchor": {"type": "line", "path": "src/payments.ts", "start_line": 42, "end_line": 42, "side": "RIGHT"},
-        "fix": {"path": "src/retry-policy.ts", "start_line": 18},
-    }
-    composition: dict[str, Any] = {
+    answers: dict[str, Any] = {
         "run": {"specs": []},
         "summary": {"status": "Changes Requested",
                     "intent": "Add retries for charge submission without changing payment semantics.",
                     "issue_fit": "Partial — retry availability is implemented, but acceptance criterion 2's idempotency guarantee remains open.",
                     "coverage": "Full diff and payment callers reviewed; focused retry-policy test passed.",
                     "check_details": ["Reviewer ran the focused retry-policy test at the reviewed head: pass."]},
-        "findings": [finding],
-        "questions": [{"id": "queue/retry-order", "title": "Must retries preserve request order?",
-                       "evidence": "The new queue retries at the tail, while existing callers consume it as FIFO. The issue, tests, and history do not establish whether reordering is allowed.",
-                       "why_it_matters": "The answer determines whether this is a merge-blocking regression.",
-                       "answer": "Confirm whether retry order is part of the contract; the maintainer answer settles whether the candidate should re-open as a finding.",
-                       "anchor": {"type": "file", "path": "src/queue.ts", "side": "RIGHT"}}],
+        "decisions": {
+            "A1": {"keep": "P1 must-fix requirement", "seen": ["src/payments.ts:42", "src/retry-policy.ts:18"],
+                   "trace": "`submitCharge()` creates a key inside the retry loop, so a timed-out charge is sent again under a new key.",
+                   "source": "Issue #123, acceptance criterion 2.", "fix_at": "src/retry-policy.ts:18"},
+            "A2": {"question": "Must retries preserve request order?",
+                   "evidence": "The new queue retries at the tail, while existing callers consume it as FIFO.",
+                   "settled_by": "The maintainer confirms whether retry order is part of the contract."},
+            "A3": {"keep": "P3 consider maintainability", "result": "Shorter text that states only what the code shows."},
+            "B1": {"same_as": "A1"}, "B2": {"prior": "queue/drop-on-full"}, "B3": {"drop": "src/queue.ts:9 returns before this line"}},
     }
-    composition["leads"] = {"received": 0, "answers": {}}
-    composition["prior_items"] = [{"id": "queue/drop-on-full", "classification": "fixed", "action": "must-fix",
-                                   "note": "The queue now blocks when full.", "reply": "Fixed: a full queue now blocks instead of dropping the charge.",
-                                   "thread_id": "PRRT_kwDOABCD12", "comment_id": 1001}]
-    composition["record"] = {
+    answers["prior_items"] = [{"id": "queue/drop-on-full", "classification": "fixed", "action": "must-fix",
+                               "note": "The queue now blocks when full.", "reply": "Fixed: a full queue now blocks instead of dropping the charge.",
+                               "thread_id": "PRRT_kwDOABCD12", "comment_id": 1001}]
+    answers["record"] = {
         "repository": "acme/payments",
         "requirements": [{"source": "issue-123/acceptance-criterion-2", "class": "acceptance", "disposition": "partial",
                           "evidence": "src/payments.ts:42 creates a key per attempt"}],
@@ -2244,20 +2239,17 @@ def example_composition(target: str = "pull-request") -> dict[str, Any]:
                   {"path": "src/queue.ts", "state": "reviewed"}, {"path": "docs/notes.md", "state": "ignored", "reason": "generated changelog"}],
         "check_evidence": [{"ran_at_head": "pnpm test payments", "result": "exit 0, all retry-policy tests passed"}],
         "verification": {
-            "tasks": [{"id": "payments/retry-idempotency", "type": "candidate", "trigger": "must-fix", "ruling": "demonstrated",
-                       "evidence": "`node probe.js` at the head sent two charges with keys `k1` and `k2`; the base sent `k1` twice."},
-                      {"id": "premise-1", "type": "safety-premise", "area": "data-integrity",
+            "tasks": [{"id": "premise-1", "type": "safety-premise", "area": "data-integrity",
                        "premise": "The charge lookup always succeeds before `submitCharge()` records the charge.",
                        "evidence": "src/charges.ts:31", "ruling": "holds"}],
             "outstanding": []},
     }
     if target in LOCAL:
-        composition["run"].update(target_kind=target, **({"target": "main...HEAD"} if target == "range" else {}), base_ref="main",
-                                  base_sha="b2c3d4e5f60718293a4b5c6d7e8f90123456789a", issues=["acme/payments#123"],
-                                  change_description="Add charge retries\n")
-        composition["prior_items"] = []
-    return composition
-
+        answers["run"].update(target_kind=target, **({"target": "main...HEAD"} if target == "range" else {}), base_ref="main",
+                              base_sha="b2c3d4e5f60718293a4b5c6d7e8f90123456789a", issues=["acme/payments#123"],
+                              change_description="Add charge retries\n")
+        answers["prior_items"] = []
+    return answers
 
 
 # --- finalize -------------------------------------------------------------------------------------------------------
@@ -2267,6 +2259,7 @@ def example_composition(target: str = "pull-request") -> dict[str, Any]:
 SKILL_ROOT = Path(os.path.abspath(__file__)).parent.parent
 REPORT = "report.md"
 OUTPUTS = ("record.json", "payload.json", "batch.json")
+DECISIONS = "decisions.json"  # what the reviewer pipes in; composition.json is built from it
 # Leftovers of the retired profiles, removed with the other stale output so none reads as this run's.
 RETIRED_OUTPUTS = ("fragments.md",)
 RECORD_SECTIONS = ("repository", "paths", "requirements", "files", "check_evidence", "verification")
@@ -2498,71 +2491,6 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, prio
             existing_ids.add(fid)
 
 
-LEAD_ANSWERS = ("finding", "question", "prior", "same_as", "refuted", "unproven")
-LEAD_ID = re.compile(r"([AB])([1-9]|1[0-5])")  # two readers, at most 15 lines each
-
-
-def item_ids(rows: Any) -> set[str]:
-    return {row["id"] for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)} if isinstance(rows, list) else set()
-
-
-def settle_leads(report: Report, composition: dict[str, Any]) -> None:
-    """Require one answer per second-reader lead, then publish the cases a finding would otherwise absorb."""
-    if "leads" not in composition:
-        return
-    leads = composition.pop("leads")
-    answers = leads.get("answers") if isinstance(leads, dict) else None
-    received = leads.get("received") if isinstance(leads, dict) else None
-    if not isinstance(answers, dict) or type(received) is not int or received < 0:
-        report.add("leads", "schema", "`leads` needs `received` (how many lines came back) and `answers` (one entry per lead)")
-        return
-    numbers: dict[str, set[int]] = {}
-    for lead in answers:
-        match = LEAD_ID.fullmatch(lead)
-        if match is None:
-            report.add(f"leads.answers.{lead}", "schema", "a lead id is the reader's letter and line number, `A1` to `A15` or `B1` to `B15`")
-        else:
-            numbers.setdefault(match[1], set()).add(int(match[2]))
-    missing = [f"{letter}{n}" for letter, seen in sorted(numbers.items()) for n in range(1, max(seen)) if n not in seen]
-    if missing or len(answers) != received:
-        report.add("leads.answers", "lead-accounting", f"{received} leads received, {len(answers)} answered"
-                   + (f"; no answer for {', '.join(missing)}" if missing else ""))
-    findings = composition.get("findings")
-    # A case is published in its finding, so only a finding written in this composition can take one.
-    known = {"finding": item_ids(findings), "question": item_ids(composition.get("questions")), "prior": item_ids(composition.get("prior_items"))}
-    shared: dict[str, list[str]] = {}
-    cases: dict[str, list[str]] = {}
-    for lead, answer in answers.items():
-        where = f"leads.answers.{lead}"
-        kinds = [key for key in LEAD_ANSWERS if key in answer] if isinstance(answer, dict) else []
-        if len(kinds) != 1 or set(answer) - {kinds[0], "case"} or ("case" in answer and kinds != ["finding"]):
-            report.add(where, "schema", f"give exactly one of {list(LEAD_ANSWERS)}; only `finding` may add a `case`")
-            continue
-        kind, value = kinds[0], answer[kinds[0]]
-        if any(not isinstance(text, str) or not text.strip() for text in answer.values()):
-            report.add(where, "schema", "each value must be a non-empty string")
-        elif kind in known and value not in known[kind]:
-            report.add(where, "lead-accounting", f"`{value}` is no {'prior item' if kind == 'prior' else kind} in this composition")
-        elif kind == "same_as":
-            other = answers.get(value)
-            if value == lead or not isinstance(other, dict) or "same_as" in other:
-                report.add(where, "lead-accounting", f"`same_as` must name another lead with its own answer, not `{value}`")
-        elif kind == "finding":
-            if "case" in answer:
-                cases.setdefault(value, []).append(answer["case"].strip())
-            else:
-                shared.setdefault(value, []).append(lead)
-    for identity, group in shared.items():
-        if len(group) > 1:
-            report.add("leads.answers", "lead-accounting",
-                       f"`{identity}` settles {', '.join(group)}; omit `case` for at most one lead, "
-                       "and only if `trigger` and `impact` already describe it. Put every other distinct lead's "
-                       "trigger and result only in its `case`. Use `same_as` for the same failure.")
-    for finding in findings if isinstance(findings, list) else []:
-        if isinstance(finding, dict) and isinstance(finding.get("id"), str) and isinstance(finding.get("impact"), str) and finding["impact"].strip():
-            finding["impact"] = "\n".join([finding["impact"], *cases.get(finding["id"], [])])
-
-
 def derive(args: argparse.Namespace, private: Path, composition: Any, packet: Any, store: Any,
            prior: PriorState | None) -> tuple[Any, list[str]]:
     """The composition with omitted mechanical fields filled from the inputs that own them, and every conflict."""
@@ -2572,7 +2500,6 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
     composition = copy.deepcopy(composition)
     if isinstance(composition.get("run"), dict):
         derive_run(report, composition["run"], packet, store)
-    settle_leads(report, composition)
     expand_compact(report, composition, store, prior)
     record = composition.get("record")
     if not isinstance(record, dict):
@@ -2798,6 +2725,32 @@ def remove(path: Path) -> None:
         pass
 
 
+def build_composition(answers: Any, store: dict[str, Any]) -> tuple[Any, cd.Built]:
+    """The composition the reviewer's answers and the recorded candidates make, with every problem in the answers."""
+    if not isinstance(answers, dict):
+        built = cd.Built()
+        built.problems.append("input: expected one JSON object with `decisions`")
+        return answers, built
+    built = cd.build(answers.get("decisions"), store, answers.get("prior_items"))
+    for key in ("findings", "questions"):
+        if answers.get(key):
+            built.problems.append(f"{key}: these come from the recorded candidates; record a new failure with "
+                                  "`review_context.py --from <store> --record B` and answer it in `decisions`")
+    return {**{key: value for key, value in answers.items() if key != "decisions"}, **built.items}, built
+
+
+def own_words(built: cd.Built, violations: list[str]) -> list[str]:
+    """Name each violation by its candidate, without what only repeats a problem the answers already have."""
+    lines = []
+    for line in violations:
+        if built.problems and ": status-consistency: " in line or any(f"`{identity}`" in line for identity in built.reported):
+            continue
+        for key, names in built.origin.items():
+            line = re.sub(rf"^{key}\[(\d+)\]", lambda match: f"decisions.{names[int(match[1])]}", line)
+        lines.append(line)
+    return lines
+
+
 def finalize(args: argparse.Namespace, private: Path) -> int:
     if args.prior_record is not None:
         prior_path = Path(os.path.abspath(args.prior_record))
@@ -2808,9 +2761,9 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
     if args.stdin:
         try:
             private.mkdir(parents=True, exist_ok=True)
-            (private / "composition.json").write_text(sys.stdin.read(), encoding="utf-8")
+            (private / DECISIONS).write_text(sys.stdin.read(), encoding="utf-8")
         except OSError as error:
-            print(f"render_review: cannot write composition from stdin: {error}", file=sys.stderr)
+            print(f"render_review: cannot write {DECISIONS} from stdin: {error}", file=sys.stderr)
             return 2
     try:
         for name in (REPORT, *OUTPUTS, *RETIRED_OUTPUTS):  # the report first: it is the success marker
@@ -2820,7 +2773,8 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
         print(f"render_review: cannot remove stale output: {error}", file=sys.stderr)
         return 2
 
-    composition = read_json(private / "composition.json", "composition")
+    answered = (private / DECISIONS).exists()
+    composition = read_json(private / (DECISIONS if answered else "composition.json"), "decisions" if answered else "composition")
     packet = read_json(Path(args.packet), "packet") if args.packet else None
     store = read_json(Path(args.store), "store")
     if not isinstance(store, dict):
@@ -2830,15 +2784,30 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
         prior, problems = load_prior(os.path.abspath(args.prior_record))
         if problems:
             raise fail("prior-record", 1, "".join(line + "\n" for line in problems))
+    built = None
+    if answered:
+        composition, built = build_composition(composition, store)
+        try:
+            (private / "composition.json").write_text(json.dumps(composition, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        except OSError as error:
+            print(f"render_review: cannot write composition.json: {error}", file=sys.stderr)
+            return 2
+    elif cd.lists_of(store):
+        raise fail("decisions", 1, f"decisions: the store holds recorded candidates; answer them in {DECISIONS} through --stdin\n")
+    problems: list[str] = list(built.problems) if built else []
+
+    def settle_stage(stage: str, violations: list[str]) -> None:
+        if built is None and violations:
+            raise fail(stage, 1, "".join(line + "\n" for line in violations))
+        problems.extend(own_words(built, violations) if built else [])
+
     composition, violations = derive(args, private, composition, packet, store, prior)
-    if violations:
-        raise fail("derive", 1, "".join(line + "\n" for line in violations))
-    violations = check_accounting(composition, packet)
-    if violations:
-        raise fail("accounting", 1, "".join(line + "\n" for line in violations))
+    settle_stage("derive", violations)
+    settle_stage("accounting", check_accounting(composition, packet))
     payload, fields, violations = compose_record(composition, store, prior)
-    if violations:
-        raise fail("compose", 1, "".join(line + "\n" for line in violations))
+    settle_stage("compose", violations)
+    if problems:
+        raise fail("decisions", 1, "".join(line + "\n" for line in dict.fromkeys(problems)) + f"Repair {private / DECISIONS} and rerun without --stdin.\n")
     if payload is None:
         raise fail("compose", 1, "render_review: missing validated payload\n")
     batch = emit_batch(payload)
@@ -2949,12 +2918,12 @@ def check(args: argparse.Namespace, private: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("private_dir", nargs="?", help="directory holding composition.json (finalize and --check)")
+    parser.add_argument("private_dir", nargs="?", help="directory holding decisions.json or composition.json (finalize and --check)")
     parser.add_argument("--store", help="the run's review_context.py store; required to finalize")
     parser.add_argument("--packet", help="the run's forge packet, read-only: pull-request identity, packet_context and thread ids")
     parser.add_argument("--prior-record", help="a local record this run continues after fixes, read-only")
     parser.add_argument("--export-dir", help="after finalizing privately, atomically copy the five artifacts into DIR")
-    parser.add_argument("--stdin", action="store_true", help="read composition JSON from stdin and write PRIVATE_DIR/composition.json before finalizing")
+    parser.add_argument("--stdin", action="store_true", help="read the reviewer's JSON from stdin and write PRIVATE_DIR/decisions.json before finalizing")
     parser.add_argument("--check", action="store_true", help="read-only: whether PRIVATE_DIR holds a consumable record")
     parser.add_argument("--head", help="with --check: the head the record must review")
     parser.add_argument("--lineage", action="append", metavar="RECORD",
@@ -2967,7 +2936,7 @@ def main() -> int:
                         help="print what the reviewer writes for a pull-request (default), range or worktree target, then exit")
     args = parser.parse_args()
     if args.example:
-        print(json.dumps(example_composition(args.example), indent=2) + "\n\n" + allowed_values())
+        print(json.dumps(example_decisions(args.example), indent=2) + "\n\n" + allowed_values())
         return 0
     if args.emit_batch is not None:
         try:

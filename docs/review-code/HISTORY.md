@@ -1630,3 +1630,19 @@ The reviewer used to work alone, and a paragraph asked it to look twice. In blin
 The final version was compared with `v5b-42` on eleven pull requests kept out of its development, two Sonnet 5.6 reviews each, with blind grading. It found 42 of 46 serious problems against 38, and 40 of 58 others against 23. Reviews with a refuted claim were 3 of 22 against 1. Mean cost rose from $0.58 to $1.08. Saved reviews by Claude Code's built-in reviewer found 40 and 27. Eight other arrangements with one to three readers, each tried once or twice on five other pull requests, found less for their cost or made more wrong claims.
 
 Superseded rules: the 64,000-byte first call and 24,000-byte later calls, function context at any size, whole oversized chunks, the full chunk inventory in a `--base` build, probing whenever a trace left a question, "Do not spawn subagents or review workers." and the "Second look" paragraph. Existing stores and finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.
+
+## Two searches, one written form (`v5b-44`)
+
+`v5b-43` paid for three searches and wrote most findings three times: as a lead, as a finding and as proof. In saved Opus 5.6 reviews, every credited problem had been raised by a reader, so the reviewer's own search added none. On Sonnet 5.6 it added 2 of 82. Most refuted claims were a wrong detail in a true finding, often a sweeping word or a statement about earlier behavior.
+
+This version searches twice, once per brief. Opus and Fable do both in one context, because a second search there gave Claude Code's built-in reviewer 7 more finds on Opus. Other models use the two readers alone. An earlier trial that gated a second search on Opus, without these briefs, found 70 of 92 known problems against 77 for `v5b-43`. No benchmark review of this version had run when it was written.
+
+Superseded rules:
+
+- The six discovery questions, and the reviewer's own search before the readers start.
+- "Each line of a reply is a lead, not evidence", `leads` with `received`, `case` and `unproven`, and a finding that settles several leads. Each candidate now has its own answer and its own finding.
+- "If you proved the failure but cannot confirm whether a platform permits it, state that condition in `trigger`." Such a claim is now a finding only if repository or dependency source shows the failure, and otherwise a question.
+- Findings written in full in the finalizer's input. `composition.json` keeps its form but is generated, and `decisions.json` holds the input.
+- `second-readers.md`, which is now `search-briefs.md`. The text of both briefs is unchanged. The reply format became the recorded line.
+
+Finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.
