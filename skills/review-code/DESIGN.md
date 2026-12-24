@@ -100,8 +100,6 @@ The summary keeps open items, unfinished checks and coverage gaps visible. Routi
 
 ### What survives a follow-up
 
-The context builder takes the repository's identity from `origin`. Without an `origin` remote it records the checkout's absolute path, or a percent-encoded file URI when the path has nonprintable characters or undecodable bytes. That ties local follow-ups to the same checkout. To continue a review whose record holds a literal path of that kind, set `record.repository` to that path.
-
 A local follow-up uses the latest accepted `review-code-record/1` for the same repository and base. It writes a complete record in a new directory. The finalizer checks one predecessor and extends its lineage. The caller tracks the accepted chain to detect skipped reviews. Rewriting an earlier record can invalidate that chain.
 
 The reviewer classifies every prior finding and question. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.

@@ -147,7 +147,6 @@ import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import stat
@@ -1144,22 +1143,12 @@ def resolve_commit(ref: str, cwd: Optional[str] = None) -> str:
     return run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd).strip()
 
 
-def checkout_identity(cwd: Optional[str] = None) -> Optional[str]:
-    """The checkout's absolute path, as a file URI when it would not fit on one printable line."""
-    try:
-        path = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=cwd, stderr=subprocess.DEVNULL)
-    except (subprocess.CalledProcessError, OSError):
-        return None
-    root = os.fsdecode(path.removesuffix(b"\n"))
-    return root if root.isprintable() else Path(root).as_uri()
-
-
 def infer_repository(cwd: Optional[str] = None) -> Optional[str]:
-    """Return `owner/repo` from the `origin` remote URL, or the checkout's path when there is no `origin`."""
+    """Return `owner/repo` from `origin` remote URL when available, else None."""
     try:
         url = run_git(["remote", "get-url", "origin"], cwd).strip()
     except GitError:
-        return checkout_identity(cwd)
+        return None
     if not url:
         return None
     cleaned = url[:-4] if url.endswith(".git") else url

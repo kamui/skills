@@ -1554,42 +1554,21 @@ class CompactAuthoringTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)
 
-    def finalized_repository(self, private):
-        store = self.build_store(private)
-        result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(self.base_compact()))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return json.loads((private / "record.json").read_text(encoding="utf-8"))["record"]["repository"]
-
-    def test_repository_without_origin_finalizes(self):
-        subprocess.run(["git", "remote", "remove", "origin"], cwd=self.repo, check=True, capture_output=True)
-        names = ["plain", "plain\n", "a\nb", "a\rb", "a%0Ab"]
-        if sys.platform == "linux":
-            names.extend([os.fsdecode(b"a\xfe"), os.fsdecode(b"a\xff")])
-        for name in names:
-            with self.subTest(name=name):
-                self.repo = self.repo.rename(self.root / name)
-                path = self.repo.resolve()
-                expected = str(path) if name in ("plain", "a%0Ab") else path.as_uri()
-                self.assertEqual(self.finalized_repository(self.root), expected)
-
-    def test_saved_store_without_repository(self):
+    def test_repository_hint_without_origin(self):
         subprocess.run(["git", "remote", "remove", "origin"], cwd=self.repo, check=True)
-        self.repo = self.repo.rename(self.root / "a\nb")
-        private = self.root
-        store = self.build_store(private)
+        store = self.build_store(self.root)
+        args = [RENDER, "--store", store, "--stdin", self.root]
         composition = self.base_compact()
-        saved = json.loads(Path(store).read_text(encoding="utf-8"))
-        del saved["context"]["repository"]
-        Path(store).write_text(json.dumps(saved), encoding="utf-8")
-        args = [RENDER, "--store", store, "--stdin", private]
         result = run(args, cwd=self.repo, stdin=json.dumps(composition))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("`owner/name` or its absolute path", result.stdout)
         self.assertIn("percent-encoded file URI", result.stdout)
         self.assertNotIn("empty list", result.stdout)
-        composition["record"]["repository"] = self.repo.resolve().as_uri()
-        result = run(args, cwd=self.repo, stdin=json.dumps(composition))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for repository in (str(self.repo.resolve()), (self.root / "a\nb").as_uri()):
+            with self.subTest(repository=repository):
+                composition["record"]["repository"] = repository
+                result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_compact_guards_refuse_conflicts_and_routed(self):
         private = self.root / "p2"
