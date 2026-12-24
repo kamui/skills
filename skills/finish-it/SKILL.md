@@ -101,4 +101,4 @@ When this delivery ran step 5 and its review is `Approved` at the current head w
 
 ### 7. Report
 
-Finish with the pull request URL and head SHA, the final review status, rounds run this delivery and D found at entry, disputed findings, open questions, and any step that stopped with its reason. Every file coordinate is the forge's immutable link at the reported head.
+Finish with the pull request URL and head SHA, the final review status, rounds run this delivery and D found at entry, disputed findings, open questions, any failed writes to the forge (what failed and why), and any step that stopped with its reason. Every file coordinate is the forge's immutable link at the reported head.
