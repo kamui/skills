@@ -135,10 +135,16 @@ reply names the changed places without a candidate and prints brief B, which a
 searcher working alone cannot get earlier. `--record B` then prints what
 `--candidates` prints: both lists, the rules for tightening them and the wording
 to check. `--reader` marks one of two parallel readers: it lifts that order, and
-its brief includes the diff when that fits the bound, with line numbers if they fit
-too and without marking it delivered, and its recording ends with a short reply.
+its brief includes the diff without marking it delivered, and its recording ends
+with a short reply. A larger diff comes in parts, the rest through `--brief A|B
+--reader --part K` as the brief says, unless `git diff` would take fewer calls.
 Wording never removes a candidate. A line without four fields is named, the others
 are kept, and the exit is 1.
+
+Markdown diffs printed from or into a store carry line numbers: at the head, or in
+the old version after a `b` for a deleted line. They are for reading only. The
+stored diff, its chunks and `--json` output have none, and a call whose output
+would pass the bound with them is printed without.
 
 The --worktree flag snapshots tracked and non-ignored untracked files using a
 temporary index seeded from HEAD; working files win over staged versions.
@@ -163,6 +169,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import functools
 import json
 import os
 import re
@@ -185,6 +192,7 @@ PLAIN_CONTEXT_NOTE = "note: three context lines per hunk; read enclosing code at
 NO_REPOSITORY_NOTE = ("\nnote: no repository was found; set `record.repository` to `owner/name` or the checkout's absolute path "
                       "when you finalize\n")
 NUMBERS_NOTE = "note: each line starts with its number at the head. `b` marks a deleted line, numbered in the old version"
+OUTPUT_LIMIT = 30000  # characters of command output Claude Code shows in full
 DiffSection = Literal["diff", "delta-diff"]
 SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
@@ -304,10 +312,14 @@ class Store(DeliveryStore, total=False):
     candidates: dict[str, Any]
 
 
-class ViewSection(TypedDict):
+class PlainSection(TypedDict):
     name: str
     json: object
     markdown: str
+
+
+class ViewSection(PlainSection, total=False):
+    numbered: str  # the markdown with line numbers, for a section that prints diff text
 
 
 class GitError(Exception):
@@ -978,6 +990,40 @@ def render_diff_section(name: str, diff_text: str, notes: list[str]) -> str:
     return section
 
 
+@functools.lru_cache(maxsize=2)
+def line_labels(diff_text: str) -> dict[int, str]:
+    """Map each hunk line's byte offset to its number: at the head, or in the old version with a `b` for a deleted line."""
+    labels: dict[int, str] = {}
+    offset = base = head = width = 0  # width 0 means outside a hunk
+    for row in diff_text.split("\n"):
+        hunk = HUNK_HEADER.match(row)
+        mark = row[:1]
+        if hunk:
+            base, head = int(hunk[1]), int(hunk[3])
+            width = len(str(max(base + int(hunk[2] or 1), head + int(hunk[4] or 1)))) + 1
+        elif mark not in (" ", "", "+", "-", "\\"):
+            width = 0  # the next file's header
+        elif width:
+            label = "" if mark == "\\" else f"b{base}" if mark == "-" else str(head)
+            labels[offset] = f"{label:>{width}} "
+            base += mark not in ("+", "\\")
+            head += mark not in ("-", "\\")
+        offset += len(row.encode("utf-8")) + 1
+    return labels
+
+
+def number_lines(diff_text: str, chunks: list[Chunk]) -> str:
+    """The text of `chunks` with line numbers. A line cut between two chunks has its number where it starts."""
+    labels, data = line_labels(diff_text), diff_text.encode("utf-8")
+    shown: list[str] = []
+    for chunk in chunks:
+        offset = chunk["offset"]
+        for row in re.findall(r"[^\n]*\n|[^\n]+", chunk_text(data, chunk)):
+            shown.append(labels.get(offset, "") + row)
+            offset += len(row.encode("utf-8"))
+    return "".join(shown)
+
+
 def render_verbatim_diff_section(name: str, diff_text: str, notes: list[str]) -> str:
     """Fence diff text without trimming it, so chunks concatenate exactly."""
     diff_fence = fence_for(diff_text)
@@ -1110,12 +1156,15 @@ def withheld_section(name: str, message: str) -> ViewSection:
     return {"name": name, "json": {"withheld": message}, "markdown": f"## {name}\n\n{message}"}
 
 
-def diff_section(name: str, text: str, notes: list[str]) -> ViewSection:
-    return {
+def diff_section(name: str, text: str, notes: list[str], numbered: Optional[str] = None) -> ViewSection:
+    section: ViewSection = {
         "name": name,
         "json": {"text": text, "notes": notes},
         "markdown": render_verbatim_diff_section(name, text, notes),
     }
+    if numbered:
+        section["numbered"] = render_verbatim_diff_section(name, numbered, [NUMBERS_NOTE, *notes])
+    return section
 
 
 def render_view(sections: list[ViewSection], as_json: bool) -> str:
@@ -1126,6 +1175,15 @@ def render_view(sections: list[ViewSection], as_json: bool) -> str:
             indent=2,
         ) + "\n"
     return "\n\n".join(section["markdown"] for section in sections) + "\n"
+
+
+def render_numbered(sections: list[ViewSection], as_json: bool, bound: int, tail: str = "") -> str:
+    """The Markdown view with line numbers in its diffs, or without them when they would pass the bound."""
+    plain = render_view(sections, as_json) + tail
+    if as_json:
+        return plain
+    numbered = "\n\n".join(section.get("numbered", section["markdown"]) for section in sections) + "\n" + tail
+    return numbered if len(numbered.encode("utf-8")) <= bound else plain
 
 
 # --- Context and store -------------------------------------------------------
@@ -1437,7 +1495,7 @@ def emit_bounded(
                 notes_src = context["notes"] if section == "diff" else context["delta"]["notes"]
                 notes = list(notes_for(notes_src, paths))
                 notes.append(f"note: {skipped} chunk(s) of the diff are not printed yet. Run{times(store, section)}: {resume}")
-                return diff_section(section, text, notes), remaining
+                return diff_section(section, text, notes, number_lines(section_text(context, section), fitted)), remaining
         message = (
             f"withheld: {size} bytes of {section} across {len(chunks)} chunks exceed the "
             f"{budget}-byte bound left in this call (--chunk-bytes {store['chunk_bytes']}); "
@@ -1461,7 +1519,7 @@ def emit_bounded(
         notes = notes_for(context["delta"]["notes"], paths)
     if chunks and not text.endswith("\n") and chunks[-1]["index"] < chunks[-1]["count"]:
         notes = [*notes, CONTINUES_NOTE]
-    return diff_section(section, text, notes), budget - size
+    return diff_section(section, text, notes, number_lines(section_text(context, section), chunks)), budget - size
 
 
 def small_sections(context: ReviewContext) -> list[ViewSection]:
@@ -1630,13 +1688,23 @@ def next_batch(store: Store, section: DiffSection, as_json: bool) -> tuple[str, 
     if section not in context_sections(store["context"]):
         raise InputError(f"store has no {section} section (built without --prior-head)")
     missing = [c for c in store["chunks"] if c["section"] == section and not c["consumed"]]
-    return pack_batch(store, section, missing, section_text(store["context"], section).encode("utf-8"), as_json)
+    data = section_text(store["context"], section).encode("utf-8")
+    output, delivered = pack_batch(store, section, missing, data, as_json)
+    if delivered and not as_json:  # the numbers never change which chunks a call delivers
+        try:
+            numbered, same = pack_batch(store, section, missing, data, False, numbered=True)
+        except InputError:
+            return output, delivered
+        if len(same) == len(delivered):
+            return numbered, delivered
+    return output, delivered
 
 
 def pack_batch(
-    store: Store, section: DiffSection, missing: list[Chunk], data: bytes, as_json: bool
+    store: Store, section: DiffSection, missing: list[Chunk], data: bytes, as_json: bool, numbered: bool = False,
+    budget: Optional[int] = None,
 ) -> tuple[str, list[Chunk]]:
-    context, budget = store["context"], store["chunk_bytes"]
+    context, budget = store["context"], store["chunk_bytes"] if budget is None else budget
     notes = context["notes"] if section == "diff" else context["delta"]["notes"]
     by_path = {m.group(1): note for note in notes if (m := NOTE_LINE.match(note))}
     pieces: list[str] = []
@@ -1645,7 +1713,7 @@ def pack_batch(
         left = len(missing) - count
         if as_json:
             return f'{{"section":"{section}","remaining":{left},"chunks":['
-        return f"## {section} ({left} remaining)\n"
+        return f"## {section} ({left} remaining)\n" + (f"\n{NUMBERS_NOTE}\n\n" if numbered else "")
 
     separator, trailer = (",", "]}\n") if as_json else ("\n", "")
     used = len(trailer)
@@ -1664,6 +1732,8 @@ def pack_batch(
             shown = [note] if note else []
             if not text.endswith("\n") and chunk["index"] < chunk["count"]:
                 shown.append(CONTINUES_NOTE)
+            if numbered:
+                text = number_lines(section_text(context, section), [chunk])
             piece = render_verbatim_diff_section(chunk_label(chunk), text, shown) + "\n"
         used += len(piece.encode("utf-8")) + (len(separator) if pieces else 0)
         if len(header(len(pieces) + 1)) + used > budget:
@@ -1706,19 +1776,21 @@ def bounded_output(store: Store, as_json: bool, render: Callable[[int], list[Vie
     `render` prints diff text into the bound less the bytes it is given and marks
     it consumed. Output past the bound may reach the reviewer as a preview, so each
     try starts from the saved delivery state and the last one withholds every diff.
-    `tail` follows the view and counts against the bound.
+    `tail` follows the view and counts against the bound. Line numbers are added last, if
+    they still fit.
     """
     before = [chunk["consumed"] for chunk in store["chunks"]]
     reserve, output = len(tail.encode("utf-8")), ""
     for attempt in range(6):
         for chunk, consumed in zip(store["chunks"], before):
             chunk["consumed"] = consumed
-        output = render_view(render(reserve if attempt < 5 else store["chunk_bytes"]), as_json) + tail
+        sections = render(reserve if attempt < 5 else store["chunk_bytes"])
+        output = render_view(sections, as_json) + tail
         over = len(output.encode("utf-8")) - store["chunk_bytes"]
         if over <= 0 or before == [chunk["consumed"] for chunk in store["chunks"]]:
             break
         reserve += over
-    return output
+    return render_numbered(sections, as_json, store["chunk_bytes"], tail)
 
 
 def store_view(
@@ -1767,49 +1839,69 @@ def store_view(
 # --- Search steps ------------------------------------------------------------
 
 
-def number_lines(diff_text: str) -> str:
-    """Put each hunk line's number before it: at the head, or at the base with a `b` for a deleted line."""
-    shown: list[str] = []
-    base = head = width = 0  # width 0 means outside a hunk
-    for row in diff_text.removesuffix("\n").split("\n") if diff_text else []:
-        hunk = HUNK_HEADER.match(row)
-        if hunk:
-            base, head = int(hunk[1]), int(hunk[3])
-            width = len(str(max(base + int(hunk[2] or 1), head + int(hunk[4] or 1)))) + 1
-        elif row[:1] not in (" ", "", "+", "-", "\\"):
-            width = 0  # the next file's header
-        elif width:
-            label = "" if row[:1] == "\\" else f"b{base}" if row[:1] == "-" else str(head)
-            base += row[:1] not in ("+", "\\")
-            head += row[:1] not in ("-", "\\")
-            row = f"{label:>{width}} {row}"
-        shown.append(row)
-    return "\n".join(shown) + ("\n" if diff_text.endswith("\n") else "")
-
-
 def step_command(path: str, section: DiffSection, letter: str, reader: bool) -> str:
     """The command that records list `letter`, ready to paste."""
     return " ".join(["python3", shlex.quote(os.path.abspath(__file__)), "--from", shlex.quote(os.path.abspath(path)),
                      *(["--section", section] if section != "diff" else []), "--record", letter, *(["--reader"] if reader else [])])
 
 
-def search_step(store: Store, path: str, section: DiffSection, reader: bool, brief: Optional[str], record: Optional[str]) -> tuple[str, int]:
+def reader_brief(store: Store, path: str, section: DiffSection, letter: str, part: int) -> str:
+    """What a reader needs, with the diff numbered: in one call, or in parts when `git diff` would take as many calls."""
+    context, bound = store["context"], store["chunk_bytes"]
+    revisions, command = revisions_of(context, section), step_command(path, section, letter, True)
+    notes = context["notes"] if section == "diff" else context["delta"]["notes"]
+    text = section_text(context, section)
+    chunks = [chunk for chunk in store["chunks"] if chunk["section"] == section]
+
+    def whole(diff: str) -> str:
+        return candidates.reader_brief(letter, command, diff)
+
+    for shown in (render_verbatim_diff_section(section, number_lines(text, chunks), [NUMBERS_NOTE, *notes]),
+                  render_verbatim_diff_section(section, text, notes)):
+        if part == 1 and len(whole(shown).encode("utf-8")) <= bound:
+            return whole(shown)
+    again = command.replace(f"--record {letter}", f"--brief {letter}")
+
+    def first(output: str, count: int) -> str:
+        which = "--part 2`" if count == 2 else f"--part K`, for K from 2 to {count}"
+        after = [f"note: part 1 of {count}. Print the rest in one message with `{again} {which}"]
+        after += [PLAIN_CONTEXT_NOTE] if PLAIN_CONTEXT_NOTE in notes else []
+        return whole("\n".join([output, *after]))
+
+    parts: list[str] = []
+    left, data = chunks, text.encode("utf-8")
+    reserve = len(first("", 999).encode("utf-8"))
+    try:
+        while left:
+            output, delivered = pack_batch(store, section, left, data, False, numbered=True, budget=bound if parts else bound - reserve)
+            parts.append(output)
+            left = left[len(delivered):]
+    except InputError:
+        parts = []
+    # `git diff` takes one call for the file list and at least one per full output.
+    if not parts or len(parts) - 1 > 1 + -(-len(data) // OUTPUT_LIMIT):
+        if part > 1:
+            raise InputError("this diff has no parts; print it with git diff as the brief says")
+        return candidates.large_change_brief(letter, command, revisions)
+    if part > len(parts):
+        raise InputError(f"--part {part} is out of range; the diff has {len(parts)} parts")
+    if part > 1:
+        return parts[part - 1]
+    return first(parts[0], len(parts))
+
+
+def search_step(store: Store, path: str, section: DiffSection, reader: bool, brief: Optional[str], record: Optional[str],
+                part: int = 1) -> tuple[str, int]:
     """Print a brief, append to a list or print both lists; return the reply and the exit code."""
     context = store["context"]
     if section not in context_sections(context):
         raise InputError(f"store {path} has no {section} section (built without --prior-head)")
-    revisions, letter = revisions_of(context, section), record or brief
-    if letter == "B" and not reader and "A" in candidates.missing_lists(store):
+    if (record or brief) == "B" and not reader and "A" in candidates.missing_lists(store):
         raise OutOfOrder("record list A first; its reply prints brief B")
     if brief:
-        command = step_command(path, section, brief, reader)
-        if not reader:
-            return candidates.brief(brief, command), 0
-        notes = context["notes"] if section == "diff" else context["delta"]["notes"]
-        text = section_text(context, section)
-        diffs = [render_verbatim_diff_section(section, number_lines(text), [NUMBERS_NOTE, *notes]),
-                 render_verbatim_diff_section(section, text, notes)]
-        return candidates.reader_brief(brief, command, revisions, diffs, store["chunk_bytes"]), 0
+        if reader:
+            return reader_brief(store, path, section, brief, part), 0
+        return candidates.brief(brief, step_command(path, section, brief, False)), 0
     again = step_command(path, section, "B", False)
     if record:
         unread = sum(chunk["section"] == section and not chunk["consumed"] for chunk in store["chunks"])
@@ -1906,6 +1998,7 @@ def main() -> int:
     parser.add_argument("--record", choices=candidates.LETTERS, help="with --from: append the candidate lines on stdin to a list")
     parser.add_argument("--candidates", action="store_true", help="with --from: print both lists and what to check in them")
     parser.add_argument("--reader", action="store_true", help="with --brief or --record: the caller is one of two parallel readers")
+    parser.add_argument("--part", type=int, default=1, help=argparse.SUPPRESS)  # a reader's brief names the calls to make
     arguments = parser.parse_args()
 
     if arguments.next and (not arguments.store_from or arguments.path or arguments.chunk is not None):
@@ -1915,6 +2008,8 @@ def main() -> int:
         parser.error("--brief, --record and --candidates each stand alone")
     if any(steps) and not arguments.store_from and not (arguments.brief == "A" and arguments.store):
         parser.error("--brief, --record and --candidates require --from; only --brief A also joins a --store build")
+    if arguments.part < 1 or (arguments.part > 1 and not (arguments.brief and arguments.reader)):
+        parser.error("--part requires --brief with --reader")
     if arguments.brief and arguments.prior_head:
         parser.error("with --prior-head, choose the scope first, then run --from with --brief A, adding --section delta-diff for a delta")
     if arguments.reader and not (arguments.store_from and (arguments.brief or arguments.record)):
@@ -1958,7 +2053,8 @@ def main() -> int:
             lock = lock_store(arguments.store_from)
             saved = load_store(arguments.store_from)
             if any(steps):
-                reply, status = search_step(saved, arguments.store_from, arguments.section, arguments.reader, arguments.brief, arguments.record)
+                reply, status = search_step(saved, arguments.store_from, arguments.section, arguments.reader, arguments.brief, arguments.record,
+                                            arguments.part)
                 if arguments.record:
                     write_store(arguments.store_from, saved)
                 sys.stdout.write(reply)
@@ -1976,7 +2072,7 @@ def main() -> int:
                 return store_view(saved, arguments.store_from, arguments.section, arguments.path, arguments.chunk, reserve)
 
             # One chunk is a quarter of the bound, so naming it always delivers it.
-            sys.stdout.write(render_view(read(0), arguments.json) if arguments.chunk is not None
+            sys.stdout.write(render_numbered(read(0), arguments.json, saved["chunk_bytes"]) if arguments.chunk is not None
                              else bounded_output(saved, arguments.json, read))
             sys.stdout.flush()
             if arguments.path:

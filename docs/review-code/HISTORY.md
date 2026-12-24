@@ -1656,4 +1656,5 @@ Superseded rules:
 - Flagged wording as a prompt only. A finding or question whose final text still has it now needs `holds`. An earlier draft asked for `seen`, which proven findings already carried, so toy reviews passed false claims unread. The words "none" and "used to" are no longer flagged, because they mostly have ordinary uses.
 - "Before you drop a candidate, keep the narrower failure you can prove" as the only rule on drops. A drop must now disprove the recorded trigger and result, or show that the failure is out of scope.
 - The fix's first sentence printed as the title and again in the body.
+- Diffs without line numbers. Toy reviews then recorded and published some locations one line off.
 - Readers who printed the diff themselves. In toy runs that took one or two extra calls each, and each reader sent its whole list back after recording it.

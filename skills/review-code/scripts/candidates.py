@@ -260,12 +260,13 @@ def brief(letter: str, record: str) -> str:
     return "\n".join([section(f"Brief {letter}"), section("Record", record=record)])
 
 
-def reader_brief(letter: str, record: str, revisions: str, diffs: list[str], bound: int) -> str:
-    """What a reader needs in one call: its role, the first form of the diff that fits the bound, and its brief."""
-    for diff in diffs:
-        whole = "\n".join([section("Reader"), diff + "\n", brief(letter, record)])
-        if len(whole.encode("utf-8")) <= bound:
-            return whole
+def reader_brief(letter: str, record: str, diff: str) -> str:
+    """A reader's role, the diff or its first part, and the brief."""
+    return "\n".join([section("Reader"), diff + "\n", brief(letter, record)])
+
+
+def large_change_brief(letter: str, record: str, revisions: str) -> str:
+    """The same for a diff the reader prints with git."""
     return "\n".join([section("Reader"), section("Large change", range=revisions), brief(letter, record)])
 
 

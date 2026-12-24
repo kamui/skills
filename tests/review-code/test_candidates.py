@@ -18,6 +18,10 @@ import unittest
 SKILL = Path(__file__).resolve().parents[2] / "skills" / "review-code"
 CONTEXT = SKILL / "scripts" / "review_context.py"
 RENDER = SKILL / "scripts" / "render_review.py"
+sys.path.insert(0, str(SKILL / "scripts"))
+
+import review_context as rc
+
 RELEASED = "Brief B: start from the people who depend on it"
 
 BASE = {"cart.py": "".join(f"def f{n}(x):\n    y = x + {n}\n    z = y\n    a = z\n    b = a\n    c = b\n    return c\n\n\n" for n in range(6)),
@@ -153,32 +157,128 @@ class Candidates(unittest.TestCase):
         self.git("remote", "add", "origin", "https://github.com/acme/cart.git")
         self.assertNotIn("no repository was found", self.build())
 
-    def test_reader_line_numbers_match_the_files(self):
-        base = {"a.sql": "-- one\n\n" + "".join(f"row {n}\n" for n in range(30)) + "++ end", "gone.txt": "x\n\ny\n", "same.txt": "s\n"}
-        head = {"a.sql": "-- 1\n@@ -1 +1 @@\n\n" + "".join(f"row {n}\n" for n in range(30) if n not in (4, 5, 20)) + "++ end\nlast\n",
-                "new.txt": "n1\n\nn3", "same.txt": "s\n"}
+    def commit_awkward_files(self):
+        """Lines that look like diff syntax, blank lines, a missing final newline, an added file and a deleted one."""
+        rows = [f"row {n}" for n in range(300)]
+        base = {"a.sql": "-- one\n\n" + "\n".join(rows) + "\n++ end", "gone.txt": "x\n\ny\n", "same.txt": "s\n", "long.txt": "one\n"}
+        kept = [row for n, row in enumerate(rows) if n not in (4, 5, 20)]
+        head = {"a.sql": "-- 1\n@@ -1 +1 @@\n\n" + "\n".join(kept[:100] + [f"new {n}" for n in range(200)] + kept[100:]) + "\n++ end\nlast\n",
+                "new.txt": "n1\n\nn3", "same.txt": "s\n", "long.txt": "one\n" + "é" * 3000 + "\nthree\n"}
         self.git("checkout", "-q", "main")
         self.commit(base, "Before")
         self.git("checkout", "-qB", "topic")
         (self.repo / "gone.txt").unlink()
         self.commit(head, "After")
+        return base, head
+
+    def numbered_rows(self, shown, base, head):
+        """Check every numbered line against its file; return the places seen on each side."""
+        seen = {"head": set(), "base": set()}
+        path = ""
+        for row in shown.split("\n"):
+            if row.startswith("diff --git "):
+                path = row.rsplit(" b/", 1)[1]
+            elif re.match(r"#+ (?!diff|delta)\S+#\d+/\d+$", row):
+                path = row.split(" ")[1].rsplit("#", 1)[0]
+            match = re.fullmatch(r" *(b?)(\d+) ([ +-]?)(.*)", row)
+            if match and path:
+                side, files = ("base", base) if match[1] else ("head", head)
+                self.assertEqual(match[1] == "b", match[3] == "-", row)
+                line_text = files[path].split("\n")[int(match[2]) - 1]
+                self.assertTrue(line_text == match[4] or len(line_text) > 1000 and line_text.startswith(match[4]), (path, row[:80]))
+                self.assertNotIn((path, int(match[2])), seen[side], "a line is numbered once")
+                seen[side].add((path, int(match[2])))
+        return seen
+
+    def test_line_numbers_match_the_files(self):
+        base, head = self.commit_awkward_files()
+        inserted = {("a.sql", 1), ("a.sql", 2), ("a.sql", 104), ("a.sql", 303), ("new.txt", 1), ("new.txt", 3), ("long.txt", 2)}
+        removed = {("a.sql", 1), ("a.sql", 7), ("a.sql", 23), ("gone.txt", 2), ("gone.txt", 3)}
+        note = "note: each line starts with its number at the head."
         for setting in ("false", "true"):
             with self.subTest(suppressBlankEmpty=setting):
                 self.git("config", "diff.suppressBlankEmpty", setting)
-                self.build()
-                body = re.search(r"```diff\n(.*?)```", self.step("--brief", "A", "--reader"), re.DOTALL)[1]
-                path, seen = "", {"head": set(), "base": set()}
-                for row in body.split("\n"):
-                    if row.startswith("diff --git "):
-                        path = row.rsplit(" b/", 1)[1]
-                    match = re.fullmatch(r" *(b?)(\d+) ([ +-]?)(.*)", row)
-                    if match:
-                        side, files = ("base", base) if match[1] else ("head", head)
-                        self.assertEqual(match[1] == "b", match[3] == "-")
-                        self.assertEqual(files[path].split("\n")[int(match[2]) - 1], match[4], row)
-                        seen[side].add((path, int(match[2])))
-                self.assertLessEqual({("a.sql", 2), ("a.sql", 31), ("new.txt", 1), ("new.txt", 2), ("new.txt", 3)}, seen["head"])
-                self.assertLessEqual({("a.sql", 1), ("a.sql", 7), ("a.sql", 23), ("gone.txt", 2), ("gone.txt", 3)}, seen["base"])
+                setup = self.build("--brief", "A")
+                views = {"setup": setup, "reader": self.step("--brief", "A", "--reader"),
+                         "path": "".join(self.step(f"--path={path}") for path in ("a.sql", "new.txt", "gone.txt", "long.txt"))}
+                stored = json.loads(self.store.read_text(encoding="utf-8"))
+                self.assertNotIn(note, json.dumps(stored))
+                self.assertNotIn(note, self.build("--json"))
+                self.build("--chunk-bytes", "4600")
+                views["next"] = ""
+                while "(0 remaining)" not in views["next"]:
+                    views["next"] += self.step("--next")
+                chunks = json.loads(self.store.read_text(encoding="utf-8"))["chunks"]
+                self.assertGreater(sum(chunk["path"] == "long.txt" for chunk in chunks), 1)
+                views["chunk"] = "".join(self.step(f"--path={c['path']}", "--chunk", c["index"]) for c in chunks)
+                for name, shown in views.items():
+                    with self.subTest(view=name):
+                        self.assertIn(note, shown)
+                        seen = self.numbered_rows(shown, base, head)
+                        if name == "next":  # a call packed to the bound has no room for numbers
+                            self.assertTrue(seen["head"])
+                            continue
+                        self.assertLessEqual(inserted, seen["head"])
+                        self.assertLessEqual(removed, seen["base"])
+
+    def test_numbers_never_change_what_a_call_delivers(self):
+        self.commit_awkward_files()
+        kinds = set()
+        for bound in range(2600, 4600, 160):
+            self.build("--chunk-bytes", bound)
+            store = json.loads(self.store.read_text(encoding="utf-8"))
+            while True:
+                left = [c for c in store["chunks"] if not c["consumed"]]
+                if not left:
+                    break
+                shown = self.step("--next")
+                self.assertLessEqual(len(shown.encode("utf-8")), bound)
+                kinds.add("each line starts" in shown)
+                now = json.loads(self.store.read_text(encoding="utf-8"))
+                delivered = [c for c, d in zip(now["chunks"], store["chunks"]) if c["consumed"] and not d["consumed"]]
+                missing = [c for c in store["chunks"] if not c["consumed"]]
+                data = store["context"]["diff"].encode("utf-8")
+                self.assertEqual(len(delivered), len(rc.pack_batch(store, "diff", missing, data, False)[1]))
+                self.assertEqual(now["context"], store["context"])
+                self.assertEqual([{**c, "consumed": 0} for c in now["chunks"]], [{**c, "consumed": 0} for c in store["chunks"]])
+                store = now
+        self.assertEqual(kinds, {True, False}, "some calls have room for the numbers and some do not")
+
+    def test_setup_without_room_for_numbers_prints_the_same_diff(self):
+        numbered = self.build("--brief", "A")
+        self.assertIn("\n 47 +    y = x - 5\n", numbered)
+        plain = self.build("--brief", "A", "--chunk-bytes", len(numbered.encode()) - 1)
+        self.assertIn("\n+    y = x - 5\n", plain)
+        self.assertNotIn("each line starts", plain)
+        self.assertIn("diff coverage: complete", plain)
+
+    def test_reader_gets_a_large_diff_in_parts(self):
+        files = {f"f{k}.py": "".join(f"value_{k}_{n} = {n}\n" for n in range(300)) for k in range(9)}
+        self.git("checkout", "-q", "topic")
+        self.commit(files, "Grow")
+        self.build()
+        before = self.store.read_bytes()
+        first = self.step("--brief", "B", "--reader")
+        note = re.search(r"note: part 1 of (\d+)\. Print the rest in one message with `(.*?)(?: \d+| K)`", first)
+        count = int(note[1])
+        self.assertGreater(count, 1)
+        self.assertIn(f"## {RELEASED}", first)
+        self.assertNotIn("git diff", first)
+        self.assertTrue(note[2].endswith("--brief B --reader --part"), note[2])
+        parts = [first, *(self.step("--brief", "B", "--reader", "--part", k) for k in range(2, count + 1))]
+        for part in parts:
+            self.assertLessEqual(len(part.encode("utf-8")), 28_000)
+            self.assertIn("each line starts with its number", part)
+        self.assertNotIn(RELEASED, "".join(parts[1:]))
+        seen = self.numbered_rows("".join(parts), {**BASE}, {**head_files(), **files})
+        self.assertLessEqual({(path, n) for path in files for n in range(1, 301)}, seen["head"])
+        self.assertEqual(self.store.read_bytes(), before)
+        self.assertIn("out of range", self.step("--brief", "B", "--reader", "--part", count + 1, code=2))
+        # `git diff` prints up to 30,000 characters a call, so smaller parts would cost the reader more calls.
+        self.build("--chunk-bytes", "8000")
+        self.assertIn("Print the change with `git diff", self.step("--brief", "B", "--reader"))
+        self.assertIn("has no parts", self.step("--brief", "B", "--reader", "--part", "2", code=2))
+        self.assertIn("--part requires", self.step("--brief", "B", "--part", "2", code=2))
 
     def test_reviewer_follows_the_brief_of_a_reader_that_failed(self):
         for recorded, absent in (("A", "B"), ("B", "A")):

@@ -383,12 +383,11 @@ def main() -> int:
                 if read.returncode != 0:
                     failures.append(f"{case}: reading {chunk_label(chunk)} exited {read.returncode}: {read.stderr}")
                     break
-                body = fenced_body(section_of(read.stdout, "diff"))
-                if body is None:
+                if fenced_body(section_of(read.stdout, "diff")) is None:
                     failures.append(f"{case}: no fenced diff when reading {chunk_label(chunk)}")
                     break
-                if "note: the last line continues in the next chunk" in read.stdout:
-                    body = body[:-1]  # Markdown closes the partial line
+                # Markdown adds line numbers for the reader. JSON gives the stored text byte for byte.
+                body = json.loads(invoke(*arguments, "--json").stdout)["diff"]["text"]
                 if len(body.encode("utf-8")) != chunk["bytes"]:
                     failures.append(
                         f"{case}: {chunk_label(chunk)} printed {len(body.encode('utf-8'))} bytes, "
