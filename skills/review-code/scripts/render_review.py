@@ -31,6 +31,9 @@ establishes is named:
                        run.issues, and run.packet_context, the digest
                        forge_packet.py computes from the packet's intent; its
                        pinned head must be the store's
+    run.issues         each as `owner/repo#number`. A GitHub issue or pull
+                       request URL is accepted, and so is `#number` when the
+                       packet or the record names the repository
     run.specs          run.supplied_inputs: `yes` when the caller supplied
                        issues or specs, else `no`
     record.files and   run.files, run.verification, run.coverage and the
@@ -150,7 +153,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-45"
+WORKFLOW = "v5b-46"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -2364,6 +2367,43 @@ def object_or_empty(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+OWNER_NAME = r"[\w.-]+/[\w.-]+"
+
+
+def known_repository(record: Any, packet: Any, store: Any) -> tuple[str | None, str | None]:
+    """The reviewed repository as `owner/name`, and the packet's host, when the inputs name them."""
+    url = urllib.parse.urlsplit(object_or_empty(packet).get("repository_url") or "")
+    context = object_or_empty(object_or_empty(store).get("context"))
+    for name in (url.path.strip("/"), context.get("repository"), object_or_empty(record).get("repository")):
+        if isinstance(name, str) and re.fullmatch(OWNER_NAME, name):
+            return name, url.hostname
+    return None, url.hostname
+
+
+def normalize_issues(report: Report, run: dict[str, Any], repository: str | None, host: str | None) -> None:
+    """Write each issue as `owner/repo#number`, and name each entry that is no GitHub issue or pull request."""
+    if not isinstance(run.get("issues"), list) or not all(isinstance(entry, str) for entry in run["issues"]):
+        return  # read_run names the malformed list
+    hosts = "|".join(re.escape(name) for name in ("github.com", "www.github.com", host) if name)
+    issues: list[str] = []
+    for entry in run["issues"]:
+        text = entry.strip()
+        url = re.fullmatch(rf"https?://(?:{hosts})/({OWNER_NAME})/(?:issues|pull)/([0-9]+)(?:[/?#]\S*)?", text, re.IGNORECASE)
+        if url:
+            text = f"{url[1]}#{url[2]}"
+        elif re.fullmatch(r"#[0-9]+", text):
+            if repository is None:
+                report.add("run.issues", "trailer-grammar", f"`{text}` does not say which repository; write `owner/repo{text}`")
+                continue
+            text = repository + text
+        if not ISSUE_RE.match(text):
+            report.add("run.issues", "trailer-grammar", f"`{text[:120]}` is not a GitHub issue or pull request; leave it out of "
+                       "`issues` and mention it in `summary.issue_fit`")
+        elif text not in issues:
+            issues.append(text)
+    run["issues"] = issues
+
+
 def derive_run(report: Report, run: dict[str, Any], packet: Any, store: Any) -> None:
     """Run identity from the store and packet, and the supplied-inputs marker from the caller's specs."""
     context = object_or_empty(store.get("context")) if isinstance(store, dict) else {}
@@ -2509,6 +2549,7 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
         return composition, []  # the accounting check names the malformed input
     composition = copy.deepcopy(composition)
     if isinstance(composition.get("run"), dict):
+        normalize_issues(report, composition["run"], *known_repository(composition.get("record"), packet, store))
         derive_run(report, composition["run"], packet, store)
     expand_compact(report, composition, store, prior)
     record = composition.get("record")

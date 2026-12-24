@@ -280,23 +280,22 @@ def second_search(store: Any, blocks: Iterable[Any], record: str) -> str:
 
 
 def tighten(store: Any, record: str) -> str:
-    """Every candidate, then the rules with the candidates whose wording each one covers."""
+    """Every candidate with its flagged words, then the rules and the candidates that need more than wording."""
     items = all_items(store)
     if not items:
         return "Both lists are empty. Finalize with `\"decisions\": {}`.\n"
-    rows, found, long = [], {name: [] for name in FLAGS}, []
+    rows, long = [], []
     for item in items:
         doubt = f" | doubt: {item['doubt']}" if item["doubt"] else ""
-        rows.append(f"{item['id']} {place_text(item)} | {item['trigger']} | {item['result']} | {item['fix']}{doubt}")
-        for name, hits in flagged(item["trigger"], item["result"]).items():
-            found[name].append(f"{item['id']} {'/'.join(hits)}")
+        words = [word for hits in flagged(item["trigger"], item["result"]).values() for word in hits]
+        mark = f"[{', '.join(words)}] " if words else ""
+        rows.append(f"{item['id']} {mark}{place_text(item)} | {item['trigger']} | {item['result']} | {item['fix']}{doubt}")
         if len(f"{item['trigger']} {item['result']}".split()) > MAX_WORDS:
             long.append(item["id"])
-    marks = {name: f"Flagged: {', '.join(hits)}." if hits else "" for name, hits in {**found, "long": long}.items()}
     unplaced = [item["id"] for item in items if not item["placed"]]
-    marks["unplaced"] = f"Needed for: {', '.join(unplaced)}." if unplaced else ""
-    text = section("Tighten", record=record, merge_base=store["context"]["merge_base"], **marks)
-    return "## Candidates\n\n" + "\n".join(rows) + "\n\n" + re.sub(r" +\n", "\n", text)
+    text = section("Tighten", record=record, merge_base=store["context"]["merge_base"],
+                   long=f"Too long: {', '.join(long)}." if long else "", unplaced=f"Needed for: {', '.join(unplaced)}." if unplaced else "")
+    return "## Candidates (flagged words in brackets)\n\n" + "\n".join(rows) + "\n\n" + re.sub(r" +\n", "\n", text)
 
 
 # --- answers ------------------------------------------------------------------
@@ -321,8 +320,12 @@ def proof_of(answer: dict[str, Any], required: bool) -> tuple[Optional[str], str
     """The reviewer's own trace and cited lines as one evidence line, or what is missing from them."""
     seen, trace = answer.get("seen", []), " ".join(text_of(answer, "trace").split())
     cited = [seen] if isinstance(seen, str) else seen
-    if not isinstance(cited, list) or not all(isinstance(place, str) and SEEN.fullmatch(place.strip()) for place in cited):
+    if not isinstance(cited, list) or not all(isinstance(place, str) for place in cited):
         return None, '`seen` lists the lines you opened, such as ["src/a.py:40", "src/b.py:12-15"]'
+    wrong = [place.strip() for place in cited if not SEEN.fullmatch(place.strip())]
+    if wrong:
+        return None, (f"`seen` needs a line for {', '.join(f'`{place[:120]}`' for place in wrong)}; write each entry as `path:line` or "
+                      "`path:start-end`")
     if required and not (cited and trace):
         return None, ("a must-fix, security or compatibility finding needs `seen` (the lines that show the failure) and `trace` "
                       "(how the caller reaches them and what fails)")

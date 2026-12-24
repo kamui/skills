@@ -92,7 +92,7 @@ Claude Opus and Claude Fable search the change themselves. Every other model sta
 
   > Run `python3 <skill-dir>/scripts/review_context.py --from <store> --brief <A or B> --reader` and do what it prints. Repository: `<path>`. Requirements: `<text or path>`. Limits: `<caller's limits and dependency source paths>`.
 
-  Each reader records its own list. Then run `review_context.py --from <store> --candidates` and tighten the candidates as it says. If a list is missing, it names the brief to follow yourself.
+  Each reader records its own list. Then run `review_context.py --from <store> --candidates` and tighten the candidates as it says.
 
 For a delta review, add `--section delta-diff` to each of these commands.
 
@@ -118,11 +118,10 @@ Choose the first status that applies.
 
 ### Finalize
 
-Answer every candidate from both lists. The finalizer builds the
-review from the recorded text. Pass JSON in a quoted heredoc
-without a serializer. If the caller wants copies of any
-artifact, add `--export-dir <dir>` here instead of copying
-afterwards.
+The finalizer builds the review from the recorded text. Pass
+JSON in a quoted heredoc without a serializer. If the caller
+wants copies of any artifact, add `--export-dir <dir>` here
+instead of copying afterwards.
 
 ```sh
 python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-dir> <<'JSON'
@@ -164,6 +163,7 @@ JSON
   Each row has `source`, `class` (`acceptance`,
   `supporting` or `artifact`), `disposition` (`met`,
   `partial` or `not-verifiable`) and `evidence`.
+- Write each entry in `issues` as `owner/repo#number`.
 - Use `"files":"all-reviewed"` only on a first full review
   after reading every diff chunk. Otherwise list each file's
   `path`, `state` (`reviewed`, `ignored` or `unreviewed`)

@@ -1658,3 +1658,16 @@ Superseded rules:
 - The fix's first sentence printed as the title and again in the body.
 - Diffs without line numbers. Toy reviews then recorded and published some locations one line off.
 - Readers who printed the diff themselves. In toy runs that took one or two extra calls each, and each reader sent its whole list back after recording it.
+
+## Fewer avoidable refusals (`v5b-46`)
+
+`v5b-44` and `v5b-45` were cheaper and faster than `v5b-43`, but neither reduced false claims. In its first Opus 5.6 test, on nine pull requests, `v5b-45` cost 38% less and took 32% less time. It found as many serious problems and made slightly more false claims. Requiring `holds` did not change that.
+
+Seven of those nine reviews also had one finalizer refusal, each costing a round. Three were about the form of `issues`. The finalizer now accepts issue addresses and short numbers, and names an entry from another tracker. The others repeated a flag the reviewer had been shown or cited a file without a line.
+
+Superseded rules:
+
+- A "Flagged" sentence after each tightening rule. The words now stand in brackets on the candidate's own row, which also takes fewer bytes.
+- One general message for any `seen` entry without a line. The refusal now names each entry and still does not guess the line.
+- Probing without comparing the result to the record. A probe that shows no failure now drops or narrows the candidate, and one that shows another cause leaves only the failure.
+- Sentences in the references that repeated `SKILL.md` or a script's own message.

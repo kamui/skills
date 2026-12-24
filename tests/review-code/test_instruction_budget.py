@@ -20,7 +20,7 @@ TARGETS = {"pull request": ("pull-request.md", "pull-request"), "local": ("local
 LIMITS = {
     "runtime total": 34_400,
     "explicit local range": 11_000,
-    "explicit local range + search text": 16_500,
+    "explicit local range + search text": 16_700,
     "core + evidence + output": 18_400,
     "review, pull request": 27_100,
     "review, local": 27_900,

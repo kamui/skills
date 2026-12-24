@@ -363,15 +363,17 @@ class Candidates(unittest.TestCase):
         self.finalize({})
 
     def test_flags_point_at_wording_and_drop_nothing(self):
-        wordy = " ".join(["word"] * 60)
+        wordy = " ".join(["word"] * 60) + "."
         texts = ["It never returns, for any input.", "It no longer adds.", "It skips the check.", wordy]
         self.build()
         self.record("A", *(line(result=text) for text in texts))
         shown = self.record("B", "none | the callers")
-        for flag in ("Flagged: A1 never/any.", "Flagged: A2 no longer.", "Flagged: A3 skips.", "shorten. Flagged: A4."):
-            self.assertIn(flag, shown)
-        for number in range(1, 5):
-            self.assertIn(f"\nA{number} cart.py:7 | ", shown)
+        self.assertIn("## Candidates (flagged words in brackets)", shown)
+        for number, mark in enumerate(("[never, any] ", "[no longer] ", "[skips] ", ""), 1):
+            self.assertIn(f"\nA{number} {mark}cart.py:7 | A caller passes 1. | {texts[number - 1]} | ", shown)
+        self.assertNotIn("Flagged:", shown)
+        self.assertIn("shorten. Too long: A4.", shown)
+        self.assertIsNone(re.search(r"\{[a-z_]+\}", shown))
         holds = {"holds": "No other branch, cart.py:7."}
         self.finalize({f"A{n}": {"keep": "P2 consider bug", **(holds if n < 4 else {})} for n in range(1, 5)})
         published = " ".join(item["markdown"] for item in self.payload())
@@ -383,7 +385,9 @@ class Candidates(unittest.TestCase):
                  "It prints \"all files were skipped forever\" and stops.", "`forever` and --permanently-off are names, as is run-forever.", "all(rows) is false, and src/any/only.py is stale.", "The key is used to sign it."]
         self.build()
         self.record("A", *(line(result=text) for text in texts))
-        self.assertNotIn("Flagged:", self.record("B", "none | the callers"))
+        shown = self.record("B", "none | the callers")
+        for number in range(1, len(texts) + 1):
+            self.assertIn(f"\nA{number} cart.py:7 | ", shown)
         self.finalize({f"A{n}": {"keep": "P2 consider bug"} for n in range(1, len(texts) + 1)})
 
     def test_flagged_final_text_needs_holds(self):
@@ -512,6 +516,46 @@ class Candidates(unittest.TestCase):
         self.assertIn("decisions.A1: priority-action: `kind` must be one of", out)
         out = self.finalize({"A1": {"drop": "x"}}, code=1, findings=[{"id": "a/b"}])
         self.assertIn("findings: these come from the recorded candidates", out)
+
+    def test_seen_without_a_line_is_named(self):
+        self.both()
+        answer = {"keep": "P1 must-fix bug", "trace": "main() calls it."}
+        out = self.finalize({"A1": {**answer, "seen": ["cart.py:7", "cart.py", "lib/x.py", "notes.md:"]}}, code=1, status="Changes Requested")
+        self.assertIn("decisions.A1: `seen` needs a line for `cart.py`, `lib/x.py`, `notes.md:`; write each entry as `path:line`", out)
+        self.assertNotIn("candidate task", out)
+        self.assertIn("`seen` needs a line for `cart.py`;", self.finalize({"A1": {**answer, "seen": "cart.py"}}, code=1))
+        self.assertIn("`seen` lists the lines you opened", self.finalize({"A1": {**answer, "seen": [7]}}, code=1))
+
+    def issues(self, *entries, code=0, repository="acme/cart"):
+        record = {"repository": repository, "requirements": [], "files": "all-reviewed", "check_evidence": [],
+                  "verification": {"tasks": [], "outstanding": []}}
+        out = self.finalize({"A1": {"drop": "x"}}, code=code, run={"issues": list(entries), "specs": []}, record=record)
+        if code:
+            return out
+        saved = json.loads((self.private / "record.json").read_text(encoding="utf-8"))
+        self.assertIn(f" issues={','.join(saved['run']['issues']) or 'none'} ", saved["summary"]["trailer"])
+        return saved["run"]["issues"]
+
+    def test_issue_addresses_become_coordinates(self):
+        self.both()
+        self.assertEqual(self.issues("https://github.com/acme/cart/issues/12", "http://www.github.com/other/lib.js/pull/3/files#r1", "#7", " acme/cart#7 ",
+                                     "https://github.com/acme/cart/issues/12#issuecomment-5", "x/y#1"),
+                         ["acme/cart#12", "acme/cart#7", "other/lib.js#3", "x/y#1"])
+        self.assertEqual(self.issues(), [])
+
+    def test_other_trackers_are_named(self):
+        self.both()
+        others = ["CART-42", "https://tracker.example/browse/CART-42", "https://github.com/acme/cart/discussions/4",
+                  "https://user@github.com/acme/cart/issues/9", "https://github.com.example/acme/cart/issues/9", "12"]
+        out = self.issues("#7", *others, code=1)
+        for entry in others:
+            self.assertEqual(out.count(f"run.issues: trailer-grammar: `{entry}` is not a GitHub issue or pull request; leave it out of `issues` "
+                                       "and mention it in `summary.issue_fit`"), 1)
+        self.assertEqual(out.count("run.issues"), len(others))
+        out = self.issues("#7", "acme/cart#8", code=1, repository=str(self.repo))
+        self.assertIn("`#7` does not say which repository; write `owner/repo#7`", out)
+        self.assertEqual(out.count("run.issues"), 1)
+        self.assertIn("must be a list of `owner/repo#number`", self.issues(7, code=1))
 
     def test_both_lists_are_required(self):
         self.build()
