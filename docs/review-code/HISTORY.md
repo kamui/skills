@@ -1640,3 +1640,15 @@ The context builder took the repository name from the last `x/y` after any `:` o
 - **Same name:** `owner/name` addresses, including nested groups and `git@host:/owner/name.git`.
 - **New name:** addresses ending in `/` or `/.git`. If an earlier record holds another value, such as the checkout path, set `record.repository` to that value to continue it.
 - **No name any more:** local paths, `file:` and other schemes such as `persistent-https:`, an empty or non-numeric URL port, non-ASCII characters, whitespace or a control character anywhere in the address, a final `.` or `..` part, a raw `/`, `?` or `#` in a URL's login, and a path that contains `@`, `:`, `?`, `#`, `[`, `]`, `%` or an extra `/` once percent-decoded. This includes `https://host/@owner/name`. To continue an earlier record, supply its value again. Start a fresh review instead if that value holds part of a login, host, port or token, or has a character the finalizer refuses. Unless the value is an absolute path or a file URI, those are the characters listed for paths above, even percent-encoded, except an `@` that starts the name. Names such as `acme/c%23` and `c#/payments` can't continue for that reason.
+
+## Optional findings on follow-ups (`v5b-44`)
+
+A follow-up could report a new `consider` finding anywhere in the pull request. `resolve-review` declined optional findings by default but allowed a fix for any "real defect" or for code the change already touched. Every proven finding is a real defect, so the exception covered nearly all of them.
+
+Three pull requests reviewed on 2026-12-23 and 2026-12-24 (#479, #481 and one in another repository) had 19 optional findings. All 19 were implemented, though #479 later reverted some of those fixes. Their follow-ups raised 20 new findings, 17 of them on lines changed since the previous review.
+
+A follow-up now reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. A requested full re-review lifts the limit. `resolve-review` still answers every optional finding. It now weighs the harm against the size of the fix and the new code to review, and the reply says what decided it.
+
+A follow-up also accepts a `consider` item the author declined for a reason that holds, or whose thread anyone resolved without a reply or fix. Before, a decline alone never settled a finding, so an optional one could become `disputed` and keep rounds going.
+
+`finish-it` still runs a round when an approval carries optional findings. The effect on the number of rounds has not been measured.

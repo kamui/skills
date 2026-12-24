@@ -114,7 +114,7 @@ The builder records no name when:
 
 The finalizer then asks the reviewer for the value. The builder never falls back to the checkout path, because that would tie a follow-up to one checkout. The finalizer refuses a supplied or stored value with any of those path characters, except an `@` that starts the name. It accepts any absolute path, and a file URI without a login or port. It also refuses to continue a prior record that holds such a value. `--check` still accepts older records.
 
-The reviewer classifies every prior finding and question. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
+The reviewer classifies every prior finding and question. A `consider` item is `accepted` when the author declined it for a reason that holds, because the author decides what is worth fixing. It is also `accepted` when its thread was resolved without a reply or fix, as its comment permits. That holds whoever resolved the thread, because the forge limits who can resolve one and the packet doesn't record who did. A declined `must-fix` stays open until the reviewer verifies the refutation or an authorized person accepts the risk. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
 
 Unfinished work survives until a task or a check at the reviewed head accounts for the same identifier. The local validator accepts `accepted`, `reviewer-executed`, `pending` and `failed` for this purpose. A pending job can settle the obligation to check its status without proving that the code passed. Neither `historical` nor `unavailable` closes the item.
 
@@ -123,6 +123,8 @@ The local reader accepts older string entries for unfinished work and treats `ro
 ### When a delta is enough
 
 A delta review requires the prior head to be an ancestor, the same merge base, complete prior file coverage and limited interactions with earlier changes. Otherwise the reviewer checks the full diff. An unfinished check alone does not force a full review.
+
+A follow-up on the same history reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. The limit applies even when the reviewer reads the full diff, so later rounds don't reopen code an earlier review covered. The reviewer always reports a new `must-fix`. A caller can lift the limit by asking for a full re-review. The reviewer answers a lead dropped under this limit as `refuted`, with `outside re-review scope` as the reason. [Prior state](references/prior-state.md) owns the rule.
 
 Only a delta can carry a settled premise. It keeps the original identifier, area, text and head. Changes to code, callers, configuration or dependencies that affect a premise require fresh evidence. The finalizer checks carried premises against a local prior record. For pull requests, the reviewer checks the earlier summary.
 
