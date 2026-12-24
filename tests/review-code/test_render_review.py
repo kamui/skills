@@ -372,6 +372,9 @@ class Finalize(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn("accounting failed with exit 1; later stages did not run:", result.stdout)
                 self.assertIn(": accounting: ", result.stdout)
+                if path == ("record", "verification"):
+                    self.assertIn('{"tasks": [], "outstanding": []}', result.stdout)
+                    self.assertNotIn("write an empty list", result.stdout)
                 self.assertEqual(self.consumables(private), [])
 
     def test_accounting_contradictions_are_refused(self):
@@ -1022,6 +1025,19 @@ class PriorRecord(unittest.TestCase):
         checked = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r1, "--lineage", r2, "--lineage", r3, r3.parent])
         self.assertEqual(checked.returncode, 0, checked.stdout)
 
+    def test_missing_repository_reuses_the_prior_value(self):
+        literal = str(self.root / "a\tb")
+        composition = self.composition(findings=[self.must_fix()], tasks=[self.proof()])
+        composition["record"]["repository"] = literal
+        r1 = self.accepted(self.directory(), 0, composition)
+        follow_up = self.composition(status="Approved", prior_items=self.open_items("fixed")[:1])
+        del follow_up["record"]["repository"]
+        self.refused(self.finalize(self.directory(), 1, follow_up, r1), "on a follow-up, reuse the prior record's exact value", "accounting")
+        follow_up["record"]["repository"] = Path(literal).as_uri()
+        self.refused(self.finalize(self.directory(), 1, follow_up, r1), "but the prior record reviewed")
+        follow_up["record"]["repository"] = literal
+        self.accepted(self.directory(), 1, follow_up, r1)
+
     def test_a_record_from_when_verifiers_ruled_continues(self):
         """A record finalized before v5b-39 passes --check and continues; its confirmation is proved again, not carried."""
         r1 = self.first()
@@ -1531,7 +1547,8 @@ class CompactAuthoringTests(unittest.TestCase):
         for leads, message in (
             ({"received": 2, "answers": {"A1": own}}, "2 leads received, 1 answered"),
             ({"received": 2, "answers": {"A1": own, "A3": case}}, "no answer for A2"),
-            ({"received": 2, "answers": {"A1": own, "A2": own}}, "settles A1, A2; add a `case`"),
+            ({"received": 2, "answers": {"A1": own, "A2": own}},
+             "omit `case` for at most one lead, and only if `trigger` and `impact` already describe it"),
             ({"received": 1, "answers": {"A1": {"finding": "a/other"}}}, "is no finding in this composition"),
             ({"received": 1, "answers": {"A1": {"question": "a/other"}}}, "is no question in this composition"),
             ({"received": 1, "answers": {"A1": {"same_as": "A1"}}}, "must name another lead"),
@@ -1549,6 +1566,22 @@ class CompactAuthoringTests(unittest.TestCase):
                 result = finalize(leads)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)
+
+    def test_repository_hint_without_origin(self):
+        subprocess.run(["git", "remote", "remove", "origin"], cwd=self.repo, check=True)
+        store = self.build_store(self.root)
+        args = [RENDER, "--store", store, "--stdin", self.root]
+        composition = self.base_compact()
+        result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("`owner/name` or its absolute path", result.stdout)
+        self.assertIn("percent-encoded file URI", result.stdout)
+        self.assertNotIn("empty list", result.stdout)
+        for repository in (str(self.repo.resolve()), (self.root / "a\nb").as_uri()):
+            with self.subTest(repository=repository):
+                composition["record"]["repository"] = repository
+                result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_compact_guards_refuse_conflicts_and_routed(self):
         private = self.root / "p2"
