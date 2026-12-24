@@ -238,13 +238,13 @@ def brief(letter: str, record: str, revisions: str, reader: bool) -> str:
                       section("Record", record=record)])
 
 
-def second_search(store: Any, blocks: Iterable[Any], record: str, revisions: str) -> str:
+def second_search(store: Any, blocks: Iterable[Any], record: str) -> str:
     items = lists_of(store)["A"]["items"]
     places = without_candidate(changed_runs(blocks), items)
     more = f" and {len(places) - MAX_HUNKS} more" if len(places) > MAX_HUNKS else ""
     hunks = (f"These changed lines have no candidate. Take them first: {', '.join(places[:MAX_HUNKS])}{more}." if places
              else "Every changed place has a candidate nearby.")
-    return "\n".join([section("Second search", recorded=span(items), hunks=hunks), brief("B", record, revisions, False)])
+    return "\n".join([section("Second search", recorded=span(items), hunks=hunks, record=record), section("Brief B")])
 
 
 def tighten(store: Any, record: str) -> str:

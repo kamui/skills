@@ -1795,7 +1795,7 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
         if not before:
             return f"{note} Answer every candidate when you finalize.\n", 0
         if "B" in candidates.missing_lists(store):
-            return candidates.second_search(store, split_blocks(section_text(context, section)), again, revisions), 0
+            return candidates.second_search(store, split_blocks(section_text(context, section)), again), 0
     missing = candidates.missing_lists(store)
     if missing:
         raise OutOfOrder("\n".join(f"list {name} is not recorded; follow that brief yourself: run this script with "

@@ -48,7 +48,7 @@ List A is recorded: {recorded}. The review is not over.
 
 {hunks}
 
-Your next message must open code. Follow the brief below and add only failures that list A lacks.
+Your next message must open code. Follow the brief below and add only failures that list A lacks. Record them in the same form with `{record}`.
 
 ## Tighten
 
