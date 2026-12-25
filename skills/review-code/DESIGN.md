@@ -50,6 +50,8 @@ The tightening step follows once both lists are in. The script prints every cand
 
 The reviewer then answers every candidate in `decisions`. The finalizer builds findings and questions from the recorded text and any replacement in the answer. It takes the title from the first sentence of the fix, leaves that sentence out of the comment body and derives a stable id from the file and title. It adds no claim of its own. A missing answer stops the review, and all problems arrive in one reply. Each candidate has one trigger and one result, so `same_as` applies only when both match. This keeps a proven case from vanishing into a broader finding or a question. A drop has to disprove the recorded failure itself, because a probe of another input or outcome has cost true findings. The scripts cannot judge either rule.
 
+Suggested fixes are the known weak spot. The reviewer checks sibling callers, but a fix is sometimes not followed through other paths that use the same code. The author should check a fix before applying it.
+
 ### What belongs in a finding
 
 A finding connects the expected behavior, trigger and faulty step to the first observable consequence. The reader should understand the defect without opening the private proof.

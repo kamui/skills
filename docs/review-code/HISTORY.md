@@ -1701,3 +1701,21 @@ Superseded rules:
 - One general message for any `seen` entry without a line. The refusal now names each entry and still does not guess the line.
 - Probing without comparing the result to the record. A probe that shows no failure now drops or narrows the candidate, and one that shows another cause leaves only the failure.
 - Sentences in the references that repeated `SKILL.md` or a script's own message.
+
+### Results
+
+Commit `70b4d3a` was measured under limits fixed before each run, with blind grading. Pairs read `v5b-46` / `v5b-43`, except on Fable, where the second value is Claude Code's built-in reviewer. Cost and time are the mean and median per review.
+
+| Model and set | Result | Known problems found | Serious | False claims | Cost | Minutes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Opus 5.6, 18 reviews, nine tuning pull requests | **Fail** on finds | 86 / 95 | 32 / 30 | 4 / 15.5 | $1.63 / $2.59 | 3.58 / 5.34 |
+| Opus 5.6, nine unused pull requests | Pass | 2 / 3 | | 10 / 17 | $1.70 / $2.70 | 3.30 / 4.43 |
+| Sonnet 5.6, 18 reviews, tuning pull requests | Pass | 77 / 82 | 29 / 29.5 | 10 / 19 | $1.06 / $1.15 | |
+| GPT-6.3 Astra, 18 reviews, tuning pull requests | **Fail** | 76 / 79 | 30 / 32 | 3 / 2 | $1.92 / $2.27 | 3.65 / 4.52 |
+| Fable 5.2, nine reviews, against the built-in only | Pass | 40 / 40 | 16 / 15 | 3 to 4 / about 35 | $4.11 / $1.32 | 8.3 / 6.1 |
+
+- **Opus finds.** The limit was 89 and this version found 86. The owner accepted that afterwards, for fewer false claims and lower cost and time.
+- **Astra.** The pooled rules were set after the first round, which failed its own stricter ones. It had one more review with a false claim than allowed, and no result good enough to count as a win. Both rounds missed a serious problem in Django 17914, where a connection pool opened before a fork is shared by the child processes. In the first round the reviewer recorded it and then narrowed it away. The owner chose to ship on all models anyway.
+- **Unused pull requests.** Only three known problems could be checked there. The nine tuning pull requests shaped this version, so their results say less about other code.
+- **Fable.** No `v5b-43` review on Fable exists. The serious lead is one problem. Three claims have two differing grades and were left undecided. The rules give the same result whichever way they fall.
+- **Suggested fixes.** Graders marked fixes that would not work or would break something: 7 of 84 against 2 of 149 on Fable, 7 of 158 against 4 of 166 on Sonnet, and 2 of 165 against 2 of 136 on Astra. They were often not followed through other paths that use the same code. No limit covered them.
