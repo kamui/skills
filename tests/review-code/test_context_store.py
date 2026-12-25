@@ -383,7 +383,8 @@ def main() -> int:
                 if read.returncode != 0:
                     failures.append(f"{case}: reading {chunk_label(chunk)} exited {read.returncode}: {read.stderr}")
                     break
-                if fenced_body(section_of(read.stdout, "diff")) is None:
+                shown = fenced_body(section_of(read.stdout, "diff"))
+                if shown is None:
                     failures.append(f"{case}: no fenced diff when reading {chunk_label(chunk)}")
                     break
                 # Markdown adds line numbers for the reader. JSON gives the stored text byte for byte.
@@ -393,6 +394,13 @@ def main() -> int:
                         f"{case}: {chunk_label(chunk)} printed {len(body.encode('utf-8'))} bytes, "
                         f"inventory says {chunk['bytes']}"
                     )
+                stored_rows = body[:-1].split("\n") if body.endswith("\n") else body.split("\n")  # the fence ends a partial line
+                shown_rows = shown[:-1].split("\n")
+                if len(shown_rows) != len(stored_rows) or not all(
+                    row.endswith(stored) and re.fullmatch(r"(?: *b?\d+ | +)?", row[:len(row) - len(stored)])
+                    for row, stored in zip(shown_rows, stored_rows)
+                ):
+                    failures.append(f"{case}: {chunk_label(chunk)} in Markdown is not the stored text with line numbers")
                 recovered.append(body)
                 emitted += 1
                 inventory = section_of(read.stdout, "chunks")

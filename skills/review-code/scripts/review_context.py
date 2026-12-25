@@ -182,6 +182,7 @@ from typing import Any, Callable, Literal, Mapping, Optional, TextIO, TypedDict,
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's directory out
+sys.dont_write_bytecode = True  # the skill may be inside the checkout under review
 import candidates
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
@@ -205,7 +206,11 @@ DiffSection = Literal["diff", "delta-diff"]
 SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
 
-class ManifestEntry(TypedDict):
+class ManifestMarks(TypedDict, total=False):
+    unterminated: bool  # the head's last line has no newline, so `lines` leaves it out
+
+
+class ManifestEntry(ManifestMarks):
     status: str
     path: str
     old_path: Optional[str]
@@ -443,12 +448,13 @@ def parse_numstat(output: str) -> dict[str, tuple[str, str]]:
     return stats
 
 
-def count_lines_at_head(head: str, path: str, cwd: Optional[str]) -> int:
-    """Count the lines of `path` at `head`, as `git show <head>:<path> | wc -l`."""
+def count_lines_at_head(head: str, path: str, cwd: Optional[str]) -> tuple[int, bool]:
+    """Count the lines of `path` at `head`, as `git show <head>:<path> | wc -l`, and whether one more has no newline."""
     entry = run_git(["ls-tree", head, "--", literal_pathspec(path)], cwd)
     if entry.startswith("160000 commit "):
-        return 1  # The diff represents a gitlink as one Subproject commit line.
-    return run_git(["show", f"{head}:{path}"], cwd).count("\n")
+        return 1, False  # The diff represents a gitlink as one Subproject commit line.
+    text = run_git(["show", f"{head}:{path}"], cwd)
+    return text.count("\n"), bool(text) and not text.endswith("\n")
 
 
 def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[ManifestEntry]:
@@ -460,17 +466,19 @@ def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[Manif
     manifest: list[ManifestEntry] = []
     for status, old_path, path in name_status:
         insertions, deletions = numstat.get(path, ("0", "0"))
-        manifest.append(
-            {
-                "status": status,
-                "path": path,
-                "old_path": old_path,
-                "insertions": insertions,
-                "deletions": deletions,
-                "new": status == "A",
-                "lines": 0 if status == "D" else count_lines_at_head(head, path, cwd),
-            }
-        )
+        lines, unterminated = (0, False) if status == "D" else count_lines_at_head(head, path, cwd)
+        entry: ManifestEntry = {
+            "status": status,
+            "path": path,
+            "old_path": old_path,
+            "insertions": insertions,
+            "deletions": deletions,
+            "new": status == "A",
+            "lines": lines,
+        }
+        if unterminated:
+            entry["unterminated"] = True
+        manifest.append(entry)
     return manifest
 
 
@@ -1927,13 +1935,13 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
         if reader:
             return reader_brief(store, path, section, brief, part), 0
         return candidates.brief(brief, step_command(path, section, brief, False)), 0
-    again = step_command(path, section, "B", False)
+    again, hint = step_command(path, section, "B", False), candidates.section_flag(section)
     if record:
         unread = sum(chunk["section"] == section and not chunk["consumed"] for chunk in store["chunks"])
         if unread and not reader:
-            raise OutOfOrder(f"{unread} chunk(s) of {section} are not printed yet; read them with --next and finish the search before you record")
+            raise OutOfOrder(f"{unread} chunk(s) of {section} are not printed yet; read them with --next{hint} and finish the search before you record")
         before = candidates.missing_lists(store)
-        added, problems = candidates.add(store, record, sys.stdin.read())
+        added, problems = candidates.add(store, record, sys.stdin.read(), section)
         note = f"Recorded {candidates.span(added)}."
         if problems:
             return "\n".join([note, "Not recorded:", *(f"- {problem}" for problem in problems),
@@ -1948,7 +1956,7 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
     missing = candidates.missing_lists(store)
     if missing:
         raise OutOfOrder("\n".join(f"list {name} is not recorded; follow that brief yourself: run this script with "
-                                   f"--from {shlex.quote(os.path.abspath(path))} --brief {name}" for name in missing[:1]))
+                                   f"--from {shlex.quote(os.path.abspath(path))}{hint} --brief {name}" for name in missing[:1]))
     return candidates.tighten(store, again), 0
 
 

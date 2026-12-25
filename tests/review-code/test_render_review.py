@@ -875,8 +875,6 @@ class Derive(unittest.TestCase):
                     value = json.loads(path.read_text(encoding="utf-8"))
                     path.write_text(json.dumps(dict(value, threads=packet({"PRRT_kwDOABCD12": [1001]})["threads"])), encoding="utf-8")
                     extra = ["--packet", path]
-                if kind != "pull-request":  # a first local review has no prior item to answer with
-                    example["decisions"]["B2"] = {"same_as": "A1"}
                 result = run([RENDER, "--store", self.store(kind), *extra, "--stdin", private], cwd=self.repo, stdin=json.dumps(example))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 report = (private / "report.md").read_text(encoding="utf-8")

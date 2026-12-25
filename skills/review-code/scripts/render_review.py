@@ -150,6 +150,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Literal, Optional, TypedDict
 
+sys.dont_write_bytecode = True  # the skill may be inside the checkout under review
 import candidates as cd
 import forge_packet as fp
 import review_context as rc
@@ -1178,7 +1179,10 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
     if priority not in PRIORITIES or action not in ACTIONS or kind not in KINDS or not isinstance(blocking, bool):
         return None
     shown = after_title(prose["change"], title)
-    prose["change"] = shown if site is None else f"In `{site}`: {shown or prose['change']}"
+    if site is not None:
+        shown = shown or prose["change"]
+        shown = f"In `{site}`:" + ("\n" if cd.FENCED.match(shown) else " ") + shown
+    prose["change"] = shown
     paragraphs = [f"**[{priority}] [{action}] {title}**", render_finding_prose(prose)]
     if action == "consider":
         paragraphs.append(PERMISSION_SENTENCE)
@@ -2294,6 +2298,7 @@ def example_decisions(target: str = "pull-request") -> dict[str, Any]:
                               base_sha="b2c3d4e5f60718293a4b5c6d7e8f90123456789a", issues=["acme/payments#123"],
                               change_description="Add charge retries\n")
         answers["prior_items"] = []
+        answers["decisions"]["B2"] = {"same_as": "A1"}
     return answers
 
 
@@ -2399,18 +2404,33 @@ def object_or_empty(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def web_host(url: str) -> str | None:
+    """A web address's host, with the port unless it is the scheme's own, and never a login."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = "" if parts.port in (None, {"http": 80, "https": 443}.get(parts.scheme)) else f":{parts.port}"
+        return parts.hostname + port if parts.hostname else None
+    except ValueError:
+        return None
+
+
+def shown_issue(text: str) -> str | None:
+    """An unusable issue entry as a message may repeat it, or None when it may hold a login or token."""
+    address = re.fullmatch(r"(https?://[^\s?#@%]+)(?:[?#]\S*)?", text, re.IGNORECASE)
+    if address:
+        return address[1][:120]
+    return text[:120] if re.fullmatch(r"(?!.*//)[\w./-]+(?:#[0-9]+)?", text) else None
+
+
 def known_repository(record: Any, packet: Any, store: Any) -> tuple[str | None, str | None]:
-    """The reviewed repository as `owner/name`, and the packet's host, when the inputs name them.
+    """The reviewed repository as `owner/name`, and the packet's host with any port, when the inputs name them.
 
     The packet's address is split by the builder's rules, and a stored or supplied name passes the accounting
     check's rules, so a login, host or port never completes an issue number.
     """
     url = object_or_empty(packet).get("repository_url")
     named = rc.repository_name(url) if isinstance(url, str) else None
-    try:
-        host = urllib.parse.urlsplit(url).hostname if named else None
-    except ValueError:
-        host = None
+    host = web_host(url) if named else None
     stored = object_or_empty(object_or_empty(store).get("context")).get("repository")
     for name in (named, stored, object_or_empty(record).get("repository")):
         if isinstance(name, str) and re.fullmatch(r"[^/\s:]+/[^/\s:]+", name) and not holds_address_part(name):
@@ -2420,23 +2440,27 @@ def known_repository(record: Any, packet: Any, store: Any) -> tuple[str | None, 
 
 def normalize_issues(report: Report, run: dict[str, Any], repository: str | None, host: str | None) -> None:
     """Write each issue as `owner/repo#number`, and name each entry that is no GitHub issue or pull request."""
-    if not isinstance(run.get("issues"), list) or not all(isinstance(entry, str) for entry in run["issues"]):
+    if not isinstance(run.get("issues"), list):
         return  # read_run names the malformed list
-    hosts = "|".join(re.escape(name) for name in ("github.com", "www.github.com", host) if name)
+    hosts = {"github.com", "www.github.com", host} - {None}
     issues: list[str] = []
-    for entry in run["issues"]:
+    for number, entry in enumerate(run["issues"], 1):
+        if not isinstance(entry, str):
+            report.add("run.issues", "trailer-grammar", f"entry {number} is not text; write `owner/repo#number`")
+            continue
         text = entry.strip()
-        url = re.fullmatch(rf"https?://(?:{hosts})/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]+)(?:[/?#]\S*)?", text, re.IGNORECASE)
-        if url:
+        url = re.fullmatch(r"https?://[^/\s@]+/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]+)(?:[/?#]\S*)?", text, re.IGNORECASE)
+        if url and web_host(text) in hosts:
             text = f"{url[1]}#{url[2]}"
         elif re.fullmatch(r"#[0-9]+", text):
             if repository is None:
                 report.add("run.issues", "trailer-grammar", f"`{text}` does not say which repository; write `owner/repo{text}`")
                 continue
             text = repository + text
-        if not ISSUE_RE.match(text) or "://" in text:
-            shown = re.split(r"[?#]", re.sub(r"//.*@", "//", text))[0] if "://" in text else text  # never repeat a login or token
-            report.add("run.issues", "trailer-grammar", f"`{shown[:120]}` is not a GitHub issue or pull request; leave it out of "
+        if not ISSUE_RE.match(text) or "://" in text or holds_address_part(text.rpartition("#")[0]):
+            shown = shown_issue(text)
+            named = f"`{shown}`" if shown else f"entry {number}"
+            report.add("run.issues", "trailer-grammar", f"{named} is not a GitHub issue or pull request; leave it out of "
                        "`issues` and mention it in `summary.issue_fit`")
         elif text not in issues:
             issues.append(text)
@@ -2826,11 +2850,13 @@ def build_composition(answers: Any, store: dict[str, Any]) -> tuple[Any, cd.Buil
         built = cd.Built()
         built.problems.append("input: expected one JSON object with `decisions`")
         return answers, built
-    built = cd.build(answers.get("decisions"), store, answers.get("prior_items"))
+    delta = bool(object_or_empty(answers.get("run")).get("prior_head"))
+    built = cd.build(answers.get("decisions"), store, answers.get("prior_items"), delta)
+    flag = cd.section_flag(cd.section_in_use(store, delta))
     for key in ("findings", "questions"):
         if answers.get(key):
             built.problems.append(f"{key}: these come from the recorded candidates; record a new failure with "
-                                  "`review_context.py --from <store> --record B` and answer it in `decisions`")
+                                  f"`review_context.py --from <store>{flag} --record B` and answer it in `decisions`")
     return {**{key: value for key, value in answers.items() if key != "decisions"}, **built.items}, built
 
 
@@ -2838,7 +2864,8 @@ def own_words(built: cd.Built, violations: list[str]) -> list[str]:
     """Name each violation by its candidate, without what only repeats a problem the answers already have."""
     lines = []
     for line in violations:
-        if built.problems and ": status-consistency: " in line or any(f"`{identity}`" in line for identity in built.reported):
+        contradiction = ": status-consistency: " in line and "`status` must be one of" not in line
+        if built.problems and contradiction or any(f"`{identity}`" in line for identity in built.reported):
             continue
         for key, names in built.origin.items():
             line = re.sub(rf"^{key}\[(\d+)\]", lambda match: f"decisions.{names[int(match[1])]}", line)

@@ -8,8 +8,11 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -350,6 +353,73 @@ class Candidates(unittest.TestCase):
         self.finalize({"A1": {**keep, "at": "cart.py:7"}, "A2": {"drop": "x"}, "A3": keep})
         self.assertEqual([item["anchor"]["start_line"] for item in self.payload()], [7, 7])
 
+    def test_a_place_outside_the_change_is_not_moved(self):
+        """A line past the end, or an unchanged file with a changed file's name, needs the reviewer's correction."""
+        self.commit({"open.txt": "one\ntwo"}, "No final newline")
+        (self.repo / "sub").mkdir()
+        self.both((line("notes.md:2"), line("old.py:3"), line("sub/cart.py:7"), line("/elsewhere/cart.py:7"), line("cart.py:b900"),
+                   line("open.txt:2"), line(f"{self.repo}/cart.py:7"), line("notes.md:1-9")))
+        self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [False] * 5 + [True] * 3)
+        self.assertEqual([(item["path"], item["start"], item["end"]) for item in self.lists()["A"]["items"][5:]],
+                         [("open.txt", 2, 2), ("cart.py", 7, 7), ("notes.md", 1, 1)])
+        drop = {f"A{n}": {"drop": "x"} for n in range(2, 9)}
+        out = self.finalize({"A1": {"keep": "P3 consider bug", "at": "open.txt:3"}, **drop}, code=1)
+        self.assertIn("`open.txt:3` is no line range of the file, which has 2 lines", out)
+
+    def test_removed_line_is_anchored_in_the_old_version(self):
+        self.git("mv", "notes.md", "renamed.md")
+        self.commit({"renamed.md": "changed notes\n"}, "Rename")
+        extra = "\n".join(f"added {n}" for n in range(20)) + "\n"
+        self.commit({"cart.py": extra + head_files()["cart.py"]}, "Shift the lines")
+        self.build()
+        self.assertIn("\nb47 -    y = x + 5\n", self.step("--brief", "A", "--reader"))
+        reply = self.record("A", line("cart.py:b47"), line("cart.py:3", fix="Two."), line("cart.py:b46-b48", fix="Three."), line("old.py:b1", fix="Four."))
+        self.assertNotIn("cart.py:67", reply, "a candidate on the removed line covers that place")
+        shown = self.record("B", "none | the callers")
+        self.assertIn("\nA1 cart.py:b47 | ", shown)
+        self.assertIn("\nA3 cart.py:b46-b48 | ", shown)
+        self.assertIn("\nA4 old.py:1 | ", shown)
+        keep = {"keep": "P2 consider bug"}
+        self.finalize({"A1": {**keep, "seen": ["cart.py:b47"], "holds": "x.py:b3"}, "A2": {**keep, "at": "cart.py:b7-8"}, "A3": keep, "A4": keep})
+        self.assertEqual([(i["anchor"]["start_line"], i["anchor"]["end_line"], i["anchor"]["side"]) for i in self.payload()],
+                         [(47, 47, "LEFT"), (7, 8, "LEFT"), (46, 48, "LEFT"), (1, 1, "LEFT")])
+        batch = json.loads((self.private / "batch.json").read_text(encoding="utf-8"))
+        self.assertEqual([(c["path"], c["line"], c["side"]) for c in batch["comments"]][0], ("cart.py", 47, "LEFT"))
+
+    def test_changed_files_named_like_list_syntax(self):
+        self.commit({"none": "a\n", "A1": "b\n"}, "Odd names")
+        self.build()
+        self.record("A", line("none"), line("none", "Again.", "Wrong.", "Fix it.", "Is it?"), line("A1"), line("A1", "Again.", "Wrong.", "Fix it.", "Is it?"),
+                    "A2 | " + line("notes.md"))
+        items = self.lists()["A"]["items"]
+        self.assertEqual([(item["path"], item["fix"], item["doubt"]) for item in items],
+                         [("none", "Return `c`.", ""), ("none", "Fix it.", "Is it?"), ("A1", "Return `c`.", ""), ("A1", "Fix it.", "Is it?"),
+                          ("notes.md", "Return `c`.", "")])
+        self.assertIn("## Tighten", self.record("B", "none | the callers"))
+
+    def test_code_in_an_answer_is_published_as_written(self):
+        self.both((line(result="It prints `a  b`  and   stops.", fix="Print `x  y`."), line(fix="Two."), line(fix="Three.")))
+        self.assertEqual(self.lists()["A"]["items"][0]["result"], "It prints `a  b` and stops.")
+        block = "```suggestion\n    if x:\n        return  c\n```"
+        keep = {"keep": "P2 consider bug"}
+        self.finalize({"A1": keep, "A2": {**keep, "fix": f"Return   `c`\n\n{block}\nThen test\nit"},
+                       "A3": {**keep, "fix": f"Return `c`.\n~~~diff\n-  never\n~~~", "result": "It fails:\n```\nnever  ends\n```", "fix_at": "lib/x.py:3"}})
+        batch = json.loads((self.private / "batch.json").read_text(encoding="utf-8"))
+        first, second, third = (comment["body"] for comment in batch["comments"])
+        self.assertIn("**[P2] [consider] Print `x  y`**\n\nA caller passes 1. It prints `a  b` and stops.", first)
+        self.assertIn(f"**[P2] [consider] Return `c`**\n\nA caller passes 1. `f0` returns the wrong value. Then test it.\n\n{block}\n", second)
+        self.assertIn("**[P2] [consider] Return `c`**\n\nA caller passes 1. It fails: In `lib/x.py`:\n\n```\nnever  ends\n```\n\n~~~diff\n-  never\n~~~\n", third)
+
+    def test_no_bytecode_is_written_beside_the_scripts(self):
+        """The skill may be part of the checkout under review."""
+        copy = self.root / "skill"
+        shutil.copytree(SKILL, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        environment = {key: value for key, value in os.environ.items() if key not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
+        for name in ("review_context.py", "render_review.py", "forge_packet.py"):
+            subprocess.run([sys.executable, str(copy / "scripts" / name), "--help"], check=True, capture_output=True, env=environment)
+        self.assertEqual(sorted(path.name for path in (copy / "scripts").iterdir()),
+                         ["candidates.py", "forge_packet.py", "render_review.py", "review_context.py"])
+
     def test_scripts_run_isolated(self):
         self.build()
         result = subprocess.run([sys.executable, "-I", str(CONTEXT), "--from", str(self.store), "--brief", "A"], cwd=self.root, capture_output=True)
@@ -504,12 +574,23 @@ class Candidates(unittest.TestCase):
             self.assertEqual(out.count(f"decisions.{name}: a must-fix, security or compatibility finding needs `seen`"), 1)
         self.assertNotIn("candidate task", out)
         self.assertFalse((self.private / "report.md").exists())
+        for status, wanted in (("Approve", 1), ("Approved", 0)):  # a contradiction may only repeat the missing proof
+            out = self.finalize({f"A{n}": {"keep": "P1 must-fix bug"} for n in range(1, 8)}, code=1, status=status)
+            self.assertEqual(out.count("status-consistency"), wanted)
         # The repair is made in place.
         fixed = json.loads((self.private / "decisions.json").read_text(encoding="utf-8"))
         fixed["decisions"] = {f"A{n}": {"drop": "Not a fault."} for n in range(1, 8)}
         fixed["record"]["verification"]["outstanding"] = []
         (self.private / "decisions.json").write_text(json.dumps(fixed), encoding="utf-8")
         self.finalize({}, again=True)
+
+    def test_unusable_repair_site_is_named(self):
+        self.both((line(), line(fix="Two."), line(fix="Three.")))
+        keep = {"keep": "P2 consider bug"}
+        out = self.finalize({"A1": {**keep, "fix_at": "cart.py:7\nlib/x.py:3"}, "A2": {**keep, "fix_at": "cart.py:b7"}, "A3": {"keep": "P9 bug"}}, code=1)
+        for name in ("A1", "A2"):
+            self.assertIn(f"decisions.{name}: `fix_at` is one place at the head", out)
+        self.assertIn("decisions.A3: `keep` is a priority", out)
 
     def test_stage_problems_name_the_candidate(self):
         self.both()
@@ -555,14 +636,23 @@ class Candidates(unittest.TestCase):
         self.assertEqual(out.count("run.issues"), len(others))
         # An address with a login or token is refused without repeating either.
         for entry in ("https://dummy@github.com/acme/cart/issues/9", "https://us/er:dummy@github.com/acme/cart/issues/9",
-                      "https://tracker.example/T-1?token=dummy", "https://tracker.example/T-1#dummy"):
-            out = self.issues(entry, code=1)
-            self.assertIn("is not a GitHub issue or pull request", out)
-            self.assertNotIn("dummy", out)
+                      "https://tracker.example/T-1?token=dummy", "https://tracker.example/T-1#dummy", "//tracker.example/T-1?token=dummy",
+                      "//us:dummy@tracker.example/T-1", "dummy@tracker.example:acme/cart", "dummy@tracker.example:acme/cart#7",
+                      "tracker.example/T-1?token=dummy", "tracker.example/T-1#dummy"):
+            with self.subTest(entry=entry):
+                out = self.issues("#7", entry, code=1)
+                self.assertIn("is not a GitHub issue or pull request", out)
+                self.assertNotIn("dummy", out)
+        self.assertIn("run.issues: trailer-grammar: entry 2 is not a GitHub issue", out)
         out = self.issues("#7", "acme/cart#8", code=1, repository=str(self.repo))
         self.assertIn("`#7` does not say which repository; write `owner/repo#7`", out)
         self.assertEqual(out.count("run.issues"), 1)
-        self.assertIn("must be a list of `owner/repo#number`", self.issues(7, code=1))
+        out = self.issues(7, "CART-42", "#8", None, code=1)
+        for text in ("entry 1 is not text; write `owner/repo#number`", "`CART-42` is not a GitHub issue", "entry 4 is not text"):
+            self.assertIn(text, out)
+        self.assertEqual(out.count("run.issues"), 3)
+        out = self.finalize({"A1": {"drop": "x"}}, code=1, run={"issues": "#7", "specs": []})
+        self.assertIn("must be a list of `owner/repo#number`", out)
 
     def test_issue_numbers_follow_the_repository_name_rules(self):
         """A short number is completed only from a name the context builder or the accounting check accepts."""
@@ -572,7 +662,17 @@ class Candidates(unittest.TestCase):
         self.assertEqual(name(stored="@acme/cart"), ("@acme/cart", None))
         self.assertEqual(name(record="My%20Team/cart")[0], "My%20Team/cart")
         self.assertEqual(name(record="acme/other", stored="acme/cart")[0], "acme/cart")
-        self.assertEqual(name(stored="acme/cart", url="https://git.example:8443/group/sub/lib.git"), ("sub/lib", "git.example"))
+        self.assertEqual(name(stored="acme/cart", url="https://git.example:8443/group/sub/lib.git"), ("sub/lib", "git.example:8443"))
+        self.assertEqual(name(url="https://dummy@git.example:443/acme/cart"), ("acme/cart", "git.example"))
+        for host, link, wanted in (("git.example:8443", "https://git.example:8443/acme/cart/issues/7", ["acme/cart#7"]),
+                                   ("git.example", "https://GIT.example:443/acme/cart/pull/7", ["acme/cart#7"]),
+                                   ("git.example:8443", "https://git.example/acme/cart/issues/7", []),
+                                   ("git.example", "https://git.example:8443/acme/cart/issues/7", []),
+                                   (None, "https://git.example:port/acme/cart/issues/7", [])):
+            with self.subTest(host=host, link=link):
+                report, run = rr.Report(), {"issues": [link]}
+                rr.normalize_issues(report, run, "acme/cart", host)
+                self.assertEqual((run["issues"], len(report.lines)), (wanted, 0 if wanted else 1))
         for value in ("dummy@example.invalid/cart", "example.invalid:2222/cart", "user%3Adummy/cart", "file:/cart", "/srv/cart", "/cart", "cart", None):
             with self.subTest(value=value):
                 self.assertEqual(name(record=value), (None, None))
@@ -625,6 +725,47 @@ class Candidates(unittest.TestCase):
         changes["run"]["prior_head"] = self.git("rev-parse", "main")
         out = self.finalize({"A1": {"drop": "x"}, "B1": {"drop": "x"}}, "--prior-record", prior, code=1, **changes)
         self.assertIn("the store was built for prior head", out)
+
+    def test_recovery_commands_keep_the_section(self):
+        old = self.git("rev-parse", "HEAD")
+        self.commit({"notes.md": "changed notes\nmore\n"}, "Follow up")
+        delta, full = ("--section", "delta-diff"), ()
+        for section, prior in ((delta, old), (full, None)):
+            for recorded, absent in (("A", "B"), ("B", "A")):
+                with self.subTest(section=section, absent=absent):
+                    self.build("--prior-head", old, "--base-ref", "main", "--chunk-bytes", "900")
+                    while "(0 remaining)" not in self.step(*(section or delta), "--next"):  # the other section stays unread
+                        pass
+                    self.step(*section, "--record", recorded, "--reader", stdin=line("notes.md:2") + "\n")
+                    flag = " --section delta-diff" if section else ""
+                    run = {"issues": [], "specs": [], **({"prior_head": prior} if prior else {})}
+                    shown = self.step(*section, "--candidates", code=1)
+                    self.assertIn(f"--from {self.store}{flag} --brief {absent}\n", shown)
+                    out = self.finalize({"A1": {"drop": "x"}, "C1": {"drop": "x"}}, code=1, run=run, findings=[{"id": "a/b"}])
+                    self.assertIn(f"`review_context.py --from <store>{flag} --brief {absent}`", out)
+                    self.assertEqual(out.count(f"`review_context.py --from <store>{flag} --record B`"), 2 if recorded == "A" else 3)
+                    if section:
+                        command = shlex.split(shown.partition("run this script with ")[2])
+                        record = shlex.split(re.search(r"^python3 (.*) <<'LIST'$", self.script(CONTEXT, *command), re.MULTILINE)[1])
+                        self.assertIn("## Tighten", self.script(*record, stdin="none | the callers\n"))
+                    else:
+                        self.assertNotIn("--section", shown + out)
+                        self.assertIn("read them with --next and finish", self.step("--record", absent, stdin="none | x", code=1))
+        self.build("--prior-head", old, "--base-ref", "main", "--chunk-bytes", "900")
+        self.assertIn("read them with --next --section delta-diff and finish", self.step(*delta, "--record", "A", stdin="none | x", code=1))
+        self.assertIn("--section delta-diff --brief A`", self.finalize({}, code=1, run={"issues": [], "specs": [], "prior_head": old}))
+
+    def test_a_delta_numbers_deleted_lines_at_the_prior_head(self):
+        old = self.git("rev-parse", "HEAD")
+        self.commit({"cart.py": head_files()["cart.py"].replace("y = x + 1", "y = x")}, "Follow up")
+        self.build("--prior-head", old, "--base-ref", "main")
+        section = ("--section", "delta-diff")
+        self.step(*section, "--record", "A", "--reader", stdin=line("cart.py:b11") + "\n")
+        self.step(*section, "--record", "B", "--reader", stdin="none | the callers\n")
+        self.assertFalse(self.lists()["A"]["items"][0]["placed"])
+        run = {"issues": [], "specs": [], "prior_head": old}
+        out = self.finalize({"A1": {"keep": "P3 consider bug"}}, code=1, run=run)
+        self.assertIn("`cart.py:b11` is no changed line (a delta's `b` lines count from the prior head); add `at`", out)
 
     def test_build_with_prior_head_leaves_the_scope_to_the_reviewer(self):
         out = self.script(CONTEXT, "--base", "main", "--head", "topic", "--store", self.root / "s.json", "--brief", "A", "--prior-head", "main", code=2)

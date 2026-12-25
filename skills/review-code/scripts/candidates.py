@@ -9,11 +9,14 @@ never drops or rewords one. It asks for `holds`, what the reviewer checked, and 
 The store keeps the lists under `candidates`, by brief:
     {"A": {"items": [ITEM, ...], "none": "what was searched" or null, "complete": true}, "B": ...}
     ITEM: {"id": "A1", "path", "start", "end" (null for a whole file), "trigger", "result", "fix", "doubt",
-           "placed": false when the location is no changed line, so the answer must give `at`}
+           "placed": false when the location is no changed line, so the answer must give `at`,
+           "side": "LEFT" only for a deleted line of a file that still exists}
 
 Input of `--record`, one line per candidate, with ` | ` inside code protected by backticks:
     path:start-end | who triggers it and how | faulty step and what they see | fix | doubt, if any
     none | what was searched
+A deleted line is `path:b42` or `path:b42-b44`, as the full diff labels it. A delta's `b` numbers count lines at
+the prior head, where no comment can go, so such a location needs `at`.
 
 `decisions` maps every recorded id to exactly one answer:
     {"keep": "P2 consider bug", "seen": ["path:line"], "trace": "..."}   seen and trace required on
@@ -29,6 +32,7 @@ titles and `settled_by` ask for something, so they are not checked.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 from typing import Any, Iterable, Optional
@@ -40,9 +44,10 @@ MAX_TITLE = 90
 MAX_HUNKS = 40
 NEAR = 3  # lines, git's usual context
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
-PLACE = re.compile(r"(?P<path>.+?)(?::L?(?P<start>\d+)(?:-L?(?P<end>\d+))?(?:,\s*[\dL-]+)*)?")  # the first of several ranges
-SEEN = re.compile(r"\S.*:\d+(?:-\d+)?")
-CITED = re.compile(r"[^\s:]:\d+")  # a path:line somewhere in a sentence
+FENCED = re.compile(r"^ {0,3}(?P<fence>`{3,}(?!.*`)|~{3,}).*(?:[\s\S]*?\n {0,3}(?P=fence)[`~]*[ \t]*$|[\s\S]*\Z)", re.MULTILINE)
+PLACE = re.compile(r"(?P<path>.+?)(?::(?P<old>b?)L?(?P<start>\d+)(?:-(?:(?P=old))?L?(?P<end>\d+))?(?:,\s*[\dbL-]+)*)?")  # the first of several ranges
+SEEN = re.compile(r"\S.*:b?\d+(?:-b?\d+)?")
+CITED = re.compile(r"[^\s:]:b?\d+")  # a path:line somewhere in a sentence
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # A word inside a name, an option, a path or a call, such as `read-only`, `--skip-tests` or `any(`, is no claim.
 WORD = r"(?<![\w./-])(?:{})(?![\w/(-])"
@@ -80,8 +85,8 @@ def section(name: str, **values: str) -> str:
 
 
 def mask(text: str) -> str:
-    """The text with every code span blanked, same length."""
-    return CODE_SPAN.sub(lambda match: "x" * len(match[0]), text)
+    """The text with every fenced block and code span blanked, same length."""
+    return CODE_SPAN.sub(lambda match: "x" * len(match[0]), FENCED.sub(lambda match: "x" * len(match[0]), text))
 
 
 def flagged(*texts: str) -> dict[str, list[str]]:
@@ -91,14 +96,30 @@ def flagged(*texts: str) -> dict[str, list[str]]:
     return {name: hits for name, hits in found.items() if hits}
 
 
+def one_line(prose: str) -> str:
+    """The prose on one line, with the spacing inside code spans kept."""
+    parts, last = [], 0
+    for span in CODE_SPAN.finditer(prose):
+        parts += [re.sub(r"\s+", " ", prose[last:span.start()]), span[0]]
+        last = span.end()
+    return "".join([*parts, re.sub(r"\s+", " ", prose[last:])]).strip()
+
+
 def sentence(text: str) -> str:
-    text = " ".join(text.split())
-    return text if text.endswith((".", "!", "?")) else text + "."
+    """The text on one line with an end mark. A fenced block keeps its own lines."""
+    parts, last = [], 0
+    for start, end in [*(block.span() for block in FENCED.finditer(text)), (len(text), len(text))]:
+        prose = one_line(text[last:start])
+        ended = not prose or prose.endswith((".", "!", "?", ":") if start < end else (".", "!", "?"))
+        parts += [prose if ended else prose + ".", text[start:end]]
+        last = end
+    return "\n".join(filter(None, parts))
 
 
 def title_of(fix: str) -> str:
     """The fix's first sentence, cut between words when it is long."""
-    fix = " ".join(fix.split())
+    block = FENCED.search(fix)
+    fix = one_line(fix[:block.start()]).rstrip(":") if block else one_line(fix)
     end = re.search(r"[.!?](?=\s|$)", mask(fix))
     title = fix[:end.start()] if end else fix
     if len(title) > MAX_TITLE:
@@ -116,11 +137,26 @@ def slug(text: str, words: int) -> str:
 # --- recording ----------------------------------------------------------------
 
 
-def known_paths(manifest: list[Any]) -> dict[str, Any]:
-    """Every changed path, renamed ones under both names, to its manifest row."""
-    rows = {row["old_path"]: row for row in manifest if row.get("old_path")}
-    rows.update({row["path"]: row for row in manifest})
-    return rows
+def known_paths(context: Any) -> dict[str, Any]:
+    """Every changed path, renamed ones under both names, to its manifest row with the old line ranges its hunks cover."""
+    old_lines: dict[str, list[tuple[int, int]]] = {}
+    for span in context.get("ranges") or []:
+        if isinstance(span, dict) and span.get("side") == "merge-base":
+            old_lines.setdefault(span["path"], []).append((span["start"], span["end"]))
+    rows = [{**row, "old_lines": old_lines.get(row.get("old_path") or row["path"], [])}
+            for row in context.get("manifest") or [] if isinstance(row, dict) and isinstance(row.get("path"), str)]
+    return {**{row["old_path"]: row for row in rows if row.get("old_path")}, **{row["path"]: row for row in rows}}
+
+
+def within_checkout(path: str) -> str:
+    """An absolute path inside the current checkout as git names it, and any other path as it is."""
+    here = Path.cwd()
+    root = next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), None)
+    if root is None or not os.path.isabs(path):
+        return path
+    folder, name = os.path.split(path)
+    relative = os.path.relpath(os.path.join(os.path.realpath(folder), name), os.path.realpath(root))
+    return path if relative.startswith("..") else relative
 
 
 def parse_place(text: str, known: dict[str, Any]) -> dict[str, Any]:
@@ -129,44 +165,51 @@ def parse_place(text: str, known: dict[str, Any]) -> dict[str, Any]:
     if match is None:
         raise BadLine("the location is empty")
     named = match["path"]
-    row = known.get(named) or known.get(re.sub(r"^(?:\./|[ab]/)", "", named))
-    if row is None:
-        tails = {entry["path"]: entry for path, entry in known.items() if named.endswith("/" + path)}
-        row = next(iter(tails.values())) if len(tails) == 1 else None
+    row = known.get(named) or known.get(re.sub(r"^(?:\./|[ab]/)", "", named)) or known.get(within_checkout(named))
     if row is None:
         raise BadLine(f"`{named}` is not a changed file")
     if match["start"] is None:
         return {"path": row["path"], "start": None, "end": None}
     start, end = int(match["start"]), int(match["end"] or match["start"])
-    length = None if row["status"].startswith("D") else row["lines"] + 1  # an unterminated last line is not counted
-    if start < 1 or end < start or (length is not None and start > length):
-        raise BadLine(f"`{text.strip()}` is no line range of the file" + ("" if length is None else f", which has {row['lines']} lines"))
-    return {"path": row["path"], "start": start, "end": end if length is None else min(end, length)}
+    deleted = row["status"].startswith("D")
+    if deleted or match["old"]:
+        last = next((stop for first, stop in row["old_lines"] if first <= start <= stop), 0)
+        limits = "of the old version in the diff"
+    else:
+        last = row["lines"] + bool(row.get("unterminated"))
+        limits = f"of the file, which has {last} lines"
+    if start < 1 or end < start or start > last:
+        raise BadLine(f"`{text.strip()}` is no line range {limits}")
+    return {"path": row["path"], "start": start, "end": min(end, last), **({"side": "LEFT"} if match["old"] and not deleted else {})}
 
 
-def locate(text: str, known: dict[str, Any]) -> dict[str, Any]:
+def locate(text: str, known: dict[str, Any], section: str) -> dict[str, Any]:
     """The recorded location, kept as written when no changed line matches it. The answer then names one."""
     try:
-        return {**parse_place(text, known), "placed": True}
+        place = parse_place(text, known)
+        if "side" not in place or section == "diff":
+            return {**place, "placed": True}
     except BadLine:
-        return {"path": text.strip().strip("`"), "start": None, "end": None, "placed": False}
+        pass
+    return {"path": text.strip().strip("`"), "start": None, "end": None, "placed": False}
 
 
 def place_text(item: dict[str, Any]) -> str:
     if item["start"] is None:
         return item["path"]
-    return f"{item['path']}:{item['start']}" + (f"-{item['end']}" if item["end"] != item["start"] else "")
+    mark = "b" if "side" in item else ""
+    return f"{item['path']}:{mark}{item['start']}" + (f"-{mark}{item['end']}" if item["end"] != item["start"] else "")
 
 
-def split_fields(line: str) -> list[str]:
+def split_fields(line: str, known: dict[str, Any]) -> list[str]:
     line = re.sub(r"^\|\s*|\s*\|$", "", line.strip())
     cuts = [(match.start(), match.end()) for match in re.finditer(r"\s\|(?=\s|$)", mask(line))]
     starts, ends = [0, *(end for _start, end in cuts)], [*(start for start, _end in cuts), len(line)]
     fields = [line[start:end].strip() for start, end in zip(starts, ends)]
-    return fields[1:] if len(fields) > 4 and re.fullmatch(r"[AB]?\d{1,2}[.):]?", fields[0]) else fields
+    return fields[1:] if len(fields) > 4 and fields[0] not in known and re.fullmatch(r"[AB]?\d{1,2}[.):]?", fields[0]) else fields
 
 
-def parse_lines(text: str, known: dict[str, Any]) -> tuple[list[dict[str, Any]], Optional[str], list[str]]:
+def parse_lines(text: str, known: dict[str, Any], section: str) -> tuple[list[dict[str, Any]], Optional[str], list[str]]:
     """The usable candidates, what an empty search covered, and one problem per unusable line."""
     items: list[dict[str, Any]] = []
     none: Optional[str] = None
@@ -175,16 +218,16 @@ def parse_lines(text: str, known: dict[str, Any]) -> tuple[list[dict[str, Any]],
     if not lines:
         problems.append("nothing was sent; send one line per candidate, or `none | what you searched`")
     for line in lines:
-        fields = split_fields(line)
+        fields = split_fields(line, known)
         try:
-            if fields[0].lower() == "none":
+            if fields[0].lower() == "none" and not (len(fields) > 3 and fields[0] in known):
                 if len(fields) < 2 or not fields[1]:
                     raise BadLine("say what you searched: `none | what you searched`")
                 none = " ".join(fields[1:])
                 continue
             if len(fields) not in (4, 5) or not all(fields[:4]):
                 raise BadLine(f"expected 4 filled fields and an optional doubt, got {len(fields)}. Put code that contains ` | ` in backticks")
-            items.append({**locate(fields[0], known), "trigger": sentence(fields[1]), "result": sentence(fields[2]),
+            items.append({**locate(fields[0], known, section), "trigger": sentence(fields[1]), "result": sentence(fields[2]),
                           "fix": sentence(fields[3]), "doubt": fields[4] if len(fields) == 5 else ""})
         except BadLine as error:
             problems.append(f"`{line.strip()[:70]}`: {error}")
@@ -204,10 +247,23 @@ def all_items(store: Any) -> list[dict[str, Any]]:
     return [item for letter in LETTERS for item in (lists_of(store).get(letter) or {}).get("items", [])]
 
 
-def add(store: Any, letter: str, text: str) -> tuple[list[dict[str, Any]], list[str]]:
+def section_flag(section: str) -> str:
+    return "" if section == "diff" else f" --section {section}"
+
+
+def section_in_use(store: Any, delta: bool) -> str:
+    """The section the recorded lists were searched in, or the declared scope when there is no list."""
+    recorded = [entry.get("section", "diff") for entry in lists_of(store).values()]
+    delta = "delta-diff" in recorded if recorded else delta and bool((store.get("context") or {}).get("delta"))
+    return "delta-diff" if delta else "diff"
+
+
+def add(store: Any, letter: str, text: str, section: str = "diff") -> tuple[list[dict[str, Any]], list[str]]:
     """Append the usable lines to one list. A resent line is not added twice, so a retry is safe."""
     entry = store.setdefault("candidates", {}).setdefault(letter, {"items": [], "none": None, "complete": False})
-    parsed, none, problems = parse_lines(text, known_paths(store["context"]["manifest"]))
+    if section != "diff":
+        entry["section"] = section
+    parsed, none, problems = parse_lines(text, known_paths(store["context"]), section)
     added = []
     for item in parsed:
         if all({**item, "id": old["id"]} != old for old in entry["items"]):
@@ -220,31 +276,38 @@ def add(store: Any, letter: str, text: str) -> tuple[list[dict[str, Any]], list[
 
 
 def changed_runs(blocks: Iterable[Any]) -> list[dict[str, Any]]:
-    """Each changed place in the stored diff, by its lines at the head, or at the base for a deleted file."""
+    """Each changed place in the stored diff, by its lines at the head, or at the base for a deleted file.
+
+    `old` holds its first and last line in the old version.
+    """
     runs: list[dict[str, Any]] = []
     for block in blocks:
         body = block["text"].split("\n")
-        deleted, inside, line, last = any(row.startswith("deleted file mode") for row in body[:6]), False, 0, None
+        deleted, inside, line, old, last = any(row.startswith("deleted file mode") for row in body[:6]), False, 0, 0, None
         for row in body:
             hunk = HUNK.match(row)
             if hunk:
-                inside, line, last = True, int(hunk[1] if deleted else hunk[2]), None
+                inside, line, old, last = True, int(hunk[1] if deleted else hunk[2]), int(hunk[1]), None
             elif inside and row[:1] in ("+", "-"):
                 if last is not None and line - last["end"] <= NEAR:
-                    last["end"] = max(last["end"], line)
+                    last["end"], last["old"][1] = max(last["end"], line), max(last["old"][1], old)
                 else:
-                    last = {"path": block["path"], "start": max(line, 1), "end": max(line, 1)}
+                    last = {"path": block["path"], "start": max(line, 1), "end": max(line, 1), "old": [old, old]}
                     runs.append(last)
                 line += deleted or row[0] == "+"
+                old += row[0] == "-"
             elif inside and row[:1] in (" ", ""):  # diff.suppressBlankEmpty prints an empty context line bare
                 line += 1
+                old += 1
     return runs
 
 
 def without_candidate(runs: list[dict[str, Any]], items: list[dict[str, Any]]) -> list[str]:
     def covered(run: dict[str, Any]) -> bool:
-        return any(item["path"] == run["path"] and (item["start"] is None or (
-            item["start"] <= run["end"] + NEAR and item["end"] >= run["start"] - NEAR)) for item in items)
+        def near(item: dict[str, Any]) -> bool:
+            start, end = run["old"] if "side" in item else (run["start"], run["end"])
+            return item["start"] is None or (item["start"] <= end + NEAR and item["end"] >= start - NEAR)
+        return any(item["path"] == run["path"] and near(item) for item in items)
     return [place_text(run) for run in runs if not covered(run)]
 
 
@@ -334,13 +397,14 @@ def proof_of(answer: dict[str, Any], required: bool) -> tuple[Optional[str], str
     return " ".join(filter(None, [sentence(trace) if trace else "", f"Lines: {', '.join(p.strip() for p in cited)}." if cited else ""])), ""
 
 
-def build(decisions: Any, store: Any, prior_items: Any) -> Built:
+def build(decisions: Any, store: Any, prior_items: Any, delta: bool = False) -> Built:
     """Turn one answer per candidate into findings and questions. Every problem is collected."""
     built = Built()
-    known = known_paths([row for row in (store.get("context") or {}).get("manifest") or []
-                         if isinstance(row, dict) and isinstance(row.get("path"), str)])
+    known = known_paths(store.get("context") or {})
+    section_used = section_in_use(store, delta)
+    command = f"review_context.py --from <store>{section_flag(section_used)}"
     for letter in missing_lists(store):
-        built.problems.append(f"decisions: list {letter} is not recorded; run `review_context.py --from <store> --brief {letter}` and follow it")
+        built.problems.append(f"decisions: list {letter} is not recorded; run `{command} --brief {letter}` and follow it")
     items = all_items(store)
     if not isinstance(decisions, dict):
         built.problems.append("decisions: map every recorded id to its answer")
@@ -350,7 +414,7 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
     if unanswered:
         built.problems.append(f"decisions: no answer for {', '.join(unanswered)}")
     for name in sorted(set(decisions) - recorded):
-        built.problems.append(f"decisions.{name[:20]}: never recorded; add a new failure with `review_context.py --from <store> --record B`")
+        built.problems.append(f"decisions.{name[:20]}: never recorded; add a new failure with `{command} --record B`")
     prior = {row["id"] for row in prior_items if isinstance(row, dict) and isinstance(row.get("id"), str)} if isinstance(prior_items, list) else set()
     given = {answer["id"] for answer in decisions.values() if isinstance(answer, dict) and isinstance(answer.get("id"), str)}
     taken = prior | given
@@ -397,13 +461,14 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
                 problem(name, f"at: {error}")
                 continue
         elif not item["placed"]:
-            problem(name, f"`{item['path']}` is no changed line; add `at` with the changed lines that cause the failure, as `path:start-end`")
+            prior_line = " (a delta's `b` lines count from the prior head)" if section_used != "diff" and re.search(r":b\d", item["path"]) else ""
+            problem(name, f"`{item['path']}` is no changed line{prior_line}; add `at` with the changed lines that cause the failure, as `path:start-end`")
             continue
         row = known.get(place["path"], {})
         anchor: dict[str, Any] = {"type": "file", "path": place["path"]}
         if place["start"] is not None:
             anchor = {"type": "line", "path": place["path"], "start_line": place["start"], "end_line": place["end"],
-                      "side": "LEFT" if str(row.get("status", "")).startswith("D") else "RIGHT"}
+                      "side": "LEFT" if "side" in place or str(row.get("status", "")).startswith("D") else "RIGHT"}
         trigger, result = sentence(text_of(answer, "trigger", item["trigger"])), sentence(text_of(answer, "result", item["result"]))
         fix = sentence(text_of(answer, "fix", item["fix"]))
         title = text_of(answer, "title") or (value if kind == "question" else title_of(fix))
@@ -428,7 +493,7 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
             wrong = proof_of(answer, False)[1]
             if wrong:
                 problem(name, wrong)
-            entry.update(evidence=text_of(answer, "evidence"), why_it_matters=f"Possible failure: {trigger} {result}",
+            entry.update(evidence=text_of(answer, "evidence"), why_it_matters="Possible failure: " + ("\n" if "\n" in trigger else " ").join([trigger, result]),
                          answer=text_of(answer, "settled_by"), anchor=anchor)
             built.items["questions"].append(entry)
             built.origin["questions"].append(name)
@@ -445,8 +510,11 @@ def build(decisions: Any, store: Any, prior_items: Any) -> Built:
             entry["source"] = text_of(answer, "source")
         if "fix_at" in answer:
             site = PLACE.fullmatch(text_of(answer, "fix_at"))
-            entry["fix"] = {"path": site["path"], **({"start_line": int(site["start"]), "end_line": int(site["end"] or site["start"])}
-                                                     if site["start"] else {})}
+            if site is None or site["old"]:
+                problem(name, "`fix_at` is one place at the head, as `path` or `path:start-end`")
+            else:
+                entry["fix"] = {"path": site["path"], **({"start_line": int(site["start"]), "end_line": int(site["end"] or site["start"])}
+                                                         if site["start"] else {})}
         proof, wrong = proof_of(answer, action[0] == "must-fix" or rest[0] in PROVEN_KINDS)
         if wrong:
             problem(name, wrong)
