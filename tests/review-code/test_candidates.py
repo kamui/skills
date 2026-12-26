@@ -451,15 +451,20 @@ class Candidates(unittest.TestCase):
                          [("notes.md", "Twice more.", "Is it?"), ("A1", "notes.md.", "Fix it.")])
 
     def test_files_that_only_a_delta_changes_keep_their_rows(self):
-        self.commit({"none": "a\n", "A1": "b\n"}, "Odd names")
+        (self.repo / "a").mkdir()
+        self.commit({"none": "a\n", "A1": "b\n", "a/cart.py": "c\n", "notes.md:1": "d\n"}, "Odd names")
         old = self.git("rev-parse", "HEAD")
-        for name in ("none", "A1"):
+        for name in ("none", "A1", "a/cart.py", "notes.md:1"):
             (self.repo / name).unlink()
         self.commit({}, "Remove them")
         self.build("--prior-head", old, "--base-ref", "main")
-        rows = line("none"), line("A1", "Again.", "Wrong.", "Fix it.", "Is it?"), "A2 | " + line("notes.md")
+        rows = [line("none"), line("A1", "Again.", "Wrong.", "Fix it.", "Is it?"), "A2 | " + line("notes.md")]
+        moved = ["a/cart.py", "a/cart.py:1", "notes.md:1", "./notes.md:1"]  # each also reads as a file of the full diff
+        rows += [line(place) for place in [*moved, "b/cart.py:7"]]
         self.step("--section", "delta-diff", "--record", "A", "--reader", stdin="\n".join(rows) + "\n")
-        self.assertEqual([(item["path"], item["fix"], item["doubt"], item["placed"]) for item in self.lists()["A"]["items"]],
+        items = self.lists()["A"]["items"]
+        self.assertEqual([(item["path"], item["placed"]) for item in items[3:]], [*((place, False) for place in moved), ("cart.py", True)])
+        self.assertEqual([(item["path"], item["fix"], item["doubt"], item["placed"]) for item in items[:3]],
                          [("none", "Return `c`.", "", False), ("A1", "Fix it.", "Is it?", False), ("notes.md", "Return `c`.", "", True)])
 
     def test_code_in_an_answer_is_published_as_written(self):

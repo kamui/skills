@@ -17,7 +17,7 @@ Input of `--record`, one line per candidate, with ` | ` inside code protected by
     none | what was searched
 A deleted line is `path:b42` or `path:b42-b44`, as the full diff labels it. A delta counts deleted lines from the
 prior head, where no comment can go, so such a location needs `at`, and so does a line of a deleted file. A range
-keeps only its deleted lines. `./` in front of a path means that file, whatever its name looks like.
+keeps only its deleted lines, in one hunk. `./` in front of a path means that file, whatever its name looks like.
 
 `decisions` maps every recorded id to exactly one answer:
     {"keep": "P2 consider bug", "seen": ["path:line"], "trace": "..."}   seen and trace required on
@@ -220,10 +220,20 @@ def in_old_version(text: str, known: dict[str, Any]) -> bool:
     return bool(match["old"]) or row is not None and row["status"].startswith("D")
 
 
-def locate(text: str, known: dict[str, Any], section: str) -> dict[str, Any]:
+def only_in_section(text: str, known: dict[str, Any], names: dict[str, Any]) -> bool:
+    """Whether a location names a file of the searched section that the full diff leaves out."""
+    written = text.strip().strip("`")
+    written = written[2:] if written.startswith("./") else written
+    match = PLACE.fullmatch(written)
+    return any(name in names and name not in known for name in (written, match["path"] if match else ""))
+
+
+def locate(text: str, known: dict[str, Any], names: dict[str, Any], section: str) -> dict[str, Any]:
     """The recorded location, kept as written when no changed line matches it. The answer then names one."""
     try:
         place = parse_place(text, known)
+        if only_in_section(text, known, names):
+            raise BadLine("the full diff does not change this file")
         if section == "diff" or place["start"] is None or not in_old_version(text, known):
             return {**place, "placed": True}
     except BadLine:
@@ -275,7 +285,7 @@ def parse_lines(text: str, known: dict[str, Any], names: dict[str, Any], section
                 continue
             if len(fields) not in (4, 5) or not all(fields[:4]):
                 raise BadLine(f"expected 4 filled fields and an optional doubt, got {len(fields)}. Put code that contains ` | ` in backticks")
-            items.append({**locate(fields[0], known, section), "trigger": sentence(fields[1]), "result": sentence(fields[2]),
+            items.append({**locate(fields[0], known, names, section), "trigger": sentence(fields[1]), "result": sentence(fields[2]),
                           "fix": sentence(fields[3]), "doubt": fields[4] if len(fields) == 5 else ""})
         except BadLine as error:
             problems.append(f"`{line.strip()[:70]}`: {error}")
