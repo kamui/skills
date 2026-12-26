@@ -14,7 +14,7 @@ Inspect the `delta-*` sections of the `--prior-head` store. Review `delta-diff` 
 
 When `ancestor: yes`, even on a full diff, report a new `consider` finding only if changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a prior question or `Unfinished verification` item. Answer a dropped lead with `left_out: outside re-review scope`. A requested full re-review lifts the limit.
 
-A rarer variant of a fixed, accepted or declined finding never blocks and need not be reported, unless the fix itself caused a regression in realistic use or `SKILL.md` says a rare or contrived trigger never lowers it. If a fix fails for the case first reported, the finding is `still-open`, not a variant.
+Only `fixed`, `accepted` and `obsolete` verdicts settle a finding. A rarer variant of a settled finding never blocks and need not be reported if no worse, unless the fix itself caused a regression in normal use or `SKILL.md` says a rare or contrived trigger never lowers it. If a fix fails for the case first reported, the finding is `still-open`, not a variant.
 
 Carry unresolved items; keep prior `Unfinished verification` in `outstanding` until a task or exact-head check settles it. On a delta, copy unchanged prior `Settled premises` to `verification.carried_premises` (`id`, `area`, `premise`, `head`); re-challenge any affected by delta, callers, config or dependencies, or unsettled. On any full diff, carry no premises; challenge needed premises at head.
 

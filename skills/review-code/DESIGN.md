@@ -37,7 +37,7 @@ The reviewer checks every changed hunk, even after finding a blocker, and search
 
 The request leaves out the reviewer's candidates so that each search stays independent, and neither reader sees the other's leads. The readers run nothing and their replies carry no authority. The reviewer traces each line and reports only what the trace proves and the admission rule allows. A lead is often right about the fault and wrong about a second path, so the reviewer opens each path before naming it. A client without a subagent tool, or a failed one, costs the review only the extra candidates. The reviewer starts each reader once and never retries it.
 
-Proven leads used to disappear when the reviewer folded them into a broader finding whose text named other cases. The composition therefore answers each numbered lead in `leads`. The finalizer rejects a missing answer. A lead that matches a prior item names it in `prior`, and a new case of that item needs its own finding, because the finalizer publishes cases only through findings written in the composition. When several leads share a finding, it rejects more than one missing `case` and publishes each case after the impact. The reviewer may omit a case only if the finding's trigger and impact already describe that lead. A lead can also match another lead, become a question, or be recorded as `left_out`, refuted or unproven. `left_out` covers a true lead that isn't worth raising or falls outside a follow-up's scope, so the reviewer never has to call it refuted. These answers stay in `composition.json`.
+Proven leads used to disappear when the reviewer folded them into a broader finding whose text named other cases. The composition therefore answers each numbered lead in `leads`. The finalizer rejects a missing answer. A lead that matches a prior item names it in `prior`. A new case of that item needs its own finding or `left_out`, because the finalizer publishes cases only through findings written in the composition. When several leads share a finding, it rejects more than one missing `case` and publishes each case after the impact. The reviewer may omit a case only if the finding's trigger and impact already describe that lead. A lead can also match another lead, become a question, or be recorded as `left_out`, refuted or unproven. `left_out` covers a true lead that isn't worth raising or falls outside a follow-up's scope, so the reviewer never has to call it refuted. These answers stay in `composition.json`.
 
 ### What belongs in a finding
 
@@ -59,7 +59,7 @@ Proof isn't enough for a finding. The reviewer weighs how likely someone is to h
 | Rare, but someone could realistically hit it | Report | Report | Leave out |
 | Contrived, needing hand-edited state, a deliberately odd name or several unlikely events together | Report only security, data loss or corruption that someone could cause or would suffer in practice | Leave out | Leave out |
 
-The reviewer must say who hits the defect and how. When the likelihood is unclear, the impact decides. Input an attacker can send isn't contrived, so security is judged by what an attacker can reach. The reviewer always reports lost regression protection and any broken explicit requirement that realistic use hits or that names the failing case. One example of a cause is enough, because the fix should cover its rarer variants.
+The reviewer must say who hits the defect and how. When the likelihood is unclear, the impact decides. Input an attacker can send isn't contrived, so security is judged by what an attacker can reach. The reviewer always reports lost regression protection and requirement breaches. A breach is an explicit requirement broken in normal use or in a case it names. For any other rare or contrived case, the table decides. One example per cause is enough, because the fix should cover its variants. The reviewer picks the example with the most serious proven result, so a common mild case can't hide a rare serious one.
 
 This gives up some small true defects on purpose. Reporting all of them buried the serious ones and kept authors fixing cases nobody would hit.
 
@@ -67,9 +67,9 @@ This gives up some small true defects on purpose. Reporting all of them buried t
 
 Priority measures urgency. Action determines whether a finding blocks approval. In a reported finding, a rare or contrived trigger or a small consequence lowers both.
 
-`P3` is `consider` by default. Every `P0` requires a fix, as do proven security, data loss, corruption and explicit requirement failures on authoritative paths. Other proven correctness failures on those paths require one at `P2` or above.
+`P3` is `consider` by default. Every `P0` and requirement breach requires a fix, as do proven security, data loss and corruption failures on authoritative paths. Other proven correctness failures on those paths require one at `P2` or above.
 
-A rare or contrived trigger alone never lowers a `P0`, a `P1`, security, data loss, corruption or lost regression protection. It also never lowers an explicit requirement failure when the requirement names that case. Almost any bug breaks some general promise in an issue, so a broader reading would exempt nearly everything. A requirement broken in realistic use doesn't need to name the case. Text the author adds while addressing a review isn't by itself an explicit requirement, or each fix would create new blockers.
+A rare or contrived trigger alone never lowers a `P0`, a `P1`, security, data loss, corruption, a requirement breach or lost regression protection. Almost any bug breaks some general promise in an issue, so a broader definition of a breach would exempt nearly everything. Text the author adds while addressing a review isn't by itself an explicit requirement, or each fix would create new blockers.
 
 An older defect qualifies only if the change touches the affected code or sets a rule that applies to it. The reviewer identifies it as pre-existing and uses `consider` unless an explicit requirement covers it.
 
@@ -79,7 +79,7 @@ A change can satisfy a versioned contract and still break a released caller. The
 
 For each `must-fix`, security or compatibility finding, the finalizer requires a matching `demonstrated` candidate task with evidence. Inline `proof` creates that task. The reviewer judges whether the evidence proves the claim.
 
-The reviewer challenges each assumption behind a safety claim, including any new qualification. A supported assumption gets a `holds` task. A broken one becomes a finding. An unresolved one becomes a question or unfinished work.
+The reviewer challenges each assumption behind a safety claim, including any new qualification. A supported assumption gets a `holds` task. A broken one is a defect, reported only if it's worth raising. An unresolved one becomes a question or unfinished work.
 
 The skill asks reviewers to examine failover. The renderer accepts only the areas in `PREMISE_AREAS`, which has no separate `failover` value.
 
@@ -144,7 +144,7 @@ A delta review requires the prior head to be an ancestor, the same merge base, c
 
 A follow-up on the same history reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. The limit applies even when the reviewer reads the full diff, so later rounds don't reopen code an earlier review covered. The reviewer always reports a new `must-fix`. A caller can lift the limit by asking for a full re-review. The reviewer answers a lead dropped under this limit as `left_out`, with `outside re-review scope` as the reason. [Prior state](references/prior-state.md) owns the rule.
 
-A rarer variant of a fixed, accepted or declined finding never blocks and need not be reported, so rounds don't continue on ever less likely cases of one defect. The exceptions are anything a rare trigger never lowers and a regression the fix itself causes in realistic use. A fix that fails for the case first reported leaves the finding open.
+A rarer variant of a settled finding never blocks and need not be reported if its result is no worse, so rounds don't continue on ever less likely cases of one defect. Settled means the reviewer classified it `fixed`, `accepted` or `obsolete`. The author's decline alone settles nothing. The exceptions are anything a rare or contrived trigger never lowers and a regression the fix itself causes in normal use. A fix that fails for the case first reported leaves the finding open.
 
 Only a delta can carry a settled premise. It keeps the original identifier, area, text and head. That head can be the reviewed one only when it is also the prior head, as when the author declines every finding and pushes nothing. The finalizer compares `run.prior_head` with the prior head the store was built for. Changes to code, callers, configuration or dependencies that affect a premise require fresh evidence. The finalizer checks carried premises against a local prior record. For pull requests, the reviewer checks the earlier summary.
 

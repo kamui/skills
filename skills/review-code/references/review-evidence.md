@@ -6,7 +6,7 @@ Write down what a caller must be able to do before you inspect how the author di
 
 Use one row in `record.requirements` per outcome. Leave the list empty when you have no source. Give each row a stable `source` such as `issue-123/criterion-2`, a `class`, a `disposition` and the decisive `evidence`.
 
-- Use `acceptance` for a promised result, including behavior the author agreed to preserve. An omission can violate it even when the base has the same omission. Cite the base rule when repository policy imposes the obligation. Text the author adds while addressing a review is not by itself an explicit requirement.
+- Use `acceptance` for a promised result, including behavior the author agreed to preserve. An omission can violate it even when the base has the same omission. Cite the base rule when repository policy imposes the obligation.
 - Use `supporting` for context. A mismatch needs a separate defect to warrant a finding. For a speed target, read the measurements and check the workload. Ask about a missing result only if a specific threshold affects the decision.
 - Use `artifact` for a contract tied to a version. Cite `artifact-<id>@<version>/<path>:<name>`. Inspect that version or the requested delta. Follow aliases, exports and platform branches before declaring an entry missing. Apply documented exceptions.
 

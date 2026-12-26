@@ -29,7 +29,7 @@ d=$(mktemp -d) && echo "$d" && python3 <skill-dir>/scripts/review_context.py --b
 
 If the command fails after target resolution, return `script-failure`.
 
-Read supplied issues and specifications first. Use the pull request description or commit messages to establish remaining requirements.
+Read supplied issues and specifications first. Use the pull request description or commit messages to establish remaining requirements. Text the author adds to address a review is not one by itself.
 
 ### Additional instructions
 
@@ -105,26 +105,26 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 
 - `finding` and `case`: the finding's id and one proven sentence with this lead's own trigger and result, published after `impact`. Only the lead that `trigger` and `impact` describe may omit `case`. State every other lead's failure only in its `case`.
 - `same_as`: another lead with the same trigger and result.
-- `left_out`: why a true lead is not worth raising or is a rarer variant.
+- `left_out`: why a true lead is not worth raising.
 - `question`, `prior`, `refuted` or `unproven`: the question's id, the prior item's id, what disproves it or what is missing. A new case of a prior item needs its own finding or `left_out`. If you can prove only a narrower claim, answer for it instead of `unproven`.
 
 ## Proof and admission
 
 - **Findings.** Report proven defects worth raising. Judge impact and say in ordinary terms who hits a defect and how. Possibility alone is not enough. If likelihood is unclear, impact decides.
-  - In normal use, including common mistakes and ordinary failures like timeouts, retries or empty input, report any impact.
-  - For rare triggers someone could realistically hit, report serious or material impact, not minor.
-  - For contrived triggers needing hand-edited state, a deliberately odd name or several unlikely events together, report only security, data loss or corruption someone could cause or suffer in practice. Attacker input is never contrived.
-  - Always report lost regression protection and explicit requirement failures in realistic use or if the requirement names the failing case.
-  - Report one example per cause, not its rarer variants.
+  - Normal use includes common mistakes and ordinary failures like timeouts, retries or empty input; report any impact.
+  - If rare but someone could realistically hit it, report serious or material impact, not minor.
+  - If contrived, needing hand-edited state, a deliberately odd name or several unlikely events together, report only security, data loss or corruption someone could cause or suffer in practice. Attacker input is never contrived.
+  - Always report lost regression protection and a requirement breach, an explicit requirement broken in normal use or a case it names.
+  - Per cause, report only the example with the worst proven result; it sets the rating. Leave out rarer variants no worse than it.
   - State expected behavior and a proportionate fix.
 - **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches the affected code or sets a rule that code must follow. State that it predates the change. Use `consider` unless an explicit requirement covers it.
 - **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. A different caller, input or outcome needs its own trace, even if the fix covers it. Group cases only when they share both cause and fix.
 - **Proof.** A complete code trace showing how the caller reaches the fault and what fails suffices for any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at the merge base. After the search, settle what only a run can decide in one script at the head. Test the smallest real interactions, include a working case and correct the script at most once. A mock that assumes the disputed behavior proves nothing.
 - **Uncertainty.** If you proved the failure but cannot confirm whether a platform permits it, state that condition in `trigger`. If the failure itself remains unproven, record a question or `outstanding` work.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. If an assumption needs a qualification, check what fails without it. Treat a broken assumption as a defect.
-- **Priority and action.** Use `P0` for critical, universally blocking defects, `P1` for serious or urgent, `P2` for material and `P3` for minor. For a reported finding, a rare or contrived trigger or small consequence lowers both priority and action without leaving it out.
-  - Use `must-fix` for every `P0` and proven security, data loss, corruption or explicit requirement failures on authoritative paths. Losing existing regression protection is `must-fix` unless explicitly accepted. A rare or contrived trigger alone never lowers these or a `P1`, except a requirement that does not name the case.
-  - After lowering, use `must-fix` for other proven correctness failures above `P3` on authoritative paths.
+- **Priority and action.** Use `P0` for critical, universally blocking defects, `P1` for serious or urgent, `P2` for material and `P3` for minor. In a reported finding, a rare or contrived trigger or small consequence lowers both priority and action but never drops it.
+  - Use `must-fix` for every `P0`, requirement breach or lost regression protection not explicitly accepted, and for proven security, data loss or corruption on authoritative paths. A rare or contrived trigger alone never lowers these or a `P1`.
+  - After lowering, use `must-fix` for other proven correctness failures above `P3` on those paths.
   - Use `consider` for every other `P3`, maintainability, weak new tests, optional consistency improvements and undocumented compatibility breaks.
 
 ## Status and return
