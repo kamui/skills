@@ -9,7 +9,7 @@ Usage:
 
 Finalization reads PRIVATE_DIR/composition.json: the judgments and prose the
 reviewer authored (`--example` prints one, with each vocabulary) with the private
-`record` accounting: `repository`, `requirements`, `files`, `check_evidence`
+`record` accounting: `requirements`, `files`, `check_evidence`
 and `verification` (`tasks`, `outstanding`, and optionally
 `carried_premises`), each written, empty lists included. Nothing judged is
 defaulted. Mechanical fields an input owns may be omitted and are filled first;
@@ -31,6 +31,12 @@ establishes is named:
     a local target     run.merged (false); it has no packet_context
     this run           record.paths private_dir, store, composition, skill_root
     RECORD             record.lineage: the prior's lineage plus the prior
+
+When the reviewer omits `record.repository`, the finalizer first uses the
+context store's inferred `origin` name. If the store has no repository name and
+a pull request packet supplies a usable base repository URL, the finalizer
+derives `owner/name` with the same safe parser. Otherwise the reviewer must
+supply `record.repository`.
 
 Every finding in composition.json declares a private `likelihood` of
 `normal`, `rare` or `contrived`. `normal` admits any priority, `rare`
@@ -2475,15 +2481,19 @@ def derive_coverage(run: dict[str, Any], record: dict[str, Any]) -> None:
         run.setdefault("coverage", "complete" if run["files"] == run["verification"] == "complete" else "incomplete")
 
 
-def expand_compact(report: Report, composition: dict[str, Any], store: Any, prior: PriorState | None) -> None:
+def expand_compact(report: Report, composition: dict[str, Any], store: Any, packet: Any, prior: PriorState | None) -> None:
     """Expand compact authoring shortcuts into canonical composition fields before accounting and compose."""
     context = object_or_empty(store.get("context")) if isinstance(store, dict) else {}
     run = object_or_empty(composition.get("run"))
     record = composition.get("record")
     if not isinstance(record, dict):
         return
-    if "repository" not in record and text_or_none(context.get("repository")) is not None:
-        record["repository"] = text_or_none(context.get("repository"))
+    if "repository" not in record:
+        repository = text_or_none(context.get("repository"))
+        if repository is None and isinstance(packet, dict):
+            repository = rc.repository_name(text_or_none(packet.get("repository_url")) or "")
+        if repository is not None:
+            record["repository"] = repository
     # Explicit `"files": "all-reviewed"` opt-in, gated to first full reviews with complete diff delivery.
     if record.get("files") == "all-reviewed":
         # A full follow-up omits run.prior_head even when the store was built with --prior-head.
@@ -2646,7 +2656,7 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
     if isinstance(composition.get("run"), dict):
         derive_run(report, composition["run"], packet, store)
     settle_leads(report, composition)
-    expand_compact(report, composition, store, prior)
+    expand_compact(report, composition, store, packet, prior)
     record = composition.get("record")
     if not isinstance(record, dict):
         return composition, report.lines

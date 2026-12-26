@@ -723,6 +723,41 @@ class Derive(unittest.TestCase):
         self.assertIn(needle, result.stdout)
         self.assertEqual(sorted(n for n in (*OUTPUTS, "report.md") if (private / n).exists()), [])
 
+    def test_packet_supplies_missing_repository(self):
+        kind = "pull-request"
+        private = self.directory()
+        extra = self.args(private, kind)
+        value = self.authored(private, kind)
+        del value["record"]["repository"]
+
+        def check(expected):
+            result = self.finalize(private, kind, *extra, composition=value)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            record = json.loads((private / "record.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["record"]["repository"], expected)
+
+        self.assertNotIn("repository", self.context(kind))
+        check("acme/payments")
+        self.git("remote", "add", "origin", "https://github.com/fork/payments.git")
+        self.stores.clear()
+        check("fork/payments")
+        value["record"]["repository"] = "explicit/payments"
+        check("explicit/payments")
+
+    def test_packet_without_a_safe_repository_name_still_requires_one(self):
+        kind = "pull-request"
+        private = self.directory()
+        path = self.forge_packet(private)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        value = self.authored(private, kind)
+        del value["record"]["repository"]
+        for url in ("https://example.org/payments", "https://example.org/acme/payments%3Ftoken"):
+            with self.subTest(url=url):
+                saved["repository_url"] = url
+                path.write_text(json.dumps(saved), encoding="utf-8")
+                result = self.finalize(private, kind, "--packet", path, composition=value)
+                self.refused(result, "accounting", "`repository` is required", private)
+
     def test_targets_derive_identity_paths_and_packet_identity(self):
         for kind in ("pull-request", "range", "worktree"):
             with self.subTest(kind=kind):
