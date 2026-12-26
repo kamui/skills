@@ -86,7 +86,7 @@ Inspect every changed hunk in context. Continue after finding a blocker. Search 
 
 1. **Inputs:** Try empty, missing, repeated, malformed, oversized, encoded and platform-specific values. Choose two valid inputs that must remain distinct. Can the caller still tell them apart after the transformation?
 2. **State and concurrency:** Trace initialization, updates, failure, cancellation, retries and cleanup. What can another caller observe between steps, even when the operation succeeds? What state survives a partial failure? Can the new version read old data? If versions coexist, check the reverse.
-3. **Contracts and callers:** Trace the same call before and after the change. Which guarantees disappeared? Which overrides, callbacks or extension points no longer run? Can generic callers still pass their own type parameters? Does every entry path reach the guard with the expected state?
+3. **Contracts and callers:** Trace the same call before and after. Which guarantees disappear? Which overrides, callbacks or extension points stop running? Before calling a method unsupported, check whether the project's extension rules cover it without naming it. Can generic callers still pass their own type parameters? Does every entry path reach the guard with the expected state?
 4. **Paired operations:** Compare readers and writers, encoders and decoders, creation and removal, primary and fallback paths. Check sibling implementations for inconsistent behavior.
 5. **Intent and tests:** Which promised behavior is missing? Which test setups or assertions disappeared? Does the documentation match what the code accepts, requires and ignores? For each changed test, what is the smallest broken implementation that would still pass?
 6. **Performance:** Which new calls, copies, buffers or renders cost time or memory at realistic scale?
@@ -105,28 +105,27 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 
 - `finding` names a finding id. At most one lead per finding can omit `case`, and only if `trigger` and `impact` cover it. Put each other lead's trigger and result only in its public `case`.
 - `same_as`: another lead with the same trigger and result.
-- `left_out` gives a private reason to omit a true lead. A shared fix alone never justifies omission.
+- `left_out` names the harm and the rule. Omit a true lead only if harmless, inadmissible as `contrived`, outside re-review scope or a rarer variant of a settled finding under `prior-state.md`.
 - `question`, `prior`, `refuted` or `unproven`: question or prior id, disproof or missing fact. A new case of a prior item needs a finding or `left_out`. If you can prove only a narrower claim, answer for it instead of `unproven`.
 
 ## Proof and admission
 
-- **Findings.** Prove who hits each defect and how. If the default caller stops, trace what other supported callers can do next. Judge impact by what fails. Lost required output is at least material. Set private `likelihood` on each finding. If unsure, let impact decide.
-  - `normal` covers common mistakes and ordinary failures like timeouts, retries or empty input, and admits any impact.
-  - `rare` means uncommon but realistic. Omit only minor `P3` cases.
-  - `contrived` needs hand-edited state, an odd name or several unlikely events together. A `contrived` finding requires priority `P0` or `P1` and either `kind` set to `security` or private `harm` set to `data-loss` or `corruption`. Report only what someone could cause or suffer in practice. Attacker input is never contrived.
+- **Findings.** Prove who hits each defect and how. Trace other supported callers. Harm to one counts even if the default caller stops first. Judge impact by what fails. Lost required output is at least material. Set private `likelihood`. If unsure, impact decides.
+  - `normal` includes common mistakes and ordinary failures like timeouts, retries or empty input. `rare` means uncommon but realistic. Report both even at `P3`.
+  - `contrived` needs hand-edited state, a deliberately odd name or several unlikely events together. Report only `P0` or `P1` harm someone could cause or suffer in practice. Require `kind` of `security` or private `harm` of `data-loss` or `corruption`. Attacker input is never contrived.
   - No exceptions apply, even for named requirements or lost tests.
   - A `requirement` finding needs a nonempty `source` citation, private `requirement_source` of `issue`, `spec`, `user` or `base`, and a breach in normal use or the exact case it names.
-  - Assess each case before grouping. Group only cases with the same cause and fix. For each distinct failure with material or greater impact, say what triggers it and what goes wrong. Rate the finding by the worst proven result. State expected behavior and a proportionate fix.
+  - Assess each case before grouping by shared cause and fix. State the trigger and result of each distinct admitted failure. Rate by the worst proven result. State expected behavior and a proportionate fix.
 - **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches that code or sets a rule it must follow, note that it predates the change and use `consider` unless an explicit requirement covers it above `P3`.
 - **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. Trace each distinct caller, input or outcome.
 - **Proof.** A complete trace showing how a caller reaches the fault and what fails proves any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at merge base. After searching, settle run-only questions in one script at head. Test minimal real interactions with a working case and correct the script at most once. A mock assuming the disputed behavior proves nothing.
 - **Uncertainty.** If a proven failure depends on unconfirmed platform behavior, state that condition in `trigger`. Record an unproven failure as a question or `outstanding` work.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, state safety assumptions and try to disprove them. Check what fails without a qualification. A broken assumption is a defect.
-- **Priority and action.** `P0` is critical and always blocks, `P1` serious or urgent, `P2` material and `P3` minor. `P3` is always `consider`. For `P2` or higher, show at least material harm in `impact`. Never change labels to pass checks.
+- **Priority and action.** `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. `P3` is always `consider` and never blocks. At `P2` or above, show at least material harm in `impact`. Never change labels to pass checks.
   - Never lower priority or action for rarity alone.
   - Use `must-fix` for every `P0`. Above `P3`, use it for unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption.
-  - Use `must-fix` at `P2` or above if a change silently ignores a supported setting or override.
-  - Use `consider` for maintainability, weak new tests, optional consistency and breaks confined to undocumented behavior.
+  - A change that silently ignores a supported setting or override is at least `P2` and `must-fix`.
+  - Use `consider` for maintainability, weak new tests, optional consistency and breaks confined to behavior the project never supported.
 
 ## Status and return
 
@@ -147,7 +146,7 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
   "run": {"issues": [], "specs": []},
   "summary": {"status": "Changes Requested|Incomplete|Needs Information|Approved", "intent": "...", "issue_fit": "...", "coverage": "...", "check_details": []},
   "findings": [{"id": "path/defect-slug", "title": "Imperative", "priority": "P0|P1|P2|P3", "action": "must-fix|consider", "kind": "bug|compatibility|concurrency|invariant|security|performance|maintainability|requirement", "likelihood": "normal|rare|contrived", "harm": null, "requirement_source": null, "trigger": "Who hits it.", "impact": "Faulty step and effect.", "change": "Fix cases, keep valid behavior.", "source": null, "anchor": {"type": "line", "path": "...", "start_line": 1, "end_line": 1, "side": "RIGHT"}, "fix": null, "proof": "Trace or run for must-fix, security or compatibility"}],
-  "leads": {"received": 3, "answers": {"A1": {"finding": "path/defect-slug"}, "A2": {"finding": "path/defect-slug", "case": "Second trigger and result."}, "B1": {"left_out": "Rarer example of the same failure."}}},
+  "leads": {"received": 3, "answers": {"A1": {"finding": "path/defect-slug"}, "A2": {"finding": "path/defect-slug", "case": "Second trigger and result."}, "B1": {"left_out": "Contrived. Only a hand-edited cache hides the label."}}},
   "questions": [],
   "prior_items": [],
   "record": {"requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": [], "outstanding": []}}

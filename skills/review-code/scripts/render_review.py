@@ -39,9 +39,9 @@ derives `owner/name` with the same safe parser. Otherwise the reviewer must
 supply `record.repository`.
 
 Every finding in composition.json declares a private `likelihood` of
-`normal`, `rare` or `contrived`. `normal` admits any priority, `rare`
-excludes `P3`, and `contrived` requires `P0` or `P1` with either `kind`
-set to `security` or private `harm` set to `data-loss` or `corruption`.
+`normal`, `rare` or `contrived`. `normal` and `rare` admit any priority.
+`contrived` requires `P0` or `P1` with either `kind` set to `security`
+or private `harm` set to `data-loss` or `corruption`.
 `P3` findings must use `consider`. Findings with `kind` set to
 `requirement` also require a nonempty `source` citation and private
 `requirement_source` set to `issue`, `spec`, `user` or `base`. The
@@ -94,10 +94,10 @@ summary lists both under `Settled premises` for the next round.
 
 `leads` answers a second reader line by line: `received` is how many lines came
 back and `answers` maps each lead (`A1`, `A2`) to one of `finding`, `question`,
-`prior`, `same_as`, `left_out`, `refuted` or `unproven`. `left_out` gives the
-private reason for omitting a true lead. A shared fix alone never justifies
-omission. When one finding covers several leads, at most one may omit its
-`case`, and only if `trigger` and `impact` already describe it. The finalizer
+`prior`, `same_as`, `left_out`, `refuted` or `unproven`. `left_out` names
+the harm and the rule that permits omitting a true lead. A shared fix
+alone never justifies omission. When leads share a finding, at most one may
+omit `case`, and only if `trigger` and `impact` describe it. The finalizer
 appends each `case` to that finding's impact. The `leads` answers stay in
 composition.json.
 
@@ -168,7 +168,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-53"
+WORKFLOW = "v5b-54"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -1152,8 +1152,6 @@ def check_admission(report: Report, location: str, finding: dict[str, Any]) -> N
         report.add(location, "admission", f"`harm` must be one of {list(DATA_HARMS)} when present, not `{harm!r}`")
     if likelihood not in LIKELIHOODS:
         report.add(location, "admission", f"`likelihood` must be one of {list(LIKELIHOODS)}, not `{likelihood!r}`")
-    elif likelihood == "rare" and priority == "P3":
-        report.add(location, "admission", "a `rare` finding cannot have priority `P3` because rare defects exclude minor impact")
     elif likelihood == "contrived":
         if priority not in ("P0", "P1"):
             report.add(location, "admission", f"a `contrived` finding must have priority `P0` or `P1`, not `{priority}`")

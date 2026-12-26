@@ -1477,7 +1477,8 @@ class CompactAuthoringTests(unittest.TestCase):
             (missing, "likelihood"),
             (dict(example, likelihood="possible"), "likelihood"),
             (dict(requirement, priority="P3"), "priority-action"),
-            (dict(requirement, priority="P3", action="consider", likelihood="rare"), "admission"),
+            (dict(example, priority="P3", likelihood="rare"), "priority-action"),
+            (dict(example, priority="P3", action="consider", likelihood="contrived"), "admission"),
             (dict(example, priority="P2", likelihood="contrived"), "admission"),
             (dict(requirement, likelihood="contrived"), "admission"),
             (dict(example, likelihood="contrived", priority="P2", kind="security"), "admission"),
@@ -1505,7 +1506,7 @@ class CompactAuthoringTests(unittest.TestCase):
                     self.assertNotRegex((private / name).read_text(encoding="utf-8"), r'"(likelihood|harm|requirement_source)"')
 
         obj["summary"]["status"] = "Approved"
-        optional = dict(requirement, priority="P3", action="consider")
+        optional = dict(requirement, priority="P3", action="consider", likelihood="rare")
         del optional["proof"]
         result = finalize(optional)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
