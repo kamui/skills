@@ -26,7 +26,7 @@ Maintainability, weak new tests, optional consistency and breaks confined to uns
 Compare blocking effect only. Throughout this protocol a finding blocks if your rating or the marker under Reading a finding blocks. Otherwise it's optional.
 
 - Only you rate it blocking. Fix it or leave the thread open. Never decline on scope or preference or resolve without a fix.
-- Only you rate it optional. Fix it or decline. Evidence for the lower rating is a technical case. You usually judge your own code, so leave declines open for the reviewer or a person to settle.
+- Only you rate it optional. Use the rule for optional findings under Questions to decide whether to fix it or decline. Don't fix it just because the marker blocks. Never decline on scope or preference alone. If you decline, give evidence for the lower rating and leave the thread open for the reviewer or a person to settle.
 
 If you agree, proceed as usual. If you differ, every reply must give your rating (blocking or optional, priority, likelihood) and what in the code decided it. Preserve the marker, trailer and reply trailer format.
 
