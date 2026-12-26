@@ -78,10 +78,11 @@ summary lists both under `Settled premises` for the next round.
 
 `leads` answers a second reader line by line: `received` is how many lines came
 back and `answers` maps each lead (`A1`, `A2`) to one of `finding`, `question`,
-`prior`, `same_as`, `refuted` or `unproven`. When one finding settles several
-leads, at most one may omit its `case`, and only if `trigger` and `impact`
-already describe it. The finalizer appends each `case` to that finding's
-impact. The answers stay in composition.json.
+`prior`, `same_as`, `left_out`, `refuted` or `unproven`. `left_out` gives the
+reason a true lead isn't raised. When one finding settles several leads, at
+most one may omit its `case`, and only if `trigger` and `impact` already
+describe it. The finalizer appends each `case` to that finding's impact. The
+answers stay in composition.json.
 
 Each prior item may add `reply` (drafted reply prose, or null), `thread_id`
 and `comment_id`: both null for an item without a forge thread, otherwise the
@@ -2530,7 +2531,7 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, prio
             existing_ids.add(fid)
 
 
-LEAD_ANSWERS = ("finding", "question", "prior", "same_as", "refuted", "unproven")
+LEAD_ANSWERS = ("finding", "question", "prior", "same_as", "left_out", "refuted", "unproven")
 LEAD_ID = re.compile(r"([AB])([1-9]|1[0-5])")  # two readers, at most 15 lines each
 
 

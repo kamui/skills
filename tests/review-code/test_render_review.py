@@ -1610,6 +1610,13 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertIn("Callers receive 2 instead of 1. A cached caller keeps 2 until restart. Restore return 1.", markdown)
         self.assertEqual(finalize({"received": 0, "answers": {}}).returncode, 0)
 
+        reason = "Only a hand-edited cache file reaches it, and the next run repairs it."
+        result = finalize({"received": 2, "answers": {"A1": own, "B1": {"left_out": reason}}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads((private / "composition.json").read_text(encoding="utf-8"))["leads"]["answers"]["B1"], {"left_out": reason})
+        for name in ("payload.json", "batch.json", "record.json", "report.md"):
+            self.assertNotIn("hand-edited cache", (private / name).read_text(encoding="utf-8"), name)
+
         for leads, message in (
             ({"received": 2, "answers": {"A1": own}}, "2 leads received, 1 answered"),
             ({"received": 2, "answers": {"A1": own, "A3": case}}, "no answer for A2"),
@@ -1620,6 +1627,9 @@ class CompactAuthoringTests(unittest.TestCase):
             ({"received": 1, "answers": {"A1": {"same_as": "A1"}}}, "must name another lead"),
             ({"received": 1, "answers": {"A1": {"refuted": " "}}}, "non-empty string"),
             ({"received": 1, "answers": {"A1": {"refuted": "x", "case": "y"}}}, "give exactly one of"),
+            ({"received": 1, "answers": {"A1": {"left_out": " "}}}, "non-empty string"),
+            ({"received": 1, "answers": {"A1": {"left_out": "x", "case": "y"}}}, "only `finding` may add a `case`"),
+            ({"received": 1, "answers": {"A1": {"left_out": "x", "refuted": "y"}}}, "give exactly one of"),
             ({"received": 1, "answers": {"first": own}}, "letter and line number"),
             ({"received": 1, "answers": {"C1": own}}, "letter and line number"),
             ({"received": 1, "answers": {"A16": own}}, "letter and line number"),

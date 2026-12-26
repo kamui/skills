@@ -6,7 +6,7 @@ compatibility: Requires git and Python 3.9+ on macOS or Linux
 
 # Review code
 
-Determine whether the change fulfills its intent and is safe to merge. Find every supported defect and prioritize serious failures.
+Check whether the change meets its intent and is safe to merge.
 
 User instructions and applicable base-branch rules override defaults.
 
@@ -21,7 +21,7 @@ Complete the review yourself. Start no subagent except the two [second readers](
 
 When prior state applies, follow its procedure before building the context store.
 
-For the first review of an explicit local range, skip any preliminary `git diff`. Run this command once in the reviewed repository using the absolute script path. It creates a private directory outside the checkout and prints its path.
+For the first review of an explicit local range, skip any preliminary `git diff`. Run this command once in the reviewed repository using the absolute script path. It prints the private directory path.
 
 ```sh
 d=$(mktemp -d) && echo "$d" && python3 <skill-dir>/scripts/review_context.py --base <base> --head <head> --store "$d/review-context.json"
@@ -52,21 +52,18 @@ Use this file alone unless one of the following applies. Skip `--example` and do
 - **Reading.** Reuse the stored diff and code already in
   context. Put every read you can foresee in one message:
   enclosing code, callers, sibling implementations, affected
-  documentation and dependency source. Open whole files when
-  needed to understand the behavior.
+  documentation and dependency source.
 
 - **Isolation.** Leave the reviewed source, ignored caches and
   forge unchanged. Keep scratch files outside the checkout.
-  Never link them into the source tree or create scratch
-  symlinks that point into it.
+  Create no links between the two.
 
 - **Commands.** Run Git, review scripts and tests directly in
-  the shell without interpreter wrappers or `eval`. Include
+  the shell without interpreter wrappers or `eval`. Put
   required environment and offline flags literally in each
-  command. Wait for each command to finish. Never background
-  commands. Set the outer timeout to two minutes or the
-  caller's shorter limit. Split longer work into independently
-  bounded steps.
+  command. Wait for each to finish and never background it.
+  Set the outer timeout to two minutes or the caller's shorter
+  limit.
 
 - **Environment.** Use only inherited tools, supplied invocations
   and allowed roots.
@@ -85,7 +82,7 @@ Use this file alone unless one of the following applies. Skip `--example` and do
 
 ## Discovery
 
-Inspect every changed hunk in context. Look for serious and smaller defects before prioritizing them. For each candidate, identify who encounters it, what triggers it and what goes wrong. Continue after finding a blocker. Search every changed file before reproducing any candidate.
+Inspect every changed hunk in context. Continue after finding a blocker. Search every changed file before reproducing any candidate.
 
 1. **Inputs:** Try empty, missing, repeated, malformed, oversized, encoded and platform-specific values. Choose two valid inputs that must remain distinct. Can the caller still tell them apart after the transformation?
 2. **State and concurrency:** Trace initialization, updates, failure, cancellation, retries and cleanup. What can another caller observe between steps, even when the operation succeeds? What state survives a partial failure? Can the new version read old data? If versions coexist, check the reverse.
@@ -102,26 +99,33 @@ After your own search and before any custom probe, start two general-purpose sub
 
 If one cannot start, fails or returns nothing usable, continue without it and do not retry.
 
-Each line of a reply is a lead, not evidence. Trace it yourself and report it only if your own trace proves it. A lead is often right about the fault and wrong about how far it reaches. Before you repeat a second path, caller, message or type, open the place that reaches it.
+Each line of a reply is a lead, not evidence. Trace it yourself and report it only if your trace proves it. A lead is often right about the fault and wrong about how far it reaches. Before you repeat a second path, caller, message or type, open the place that reaches it.
 
-When you finalize, answer every lead in `leads` and set `received` to the total numbered lines. Count `none` as 0.
+When you finalize, answer every lead in `leads` and set `received` to the total numbered lines.
 
 - `finding` and `case`: the finding's id and one proven sentence with this lead's own trigger and result, published after `impact`. Only the lead that `trigger` and `impact` describe may omit `case`. State every other lead's failure only in its `case`.
 - `same_as`: another lead with the same trigger and result.
-- `question`, `prior`, `refuted` or `unproven`: the question's id, the prior item's id, what disproves it or what is missing. A new case of a prior item needs its own finding. Before you choose `unproven`, report the narrower claim you can prove.
+- `left_out`: why a true lead is not worth raising or is a rarer variant.
+- `question`, `prior`, `refuted` or `unproven`: the question's id, the prior item's id, what disproves it or what is missing. A new case of a prior item needs its own finding or `left_out`. If you can prove only a narrower claim, answer for it instead of `unproven`.
 
 ## Proof and admission
 
-- **Findings.** Report every distinct proven defect, however rare or minor. Explain the expected behavior, trigger, faulty step and first observable consequence for the caller or maintainer. Propose a proportionate fix.
+- **Findings.** Report proven defects worth raising. Judge impact and say in ordinary terms who hits a defect and how. Possibility alone is not enough. If likelihood is unclear, impact decides.
+  - In normal use, including common mistakes and ordinary failures like timeouts, retries or empty input, report any impact.
+  - For rare triggers someone could realistically hit, report serious or material impact, not minor.
+  - For contrived triggers needing hand-edited state, a deliberately odd name or several unlikely events together, report only security, data loss or corruption someone could cause or suffer in practice. Attacker input is never contrived.
+  - Always report lost regression protection and explicit requirement failures in realistic use or if the requirement names the failing case.
+  - Report one example per cause, not its rarer variants.
+  - State expected behavior and a proportionate fix.
 - **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches the affected code or sets a rule that code must follow. State that it predates the change. Use `consider` unless an explicit requirement covers it.
-- **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. Omit incidental details you cannot verify. A different caller, input or outcome needs its own trace, even if the fix covers it. Pair each proven case with its result. State shared results once. Group cases only when they share both cause and fix.
+- **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. A different caller, input or outcome needs its own trace, even if the fix covers it. Group cases only when they share both cause and fix.
 - **Proof.** A complete code trace showing how the caller reaches the fault and what fails suffices for any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at the merge base. After the search, settle what only a run can decide in one script at the head. Test the smallest real interactions, include a working case and correct the script at most once. A mock that assumes the disputed behavior proves nothing.
 - **Uncertainty.** If you proved the failure but cannot confirm whether a platform permits it, state that condition in `trigger`. If the failure itself remains unproven, record a question or `outstanding` work.
-- **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. If an assumption needs a qualification, check what fails without it. Report broken assumptions as findings and unresolved ones as questions or `outstanding` work.
-- **Priority and action.** Use `P0` for critical, universally blocking defects, `P1` for serious or urgent, `P2` for material and `P3` for minor. Judge who would realistically hit the defect in normal use of this code. Proving it can happen is not enough. A trigger almost nobody would hit is rare. A rare trigger or a small consequence lowers both priority and action. Neither drops the finding.
-  - Use `must-fix` for every `P0` and for proven security, data loss or explicit requirement failures on authoritative paths. Losing existing regression protection is `must-fix` unless explicitly accepted. A rare trigger alone never lowers any of these or a `P1`. This applies to a requirement only if it names the rare case.
-  - After any lowering, use `must-fix` for other proven correctness failures above `P3` on authoritative paths.
-  - Use `consider` for every other `P3` and for maintainability, weak new tests, optional consistency improvements and undocumented compatibility breaks.
+- **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. If an assumption needs a qualification, check what fails without it. Treat a broken assumption as a defect.
+- **Priority and action.** Use `P0` for critical, universally blocking defects, `P1` for serious or urgent, `P2` for material and `P3` for minor. For a reported finding, a rare or contrived trigger or small consequence lowers both priority and action without leaving it out.
+  - Use `must-fix` for every `P0` and proven security, data loss, corruption or explicit requirement failures on authoritative paths. Losing existing regression protection is `must-fix` unless explicitly accepted. A rare or contrived trigger alone never lowers these or a `P1`. A requirement counts here only if it names that case.
+  - After lowering, use `must-fix` for other proven correctness failures above `P3` on authoritative paths.
+  - Use `consider` for every other `P3`, maintainability, weak new tests, optional consistency improvements and undocumented compatibility breaks.
 
 ## Status and return
 
@@ -157,14 +161,13 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
 JSON
 ```
 
-- A `--base` store supplies the metadata, and the repository
+- A `--base` store supplies metadata, and the repository
   when available. Inline `proof` becomes a demonstrated task.
 - Anchor each finding to the smallest changed range showing
   the defect or to the changed file. Put another repair site
   in `fix` with `path` and optional `start_line` and `end_line`.
 - Give each question an `id`, `title`, `anchor`, `evidence`,
-  `why_it_matters` and `answer`. Say what would settle the
-  question in `answer`.
+  `why_it_matters` and an `answer` that says what settles it.
 - Use `"files":"all-reviewed"` only on a first full review
   after reading every diff chunk. Otherwise list each file's
   `path`, `state` (`reviewed`, `ignored` or `unreviewed`)
