@@ -208,7 +208,7 @@ SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
 class ManifestMarks(TypedDict, total=False):
     unterminated: bool  # the head's last line has no newline, so `lines` leaves it out
-    shadowed: list[str]  # files at the head that this path with git's `a/` or `b/` in front names too
+    shadowed: list[str]  # files at the head that could be read as this one: with git's `a/` or `b/`, or named like a line of it
 
 
 class ManifestEntry(ManifestMarks):
@@ -377,14 +377,13 @@ def start_git(
             command,
             cwd=cwd,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             env=env,
         )
     except OSError as error:
         raise GitError(printable, str(error)) from error
-    return printable, completed
+    # Decoded here, because text mode would turn a lone carriage return into a line of its own.
+    stdout, stderr = (output.decode("utf-8", errors="replace").replace("\r\n", "\n") for output in (completed.stdout, completed.stderr))
+    return printable, subprocess.CompletedProcess(command, completed.returncode, stdout, stderr)
 
 
 def run_git(arguments: list[str], cwd: Optional[str] = None, env: Optional[dict[str, str]] = None) -> str:
@@ -468,7 +467,11 @@ def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[Manif
         run_git(["diff", "--name-status", "-M", "-z", revisions], cwd)
     )
     numstat = parse_numstat(run_git(["diff", "--numstat", "-M", "-z", revisions], cwd))
-    prefixed = set(run_git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", head, "a/", "b/"], cwd).split("\0"))
+    lookalikes: dict[Optional[str], set[str]] = {}
+    for name in run_git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", head], cwd).split("\0"):
+        if ":" in name or name[:2] in ("a/", "b/"):
+            for reading in candidates.other_readings(name):
+                lookalikes.setdefault(reading, set()).add(name)
     manifest: list[ManifestEntry] = []
     for status, old_path, path in name_status:
         insertions, deletions = numstat.get(path, ("0", "0"))
@@ -484,7 +487,7 @@ def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[Manif
         }
         if unterminated:
             entry["unterminated"] = True
-        shadowed = sorted(prefixed & {f"{side}/{name}" for side in "ab" for name in (path, old_path) if name})
+        shadowed = sorted(lookalikes.get(path, set()) | lookalikes.get(old_path, set()))
         if shadowed:
             entry["shadowed"] = shadowed
         manifest.append(entry)
@@ -506,7 +509,7 @@ def parse_diff(diff_text: str) -> list[FileDiff]:
     files: list[FileDiff] = []
     current: Optional[FileDiff] = None
     in_header = False
-    for line in diff_text.splitlines():
+    for line in diff_text.split("\n"):
         if line.startswith("diff --git "):
             current = {"old_path": None, "new_path": None, "hunks": []}
             files.append(current)

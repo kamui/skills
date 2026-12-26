@@ -1722,12 +1722,12 @@ Commit `70b4d3a` was measured under limits fixed before each run, with blind gra
 
 ### Script fixes after the benchmark
 
-The results above belong to the scripts at `70b4d3a`, which are the same at `1312542`. The first two reviews of [#487](https://github.com/kamui/skills/pull/487) then found defects in how the scripts read and publish answers. The fixes came after the benchmark and were not measured. The briefs, candidate rows, tightening rules and step order did not change. Three sentences about follow-ups in `prior-state.md` were reworded without changing a rule. The workflow id stays `v5b-46`, because no rule changed and no released version carried it.
+The results above belong to the scripts at `70b4d3a`, which are the same at `1312542`. The three reviews of [#487](https://github.com/kamui/skills/pull/487) then found defects in how the scripts read and publish answers. The fixes came after the benchmark and were not measured. The briefs, candidate rows, tightening rules and step order did not change. The printed diff changed in one case: a line that contains a lone carriage return is now one line, as git counts it. Three sentences about follow-ups in `prior-state.md` were reworded without changing a rule. The workflow id stays `v5b-46`, because no rule changed and no released version carried it.
 
 What the scripts did before:
 
 - Every line number in a file that still exists meant the new version, so a comment could not point at a deleted line. The diff's own `b42` label was not accepted.
-- One line past the end of a file counted as a line of it, and so did the text after a lone carriage return. Any line number was accepted for a deleted file, even one counted from the prior head in a delta.
+- One line past the end of a file counted as a line of it, and so did the text after a lone carriage return, which also shifted the numbers of deleted lines after it. Any line number was accepted for a deleted file, even one counted from the prior head in a delta.
 - A path that ended in a changed file's name was moved to that file, even when it named another, unchanged one.
 - A row about a changed file named `none` was read as an empty list. One named like a list marker, such as `A1`, could lose its path. The same happened to files that only a delta changes.
 - Spacing inside code was collapsed, and a fenced suggestion in a replacement fix became one line. In a question, a block after the trigger did not start on its own line.

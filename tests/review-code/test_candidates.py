@@ -413,6 +413,38 @@ class Candidates(unittest.TestCase):
         self.record("A", *(line(place) for place in ("cr.txt:1", "cr.txt:2", "crlf.txt:2", "crlf.txt:3", "open.txt:2", "open.txt:3")))
         self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [True, False, True, False, True, False])
 
+    def test_a_carriage_return_keeps_the_numbers_of_deleted_lines(self):
+        self.git("checkout", "-q", "main")
+        for name, text in {"cr.txt": b"first\r second\nremoved\n", "crlf.txt": b"a\r\nb\r\n"}.items():
+            (self.repo / name).write_bytes(text)
+        self.commit({}, "Line endings")
+        self.git("checkout", "-qB", "topic")
+        for name, text in {"cr.txt": b"first\r second\n", "crlf.txt": b"a\r\n"}.items():
+            (self.repo / name).write_bytes(text)
+        self.commit({}, "Delete")
+        self.build()
+        shown = subprocess.run([sys.executable, str(CONTEXT), "--from", str(self.store), "--brief", "A", "--reader"], cwd=self.repo,
+                               check=True, capture_output=True).stdout
+        self.assertIn(b"\n 1  first\r second\nb2 -removed\n", shown)
+        self.assertIn(b"\n 1  a\nb2 -b\n", shown)
+        self.record("A", *(line(place) for place in ("cr.txt:b2", "cr.txt:b3", "crlf.txt:b2")))
+        self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [True, False, True])
+
+    def test_an_old_range_does_not_depend_on_the_context_shown(self):
+        """GitHub refuses a comment over two of its hunks, which have three lines of context."""
+        body = [f"    x{n} = {n}\n" for n in range(40)]
+        self.git("checkout", "-q", "main")
+        self.commit({"long.py": "def f():\n" + "".join(body)}, "A long function")
+        self.git("checkout", "-qB", "topic")
+        self.commit({"long.py": "def f():\n" + "".join(text for n, text in enumerate(body) if n not in (2, 9, 17))}, "Delete three")
+        for extra, note in (((), False), (("--chunk-bytes", "600"), True)):
+            with self.subTest(extra=extra):
+                self.build(*extra)
+                notes = json.loads(self.store.read_text(encoding="utf-8"))["context"]["notes"]
+                self.assertEqual(any("three context lines per hunk" in text for text in notes), note)
+                self.record("A", line("long.py:b4-b19"), line("long.py:b12-b19"), reader=True)
+                self.assertEqual([(item["start"], item["end"]) for item in self.lists()["A"]["items"]], [(4, 11), (19, 19)])
+
     def test_a_place_with_two_readings_is_left_to_the_answer(self):
         """A name like a line label, or a real folder named like git's `a/`, never moves a finding to another file."""
         (self.repo / "a").mkdir()
@@ -428,25 +460,45 @@ class Candidates(unittest.TestCase):
                          [("cart.py:b7", None, None), ("cart.py", 7, "LEFT"), ("gone.py:b7", None, None)])
         keep, drop = {"keep": "P3 consider bug"}, {f"A{n}": {"drop": "x"} for n in range(2, 8)}
         out = self.finalize({"A1": {**keep, "at": "cart.py:b7"}, **drop, "A5": {**keep, "at": "a/cart.py:7"}}, code=1)
-        self.assertIn("at: `cart.py:b7` is a changed file and also a line of `cart.py`. Write `./cart.py:b7` for the file, or the line as a range", out)
-        self.assertIn("at: `a/cart.py` is not a changed file", out)
+        self.assertIn("at: `cart.py:b7` has more than one reading. Write `./cart.py:b7` or `cart.py:b7-b7`", out)
+        self.assertIn("at: `a/cart.py:7` has more than one reading, and `a/cart.py` is not a changed file. Write `./cart.py:7`", out)
         self.finalize({"A1": {**keep, "at": "./cart.py:b7"}, **drop, "A5": {**keep, "at": "cart.py:b7-b7"}})
         self.assertEqual([(item["anchor"]["type"], item["anchor"]["path"]) for item in self.payload()], [("file", "cart.py:b7"), ("line", "cart.py")])
+
+    def test_a_place_that_two_files_answer_to_needs_a_clear_spelling(self):
+        """Git's `a/` in front of one changed file may name another, and an unchanged file may be named like a line."""
+        (self.repo / "a").mkdir()
+        self.git("checkout", "-q", "main")
+        self.commit({"a/cart.py": BASE["cart.py"], "notes.md:1": "x\n"}, "Odd names")
+        self.git("checkout", "-qB", "topic")
+        self.commit({**head_files(), "a/cart.py": head_files()["cart.py"]}, "Change both")
+        self.both([line(place, f"Case {n}.") for n, place in enumerate(("a/cart.py:7", "notes.md:1", "./notes.md:1", f"{self.repo}/notes.md:1", "./a/cart.py:7", "cart.py:7",
+                                             "b/cart.py:7", f"{self.repo}/a/cart.py:7", "notes.md:1-1", "a/a/cart.py:7"))])
+        self.assertEqual([(item["path"], item["start"]) if item["placed"] else None for item in self.lists()["A"]["items"]],
+                         [None] * 4 + [("a/cart.py", 7), ("cart.py", 7), ("cart.py", 7), ("a/cart.py", 7), ("notes.md", 1), ("a/cart.py", 7)])
+        keep, drop = {"keep": "P3 consider bug"}, {f"A{n}": {"drop": "x"} for n in range(3, 11)}
+        out = self.finalize({"A1": {**keep, "at": "a/cart.py:7"}, "A2": {**keep, "at": "notes.md:1"}, **drop}, code=1)
+        self.assertIn("`a/cart.py:7` has more than one reading. Write `./a/cart.py:7` or `./cart.py:7`", out)
+        self.assertIn("`notes.md:1` has more than one reading, and `notes.md:1` is not a changed file. Write `notes.md:1-1`", out)
+        self.assertIn("at: `notes.md:1` is not a changed file", self.finalize({"A1": {**keep, "at": "./notes.md:1"}, "A2": {"drop": "x"}, **drop}, code=1))
+        self.finalize({"A1": {**keep, "at": "./a/cart.py:7"}, "A2": {**keep, "at": "notes.md:1-1"}, **drop})
+        self.assertEqual([(item["anchor"]["path"], item["anchor"]["start_line"]) for item in self.payload()], [("a/cart.py", 7), ("notes.md", 1)])
 
     def test_changed_files_named_like_list_syntax(self):
         self.commit({"none": "a\n", "A1": "b\n"}, "Odd names")
         self.build()
-        self.record("A", line("none"), line("none", "Again.", "Wrong.", "Fix it.", "Is it?"), line("A1"), line("A1", "Again.", "Wrong.", "Fix it.", "Is it?"),
+        self.record("A", line("none"), line("none", "Again.", "Wrong.", "Fix it.", "Is it?"), line("A1"), line("./A1", "Again.", "Wrong.", "Fix it.", "Is it?"),
                     "A2 | " + line("notes.md"))
         items = self.lists()["A"]["items"]
         self.assertEqual([(item["path"], item["fix"], item["doubt"]) for item in items],
                          [("none", "Return `c`.", ""), ("none", "Fix it.", "Is it?"), ("A1", "Return `c`.", ""), ("A1", "Fix it.", "Is it?"),
                           ("notes.md", "Return `c`.", "")])
         self.assertIn("## Tighten", self.record("B", "none | the callers"))
-        # Five fields may be a numbered row without a doubt, or a finding on the file `A1` with one.
-        out = self.record("B", "A1 | " + line("notes.md:1", "Once more."), "A1 | " + line("notes.md:1", "Twice more.", "Wrong.", "Fix it.", "Is it?"),
+        # Five fields may be a numbered row without a doubt, or a finding on the file `A1` with one, whatever the second field is.
+        out = self.record("B", *("A1 | " + line(place, "Once more.") for place in ("notes.md:1", "untouched.py", "`notes.md`", "two words.md")),
+                          "A1 | " + line("notes.md:1", "Twice more.", "Wrong.", "Fix it.", "Is it?"),
                           "./A1 | " + line("notes.md", "Third.", "Wrong.", "Fix it."), code=1)
-        self.assertEqual(out.count("`A1` is a list number or the changed file of that name. Leave the number out, or write `./A1` for the file"), 1)
+        self.assertEqual(out.count("`A1` is a list number or the changed file of that name. Leave the number out, or write `./A1` for the file"), 4)
         self.assertEqual([(item["path"], item["trigger"], item["doubt"]) for item in self.lists()["B"]["items"]],
                          [("notes.md", "Twice more.", "Is it?"), ("A1", "notes.md.", "Fix it.")])
 
@@ -458,14 +510,28 @@ class Candidates(unittest.TestCase):
             (self.repo / name).unlink()
         self.commit({}, "Remove them")
         self.build("--prior-head", old, "--base-ref", "main")
-        rows = [line("none"), line("A1", "Again.", "Wrong.", "Fix it.", "Is it?"), "A2 | " + line("notes.md")]
-        moved = ["a/cart.py", "a/cart.py:1", "notes.md:1", "./notes.md:1"]  # each also reads as a file of the full diff
+        rows = [line("none"), line("./A1", "Again.", "Wrong.", "Fix it.", "Is it?"), "A2 | " + line("notes.md")]
+        # Each of these also reads as a file of the full diff.
+        moved = ["a/cart.py", "a/cart.py:1", "notes.md:1", "./notes.md:1", f"{self.repo}/notes.md:1", f"{self.repo}/a/cart.py:1"]
         rows += [line(place) for place in [*moved, "b/cart.py:7"]]
         self.step("--section", "delta-diff", "--record", "A", "--reader", stdin="\n".join(rows) + "\n")
         items = self.lists()["A"]["items"]
         self.assertEqual([(item["path"], item["placed"]) for item in items[3:]], [*((place, False) for place in moved), ("cart.py", True)])
         self.assertEqual([(item["path"], item["fix"], item["doubt"], item["placed"]) for item in items[:3]],
-                         [("none", "Return `c`.", "", False), ("A1", "Fix it.", "Is it?", False), ("notes.md", "Return `c`.", "", True)])
+                         [("none", "Return `c`.", "", False), ("./A1", "Fix it.", "Is it?", False), ("notes.md", "Return `c`.", "", True)])
+
+    def test_a_follow_up_keeps_rows_on_files_it_does_not_change(self):
+        """A finding carried from the full diff is no list syntax, although the delta leaves its file alone."""
+        self.commit({"none": "a\n", "A1": "b\n"}, "Odd names")
+        old = self.git("rev-parse", "HEAD")
+        self.commit({"notes.md": "changed notes\nmore\n", "A2": "c\n"}, "Follow up")
+        self.build("--prior-head", old, "--base-ref", "main")
+        doubt = ("Again.", "Wrong.", "Fix it.", "Is it?")
+        out = self.step("--section", "delta-diff", "--record", "A", "--reader", code=1,
+                        stdin="\n".join([line("none"), line("A1", *doubt), line("./A1", *doubt), line("./A2", *doubt), "A3 | " + line("notes.md:2")]) + "\n")
+        self.assertIn("`A1` is a list number or the changed file of that name", out)
+        self.assertEqual([(item["path"], item["doubt"], item["placed"]) for item in self.lists()["A"]["items"]],
+                         [("none", "", True), ("A1", "Is it?", True), ("A2", "Is it?", True), ("notes.md", "", True)])
 
     def test_code_in_an_answer_is_published_as_written(self):
         self.both((line(result="It prints `a  b`  and   stops.", fix="Print `x  y`."), line(fix="Two."), line(fix="Three.")))
@@ -489,6 +555,10 @@ class Candidates(unittest.TestCase):
                    "A3": {**keep, "fix": "Print `a  b\nc`   now."}, "A4": {**keep, "trigger": "A stray ` mark.", "result": "It never ends, unlike `x."}}
         out = self.finalize(answers, code=1)
         self.assertEqual(re.findall(r"decisions\.(A\d): the final text says (.*?);", out), [("A1", "`always`"), ("A4", "`never`")])
+        ask = {"question": "Is it meant?", "settled_by": "The author."}
+        out = self.finalize({"A1": {**keep, "result": "It fails:\n```\nx\n```\u00a0\nIt always fails."}, "A2": {**ask, "evidence": "- One ` mark.\n- It always fails ` here."},
+                             "A3": {**ask, "evidence": "1. One ` mark.\n2. It never fails ` here."}, "A4": {**ask, "evidence": "- A span `it\n  always` here."}}, code=1)
+        self.assertEqual(re.findall(r"decisions\.(A\d): the final text says (.*?);", out), [("A1", "`always`"), ("A2", "`always`"), ("A3", "`never`")])
         self.finalize({name: {**answer, "holds": "Read cart.py:7."} for name, answer in answers.items()})
         bodies = [comment["body"] for comment in json.loads((self.private / "batch.json").read_text(encoding="utf-8"))["comments"]]
         self.assertIn(f"\n\n{block}\n", bodies[1])
