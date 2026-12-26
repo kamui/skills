@@ -30,7 +30,8 @@ from run_block import FENCE
 
 SCRIPTS = Path(__file__).resolve().parent
 REFERENCE = SCRIPTS.parent / "references" / "addressing-protocol.md"
-REVIEWER_SECTIONS = ("Independent review", "Reading a finding", "Reply comments", "Thread state", "Addressing summary")
+REVIEWER_SECTIONS = ("Independent review", "Reading a finding", "Rating a finding", "Reply comments", "Questions",
+                     "Thread state", "Addressing summary")
 RECOVERY_SECTIONS = ("Independent review", "Reused and CI evidence", "GitHub verbs", "Collecting review activity",
                      "Reading check runs", "Manual steps", "Thread write loop")
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/agents/issue-tracker.md")
