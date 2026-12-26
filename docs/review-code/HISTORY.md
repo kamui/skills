@@ -1687,3 +1687,7 @@ The sample is small: three first reviews on `v5b-45`, two pull requests with tri
 Four first reviews of [#487](https://github.com/kamui/skills/pull/487) ran before the replay reached its budget. The two `v5b-45` runs produced 44 findings, including 12 blocking `P3`s. The two `v5b-48` runs produced 33, including 10 blocking `P3`s. All ten used `kind=requirement`. The reviewer treated the change's own description and design notes as obligations. These counts cover one pull request and no blind assessment of impact.
 
 `v5b-49` makes every `P3` optional. The reviewer must cite an independent source for a requirement and classify each trigger. The finalizer rejects combinations outside the reporting rules. It cannot tell whether the reviewer chose the right labels. The new rules need a fresh replay to check for missed defects and inflated ratings.
+
+## Partial fixes and secondary leads (`v5b-50`)
+
+`v5b-50` lets a blocker reduced by a partial fix to `P3` on the original input settle as `accepted` with verified `note` evidence of why it no longer blocks and what remains. Unchanged blockers stay open. Lesser examples of the same cause now use private `left_out`.

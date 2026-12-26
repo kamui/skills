@@ -1026,6 +1026,19 @@ class PriorRecord(unittest.TestCase):
         checked = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r1, "--lineage", r2, "--lineage", r3, r3.parent])
         self.assertEqual(checked.returncode, 0, checked.stdout)
 
+    def test_partial_fix_settles_blocker_with_minor_remainder(self):
+        blocker = self.must_fix(priority="P2", title="Limit duplicate alerts", trigger="A frozen transfer is rejected.",
+                                impact="Each rejection sends hundreds of alerts.", change="Send one alert per rejection.",
+                                proof="One rejected transfer sent 200 alerts.")
+        first = self.accepted(self.directory(), 0, self.composition(findings=[blocker]))
+        note = "Replaying the rejection now sends two alerts. The flood is gone and one duplicate is minor."
+        settled = dict(self.open_items("accepted")[0], note=note)
+        second = self.accepted(self.directory(), 1, self.composition(status="Approved", prior_items=[settled]), first)
+        record = json.loads(second.read_text(encoding="utf-8"))
+        self.assertEqual(record["items"], [])
+        self.assertEqual(record["prior_items"][0]["note"], note)
+        self.assertEqual(record["prior_items"][0]["action"], "must-fix")
+
     def test_missing_repository_reuses_the_prior_value(self):
         literal = str(self.root / "a\tb")
         composition = self.composition(findings=[self.must_fix()], tasks=[self.proof()])
@@ -1644,6 +1657,21 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(checks[0]["outcome"], "reviewer-executed")
         self.assertEqual(checks[1]["outcome"], "historical")
         self.assertIn("reviewer-executed at merge-base", checks[1]["reason"])
+
+    def test_skill_example_keeps_lesser_lead_private(self):
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        example = json.loads(skill.split("<<'JSON'\n", 1)[1].split("\nJSON", 1)[0])
+        value = self.base_compact()
+        value["findings"][0]["id"] = example["findings"][0]["id"]
+        value["leads"] = example["leads"]
+        answers = value["leads"]["answers"].values()
+        self.assertTrue(any("left_out" in answer for answer in answers))
+        private = self.root / "example"
+        private.mkdir()
+        result = run([RENDER, "--store", self.build_store(private), "--stdin", private], cwd=self.repo, stdin=json.dumps(value))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        markdown = json.loads((private / "payload.json").read_text(encoding="utf-8"))["items"][0]["markdown"]
+        self.assertIn("Callers receive 2 instead of 1. Restore return 1.", markdown)
 
     def test_leads_are_answered_and_cases_published(self):
         private = self.root / "leads"

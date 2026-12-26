@@ -103,10 +103,10 @@ Each line of a reply is a lead, not evidence. Trace it yourself and report it on
 
 When you finalize, answer every lead in `leads` and set `received` to the total numbered lines.
 
-- `finding` and `case`: the finding's id and one proven sentence with this lead's own trigger and result, published after `impact`. Only the lead that `trigger` and `impact` describe may omit `case`. State every other lead's failure only in its `case`.
+- `finding` maps a lead to a finding id. Publish only the worst proven example per cause. A `case` is public and follows `impact`. Omit `case` only when `trigger` and `impact` already cover that lead.
 - `same_as`: another lead with the same trigger and result.
-- `left_out`: why a true lead is not worth raising.
-- `question`, `prior`, `refuted` or `unproven`: the question's id, the prior item's id, what disproves it or what is missing. A new case of a prior item needs its own finding or `left_out`. If you can prove only a narrower claim, answer for it instead of `unproven`.
+- `left_out` gives a private reason to omit a true lead. Use it for a lesser example of the same cause.
+- `question`, `prior`, `refuted` or `unproven`: question or prior id, disproof or missing fact. A new case of a prior item needs a finding or `left_out`. If you can prove only a narrower claim, answer for it instead of `unproven`.
 
 ## Proof and admission
 
@@ -146,7 +146,7 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
   "run": {"issues": [], "specs": []},
   "summary": {"status": "Changes Requested|Incomplete|Needs Information|Approved", "intent": "...", "issue_fit": "...", "coverage": "...", "check_details": []},
   "findings": [{"id": "path/defect-slug", "title": "Imperative", "priority": "P0|P1|P2|P3", "action": "must-fix|consider", "kind": "bug|compatibility|concurrency|invariant|security|performance|maintainability|requirement", "likelihood": "normal|rare|contrived", "harm": null, "requirement_source": null, "trigger": "Who hits it.", "impact": "Faulty step and effect.", "change": "Fix cases, keep valid behavior.", "source": null, "anchor": {"type": "line", "path": "...", "start_line": 1, "end_line": 1, "side": "RIGHT"}, "fix": null, "proof": "Trace or run for must-fix, security or compatibility"}],
-  "leads": {"received": 3, "answers": {"A1": {"finding": "path/defect-slug"}, "A2": {"finding": "path/defect-slug", "case": "..."}, "B1": {"refuted": "..."}}},
+  "leads": {"received": 3, "answers": {"A1": {"finding": "path/defect-slug"}, "A2": {"left_out": "lesser case of the same cause"}, "B1": {"refuted": "..."}}},
   "questions": [],
   "prior_items": [],
   "record": {"requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": [], "outstanding": []}}
