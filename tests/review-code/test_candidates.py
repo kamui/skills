@@ -23,6 +23,8 @@ CONTEXT = SKILL / "scripts" / "review_context.py"
 RENDER = SKILL / "scripts" / "render_review.py"
 sys.path.insert(0, str(SKILL / "scripts"))
 
+import forge_fixtures
+import forge_packet as fp
 import render_review as rr
 import review_context as rc
 
@@ -355,14 +357,14 @@ class Candidates(unittest.TestCase):
 
     def test_a_place_outside_the_change_is_not_moved(self):
         """A line past the end, or an unchanged file with a changed file's name, needs the reviewer's correction."""
-        self.commit({"open.txt": "one\ntwo"}, "No final newline")
+        self.commit({"open.txt": "one\ntwo", "..notes": "dots\n"}, "No final newline")
         (self.repo / "sub").mkdir()
         self.both((line("notes.md:2"), line("old.py:3"), line("sub/cart.py:7"), line("/elsewhere/cart.py:7"), line("cart.py:b900"),
-                   line("open.txt:2"), line(f"{self.repo}/cart.py:7"), line("notes.md:1-9")))
-        self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [False] * 5 + [True] * 3)
+                   line("open.txt:2"), line(f"{self.repo}/cart.py:7"), line("notes.md:1-9"), line(f"{self.repo}/..notes:1")))
+        self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [False] * 5 + [True] * 4)
         self.assertEqual([(item["path"], item["start"], item["end"]) for item in self.lists()["A"]["items"][5:]],
-                         [("open.txt", 2, 2), ("cart.py", 7, 7), ("notes.md", 1, 1)])
-        drop = {f"A{n}": {"drop": "x"} for n in range(2, 9)}
+                         [("open.txt", 2, 2), ("cart.py", 7, 7), ("notes.md", 1, 1), ("..notes", 1, 1)])
+        drop = {f"A{n}": {"drop": "x"} for n in range(2, 10)}
         out = self.finalize({"A1": {"keep": "P3 consider bug", "at": "open.txt:3"}, **drop}, code=1)
         self.assertIn("`open.txt:3` is no line range of the file, which has 2 lines", out)
 
@@ -377,14 +379,59 @@ class Candidates(unittest.TestCase):
         self.assertNotIn("cart.py:67", reply, "a candidate on the removed line covers that place")
         shown = self.record("B", "none | the callers")
         self.assertIn("\nA1 cart.py:b47 | ", shown)
-        self.assertIn("\nA3 cart.py:b46-b48 | ", shown)
+        self.assertIn("\nA3 cart.py:b47 | ", shown, "a range keeps its deleted lines")
         self.assertIn("\nA4 old.py:1 | ", shown)
         keep = {"keep": "P2 consider bug"}
         self.finalize({"A1": {**keep, "seen": ["cart.py:b47"], "holds": "x.py:b3"}, "A2": {**keep, "at": "cart.py:b7-8"}, "A3": keep, "A4": keep})
         self.assertEqual([(i["anchor"]["start_line"], i["anchor"]["end_line"], i["anchor"]["side"]) for i in self.payload()],
-                         [(47, 47, "LEFT"), (7, 8, "LEFT"), (46, 48, "LEFT"), (1, 1, "LEFT")])
+                         [(47, 47, "LEFT"), (7, 7, "LEFT"), (47, 47, "LEFT"), (1, 1, "LEFT")])
         batch = json.loads((self.private / "batch.json").read_text(encoding="utf-8"))
         self.assertEqual([(c["path"], c["line"], c["side"]) for c in batch["comments"]][0], ("cart.py", 47, "LEFT"))
+
+    def test_a_range_on_the_old_side_starts_and_ends_on_deleted_lines(self):
+        quoted = 'we"ird.py'
+        self.git("checkout", "-q", "main")
+        self.commit({quoted: "one\ntwo\nthree\nfour\nfive\n", "link.py": "one\n"}, "Quoted name")
+        self.git("checkout", "-qB", "topic")
+        (self.repo / "link.py").unlink()
+        (self.repo / "link.py").symlink_to("cart.py")
+        self.commit({quoted: "one\nfour\nfive\n", "cart.py": BASE["cart.py"].replace("    y = x + 5\n    z = y\n", "")}, "Delete")
+        self.both((line(f"{quoted}:b2-b3"), line(f"{quoted}:b3-b5", fix="Two."), line(f"{quoted}:b1", fix="Three."), line("cart.py:b47-b48", fix="Four."),
+                   line("cart.py:b48-b49", fix="Five."), line("cart.py:b49", fix="Six."), line("link.py:b1")))
+        self.assertEqual([(item["start"], item["end"]) if item["placed"] else None for item in self.lists()["A"]["items"]],
+                         [(2, 3), (3, 3), None, (47, 48), (48, 48), None, (1, 1)])
+        keep, drop = {"keep": "P3 consider bug"}, {f"A{n}": {"drop": "x"} for n in range(2, 8)}
+        self.assertIn("`cart.py:b49` holds no line that the diff deletes", self.finalize({"A1": {**keep, "at": "cart.py:b49"}, **drop}, code=1))
+        self.finalize({"A1": {**keep, "at": f"{quoted}:b2-b4"}, **drop})
+        self.assertEqual(self.payload()[0]["anchor"], {"type": "line", "path": quoted, "start_line": 2, "end_line": 3, "side": "LEFT"})
+
+    def test_a_carriage_return_is_no_line_of_its_own(self):
+        for name, text in {"cr.txt": b"a\rb\n", "crlf.txt": b"a\r\nb\r\n", "open.txt": b"a\rb\nc"}.items():
+            (self.repo / name).write_bytes(text)
+        self.commit({}, "Line endings")
+        self.build()
+        self.record("A", *(line(place) for place in ("cr.txt:1", "cr.txt:2", "crlf.txt:2", "crlf.txt:3", "open.txt:2", "open.txt:3")))
+        self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [True, False, True, False, True, False])
+
+    def test_a_place_with_two_readings_is_left_to_the_answer(self):
+        """A name like a line label, or a real folder named like git's `a/`, never moves a finding to another file."""
+        (self.repo / "a").mkdir()
+        self.git("checkout", "-q", "main")
+        self.commit({"a/cart.py": BASE["cart.py"]}, "A folder named a")
+        self.git("checkout", "-qB", "topic")
+        self.commit({**head_files(), "cart.py:b7": "x\n", "gone.py:b7": "x\n"}, "Change")
+        rows = [line(place) for place in ("cart.py:b7", "./cart.py:b7", "cart.py:b7-b7", "gone.py:b7", "a/cart.py:7", "b/cart.py:7", "a/notes.md:1")]
+        self.both(rows)
+        items = self.lists()["A"]["items"]
+        self.assertEqual([item["placed"] for item in items], [False, True, True, True, False, True, True])
+        self.assertEqual([(item["path"], item["start"], item.get("side")) for item in items[1:4]],
+                         [("cart.py:b7", None, None), ("cart.py", 7, "LEFT"), ("gone.py:b7", None, None)])
+        keep, drop = {"keep": "P3 consider bug"}, {f"A{n}": {"drop": "x"} for n in range(2, 8)}
+        out = self.finalize({"A1": {**keep, "at": "cart.py:b7"}, **drop, "A5": {**keep, "at": "a/cart.py:7"}}, code=1)
+        self.assertIn("at: `cart.py:b7` is a changed file and also a line of `cart.py`. Write `./cart.py:b7` for the file, or the line as a range", out)
+        self.assertIn("at: `a/cart.py` is not a changed file", out)
+        self.finalize({"A1": {**keep, "at": "./cart.py:b7"}, **drop, "A5": {**keep, "at": "cart.py:b7-b7"}})
+        self.assertEqual([(item["anchor"]["type"], item["anchor"]["path"]) for item in self.payload()], [("file", "cart.py:b7"), ("line", "cart.py")])
 
     def test_changed_files_named_like_list_syntax(self):
         self.commit({"none": "a\n", "A1": "b\n"}, "Odd names")
@@ -396,6 +443,24 @@ class Candidates(unittest.TestCase):
                          [("none", "Return `c`.", ""), ("none", "Fix it.", "Is it?"), ("A1", "Return `c`.", ""), ("A1", "Fix it.", "Is it?"),
                           ("notes.md", "Return `c`.", "")])
         self.assertIn("## Tighten", self.record("B", "none | the callers"))
+        # Five fields may be a numbered row without a doubt, or a finding on the file `A1` with one.
+        out = self.record("B", "A1 | " + line("notes.md:1", "Once more."), "A1 | " + line("notes.md:1", "Twice more.", "Wrong.", "Fix it.", "Is it?"),
+                          "./A1 | " + line("notes.md", "Third.", "Wrong.", "Fix it."), code=1)
+        self.assertEqual(out.count("`A1` is a list number or the changed file of that name. Leave the number out, or write `./A1` for the file"), 1)
+        self.assertEqual([(item["path"], item["trigger"], item["doubt"]) for item in self.lists()["B"]["items"]],
+                         [("notes.md", "Twice more.", "Is it?"), ("A1", "notes.md.", "Fix it.")])
+
+    def test_files_that_only_a_delta_changes_keep_their_rows(self):
+        self.commit({"none": "a\n", "A1": "b\n"}, "Odd names")
+        old = self.git("rev-parse", "HEAD")
+        for name in ("none", "A1"):
+            (self.repo / name).unlink()
+        self.commit({}, "Remove them")
+        self.build("--prior-head", old, "--base-ref", "main")
+        rows = line("none"), line("A1", "Again.", "Wrong.", "Fix it.", "Is it?"), "A2 | " + line("notes.md")
+        self.step("--section", "delta-diff", "--record", "A", "--reader", stdin="\n".join(rows) + "\n")
+        self.assertEqual([(item["path"], item["fix"], item["doubt"], item["placed"]) for item in self.lists()["A"]["items"]],
+                         [("none", "Return `c`.", "", False), ("A1", "Fix it.", "Is it?", False), ("notes.md", "Return `c`.", "", True)])
 
     def test_code_in_an_answer_is_published_as_written(self):
         self.both((line(result="It prints `a  b`  and   stops.", fix="Print `x  y`."), line(fix="Two."), line(fix="Three.")))
@@ -409,6 +474,29 @@ class Candidates(unittest.TestCase):
         self.assertIn("**[P2] [consider] Print `x  y`**\n\nA caller passes 1. It prints `a  b` and stops.", first)
         self.assertIn(f"**[P2] [consider] Return `c`**\n\nA caller passes 1. `f0` returns the wrong value. Then test it.\n\n{block}\n", second)
         self.assertIn("**[P2] [consider] Return `c`**\n\nA caller passes 1. It fails: In `lib/x.py`:\n\n```\nnever  ends\n```\n\n~~~diff\n-  never\n~~~\n", third)
+
+    def test_code_ends_where_the_renderer_ends_it(self):
+        """A claim after a block is checked, and a line inside one is not its end."""
+        self.both((line(), line(fix="Two."), line(fix="Three."), line(fix="Four.")))
+        keep = {"keep": "P2 consider bug"}
+        block = "```\n```~\n    keep  me\n```"
+        answers = {"A1": {**keep, "result": "It fails:\r\n```\r\nx\r\n```\r\nIt always fails."}, "A2": {**keep, "fix": f"Return `c`.\n{block}"},
+                   "A3": {**keep, "fix": "Print `a  b\nc`   now."}, "A4": {**keep, "trigger": "A stray ` mark.", "result": "It never ends, unlike `x."}}
+        out = self.finalize(answers, code=1)
+        self.assertEqual(re.findall(r"decisions\.(A\d): the final text says (.*?);", out), [("A1", "`always`"), ("A4", "`never`")])
+        self.finalize({name: {**answer, "holds": "Read cart.py:7."} for name, answer in answers.items()})
+        bodies = [comment["body"] for comment in json.loads((self.private / "batch.json").read_text(encoding="utf-8"))["comments"]]
+        self.assertIn(f"\n\n{block}\n", bodies[1])
+        self.assertIn("**[P2] [consider] Print `a  b c` now**", bodies[2])
+
+    def test_a_question_opens_its_code_on_a_new_line(self):
+        self.both((line(), line(fix="Two."), line(fix="Three.")))
+        ask, block = {"question": "Is it meant?", "evidence": "Nothing says.", "settled_by": "The author."}, "```\nx  y\n```"
+        self.finalize({"A1": {**ask, "result": f"{block}\nIt stops."}, "A2": {**ask, "trigger": f"{block}\nA caller runs it."}, "A3": ask})
+        shown = [item["markdown"].partition("**Why it matters:** ")[2].partition("\n\n")[0] for item in self.payload()]
+        self.assertEqual(shown, [f"Possible failure: A caller passes 1.\n{block}\nIt stops.",
+                                 f"Possible failure:\n{block}\nA caller runs it.\n`f0` returns the wrong value.",
+                                 "Possible failure: A caller passes 1. `f0` returns the wrong value."])
 
     def test_no_bytecode_is_written_beside_the_scripts(self):
         """The skill may be part of the checkout under review."""
@@ -657,6 +745,13 @@ class Candidates(unittest.TestCase):
         self.assertEqual(out.count("run.issues"), 3)
         out = self.finalize({"A1": {"drop": "x"}}, code=1, run={"issues": "#7", "specs": []})
         self.assertIn("must be a list of `owner/repo#number`", out)
+        # The packet has its own issues, and comparing them must not repeat the address.
+        packet = self.root / "packet.json"
+        packet.write_text(fp.packet_text(fp.normalize([("root", forge_fixtures.sample_root())])), encoding="utf-8")
+        for value in ("https://tracker.example/T-1?token=dummy", {"dummy": 1}):
+            out = self.finalize({"A1": {"drop": "x"}}, "--packet", packet, code=1, run={"issues": value, "specs": []})
+            self.assertIn("must be a list of `owner/repo#number`", out)
+            self.assertNotIn("dummy", out)
 
     def test_issue_numbers_follow_the_repository_name_rules(self):
         """A short number is completed only from a name the context builder or the accounting check accepts."""
@@ -668,10 +763,16 @@ class Candidates(unittest.TestCase):
         self.assertEqual(name(record="acme/other", stored="acme/cart")[0], "acme/cart")
         self.assertEqual(name(stored="acme/cart", url="https://git.example:8443/group/sub/lib.git"), ("sub/lib", "git.example:8443"))
         self.assertEqual(name(url="https://dummy@git.example:443/acme/cart"), ("acme/cart", "git.example"))
+        self.assertEqual(rr.web_host("https://[2001:DB8::1]:8443/acme/cart"), "[2001:db8::1]:8443")
         for host, link, wanted in (("git.example:8443", "https://git.example:8443/acme/cart/issues/7", ["acme/cart#7"]),
                                    ("git.example", "https://GIT.example:443/acme/cart/pull/7", ["acme/cart#7"]),
                                    ("git.example:8443", "https://git.example/acme/cart/issues/7", []),
                                    ("git.example", "https://git.example:8443/acme/cart/issues/7", []),
+                                   ("[2001:db8::1]:8443", "https://[2001:db8::1]:8443/acme/cart/issues/7", ["acme/cart#7"]),
+                                   ("[2001:db8::1]:8443", "https://[2001:db8::1:8443]/acme/cart/issues/7", []),
+                                   (None, "https://github.com?next=/cc/dd/issues/5", []),
+                                   (None, "https://github.com#/ee/ff/issues/6", []),
+                                   (None, "https://github.com/acme/cart/issues/7?next=/cc/dd/issues/5", ["acme/cart#7"]),
                                    (None, "https://git.example:port/acme/cart/issues/7", [])):
             with self.subTest(host=host, link=link):
                 report, run = rr.Report(), {"issues": [link]}

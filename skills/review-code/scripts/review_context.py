@@ -208,6 +208,7 @@ SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
 class ManifestMarks(TypedDict, total=False):
     unterminated: bool  # the head's last line has no newline, so `lines` leaves it out
+    shadowed: list[str]  # files at the head that this path with git's `a/` or `b/` in front names too
 
 
 class ManifestEntry(ManifestMarks):
@@ -453,8 +454,12 @@ def count_lines_at_head(head: str, path: str, cwd: Optional[str]) -> tuple[int, 
     entry = run_git(["ls-tree", head, "--", literal_pathspec(path)], cwd)
     if entry.startswith("160000 commit "):
         return 1, False  # The diff represents a gitlink as one Subproject commit line.
-    text = run_git(["show", f"{head}:{path}"], cwd)
-    return text.count("\n"), bool(text) and not text.endswith("\n")
+    # Bytes, because text mode would turn a lone carriage return into a line of its own.
+    command = ["git", "show", f"{head}:{path}"]
+    completed = subprocess.run(command, cwd=cwd, capture_output=True)
+    if completed.returncode != 0:
+        raise GitError(" ".join(command), completed.stderr.decode("utf-8", errors="replace").strip() or "exited non-zero")
+    return completed.stdout.count(b"\n"), bool(completed.stdout) and not completed.stdout.endswith(b"\n")
 
 
 def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[ManifestEntry]:
@@ -463,6 +468,7 @@ def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[Manif
         run_git(["diff", "--name-status", "-M", "-z", revisions], cwd)
     )
     numstat = parse_numstat(run_git(["diff", "--numstat", "-M", "-z", revisions], cwd))
+    prefixed = set(run_git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", head, "a/", "b/"], cwd).split("\0"))
     manifest: list[ManifestEntry] = []
     for status, old_path, path in name_status:
         insertions, deletions = numstat.get(path, ("0", "0"))
@@ -478,6 +484,9 @@ def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[Manif
         }
         if unterminated:
             entry["unterminated"] = True
+        shadowed = sorted(prefixed & {f"{side}/{name}" for side in "ab" for name in (path, old_path) if name})
+        if shadowed:
+            entry["shadowed"] = shadowed
         manifest.append(entry)
     return manifest
 
@@ -1941,7 +1950,7 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
         if unread and not reader:
             raise OutOfOrder(f"{unread} chunk(s) of {section} are not printed yet; read them with --next{hint} and finish the search before you record")
         before = candidates.missing_lists(store)
-        added, problems = candidates.add(store, record, sys.stdin.read(), section)
+        added, problems = candidates.add(store, record, sys.stdin.read(), split_blocks(context["diff"]), section)
         note = f"Recorded {candidates.span(added)}."
         if problems:
             return "\n".join([note, "Not recorded:", *(f"- {problem}" for problem in problems),

@@ -16,7 +16,8 @@ Input of `--record`, one line per candidate, with ` | ` inside code protected by
     path:start-end | who triggers it and how | faulty step and what they see | fix | doubt, if any
     none | what was searched
 A deleted line is `path:b42` or `path:b42-b44`, as the full diff labels it. A delta counts deleted lines from the
-prior head, where no comment can go, so such a location needs `at`, and so does a line of a deleted file.
+prior head, where no comment can go, so such a location needs `at`, and so does a line of a deleted file. A range
+keeps only its deleted lines. `./` in front of a path means that file, whatever its name looks like.
 
 `decisions` maps every recorded id to exactly one answer:
     {"keep": "P2 consider bug", "seen": ["path:line"], "trace": "..."}   seen and trace required on
@@ -43,8 +44,8 @@ MAX_WORDS = 45
 MAX_TITLE = 90
 MAX_HUNKS = 40
 NEAR = 3  # lines, git's usual context
-CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
-FENCED = re.compile(r"^ {0,3}(?P<fence>`{3,}(?!.*`)|~{3,}).*(?:[\s\S]*?\n {0,3}(?P=fence)[`~]*[ \t]*$|[\s\S]*\Z)", re.MULTILINE)
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])+?(?<!`)\1(?!`)")  # within one paragraph
+FENCED = re.compile(r"^ {0,3}(?P<fence>(?P<mark>`){3,}(?!.*`)|~{3,}).*(?:[\s\S]*?\n {0,3}(?P=fence)(?(mark)`|~)*[ \t]*$|[\s\S]*\Z)", re.MULTILINE)
 PLACE = re.compile(r"(?P<path>.+?)(?::(?P<old>b?)L?(?P<start>\d+)(?:-(?:(?P=old))?L?(?P<end>\d+))?(?:,\s*[\dbL-]+)*)?")  # the first of several ranges
 SEEN = re.compile(r"\S.*:b?\d+(?:-b?\d+)?")
 CITED = re.compile(r"[^\s:]:b?\d+")  # a path:line somewhere in a sentence
@@ -85,22 +86,22 @@ def section(name: str, **values: str) -> str:
 
 
 def mask(text: str) -> str:
-    """The text with every fenced block and code span blanked, same length."""
-    return CODE_SPAN.sub(lambda match: "x" * len(match[0]), FENCED.sub(lambda match: "x" * len(match[0]), text))
+    """The text with every fenced block and code span blanked, same length. No span reaches across a block."""
+    return CODE_SPAN.sub(lambda match: "x" * len(match[0]), FENCED.sub(lambda match: "\n" * len(match[0]), text))
 
 
 def flagged(*texts: str) -> dict[str, list[str]]:
     """The words in published text that claim reach, history or a skipped step, by the rule that covers them."""
-    text = HARMLESS.sub(lambda match: "x" * len(match[0]), mask("\n".join(texts)))
+    text = HARMLESS.sub(lambda match: "x" * len(match[0]), "\n".join(map(mask, texts)))
     found = {name: list(dict.fromkeys(match[0].lower() for match in words.finditer(text))) for name, words in FLAGS.items()}
     return {name: hits for name, hits in found.items() if hits}
 
 
 def one_line(prose: str) -> str:
-    """The prose on one line, with the spacing inside code spans kept."""
+    """The prose on one line, with the spaces inside code spans kept."""
     parts, last = [], 0
     for span in CODE_SPAN.finditer(prose):
-        parts += [re.sub(r"\s+", " ", prose[last:span.start()]), span[0]]
+        parts += [re.sub(r"\s+", " ", prose[last:span.start()]), span[0].replace("\n", " ")]
         last = span.end()
     return "".join([*parts, re.sub(r"\s+", " ", prose[last:])]).strip()
 
@@ -137,13 +138,28 @@ def slug(text: str, words: int) -> str:
 # --- recording ----------------------------------------------------------------
 
 
-def known_paths(context: Any) -> dict[str, Any]:
-    """Every changed path, renamed ones under both names, to its manifest row with the old line ranges its hunks cover."""
-    old_lines: dict[str, list[tuple[int, int]]] = {}
-    for span in context.get("ranges") or []:
-        if isinstance(span, dict) and span.get("side") == "merge-base":
-            old_lines.setdefault(span["path"], []).append((span["start"], span["end"]))
-    rows = [{**row, "old_lines": old_lines.get(row.get("old_path") or row["path"], [])}
+def deleted_lines(diff: str) -> list[list[int]]:
+    """The old line numbers one file's diff deletes, by hunk."""
+    hunks: list[list[int]] = []
+    old = 0
+    for row in diff.split("\n"):
+        hunk = HUNK.match(row)
+        if hunk:
+            old = int(hunk[1])
+            hunks.append([])
+        elif hunks and row[:1] in ("-", " ", ""):
+            if row[:1] == "-":
+                hunks[-1].append(old)
+            old += 1
+    return hunks
+
+
+def known_paths(context: Any, blocks: Iterable[Any] = ()) -> dict[str, Any]:
+    """Every changed path, renamed ones under both names, to its manifest row with the lines the full diff's blocks delete."""
+    deleted: dict[str, list[list[int]]] = {}
+    for block in blocks:  # a file that becomes a link has two
+        deleted.setdefault(block["path"], []).extend(deleted_lines(block["text"]))
+    rows = [{**row, "deleted": deleted.get(row["path"], [])}
             for row in context.get("manifest") or [] if isinstance(row, dict) and isinstance(row.get("path"), str)]
     return {**{row["old_path"]: row for row in rows if row.get("old_path")}, **{row["path"]: row for row in rows}}
 
@@ -156,20 +172,27 @@ def within_checkout(path: str) -> str:
         return path
     folder, name = os.path.split(path)
     relative = os.path.relpath(os.path.join(os.path.realpath(folder), name), os.path.realpath(root))
-    return path if relative.startswith("..") else relative
+    return path if Path(relative).parts[:1] == ("..",) else relative
 
 
 def changed_file(named: str, known: dict[str, Any]) -> Optional[dict[str, Any]]:
-    return known.get(named) or known.get(re.sub(r"^(?:\./|[ab]/)", "", named)) or known.get(within_checkout(named))
+    row = known.get(named) or known.get(re.sub(r"^(?:\./|[ab]/)", "", named)) or known.get(within_checkout(named))
+    return None if row and named in row.get("shadowed", ()) else row
 
 
 def parse_place(text: str, known: dict[str, Any]) -> dict[str, Any]:
     """Resolve `path:start-end` or `path` to a changed file."""
-    match = PLACE.fullmatch(text.strip().strip("`"))
+    written = text.strip().strip("`")
+    match = PLACE.fullmatch(written)
     if match is None:
         raise BadLine("the location is empty")
     named = match["path"]
     row = changed_file(named, known)
+    whole = changed_file(written, known) if match["start"] else None
+    if whole and row and not written.startswith("./"):
+        raise BadLine(f"`{written}` is a changed file and also a line of `{row['path']}`. Write `./{written}` for the file, or the line as a range")
+    if whole:
+        return {"path": whole["path"], "start": None, "end": None}
     if row is None:
         raise BadLine(f"`{named}` is not a changed file")
     if match["start"] is None:
@@ -177,14 +200,15 @@ def parse_place(text: str, known: dict[str, Any]) -> dict[str, Any]:
     start, end = int(match["start"]), int(match["end"] or match["start"])
     deleted = row["status"].startswith("D")
     if deleted or match["old"]:
-        last = next((stop for first, stop in row["old_lines"] if first <= start <= stop), 0)
-        limits = "of the old version in the diff"
-    else:
-        last = row["lines"] + bool(row.get("unterminated"))
-        limits = f"of the file, which has {last} lines"
+        # GitHub shows context lines on the RIGHT side, so a LEFT comment starts and ends on a deleted line.
+        gone = next(filter(None, ([line for line in hunk if start <= line <= end] for hunk in row["deleted"])), None)
+        if gone is None:
+            raise BadLine(f"`{written}` holds no line that the diff deletes")
+        return {"path": row["path"], "start": gone[0], "end": gone[-1], **({} if deleted else {"side": "LEFT"})}
+    last = row["lines"] + bool(row.get("unterminated"))
     if start < 1 or end < start or start > last:
-        raise BadLine(f"`{text.strip()}` is no line range {limits}")
-    return {"path": row["path"], "start": start, "end": min(end, last), **({"side": "LEFT"} if match["old"] and not deleted else {})}
+        raise BadLine(f"`{written}` is no line range of the file, which has {last} lines")
+    return {"path": row["path"], "start": start, "end": min(end, last)}
 
 
 def in_old_version(text: str, known: dict[str, Any]) -> bool:
@@ -214,16 +238,27 @@ def place_text(item: dict[str, Any]) -> str:
     return f"{item['path']}:{mark}{item['start']}" + (f"-{mark}{item['end']}" if item["end"] != item["start"] else "")
 
 
-def split_fields(line: str, known: dict[str, Any]) -> list[str]:
+def split_fields(line: str, names: dict[str, Any]) -> list[str]:
+    """The fields of one row, without a list number in front."""
     line = re.sub(r"^\|\s*|\s*\|$", "", line.strip())
     cuts = [(match.start(), match.end()) for match in re.finditer(r"\s\|(?=\s|$)", mask(line))]
     starts, ends = [0, *(end for _start, end in cuts)], [*(start for start, _end in cuts), len(line)]
     fields = [line[start:end].strip() for start, end in zip(starts, ends)]
-    return fields[1:] if len(fields) > 4 and fields[0] not in known and re.fullmatch(r"[AB]?\d{1,2}[.):]?", fields[0]) else fields
+    if len(fields) < 5 or not re.fullmatch(r"[AB]?\d{1,2}[.):]?", fields[0]):
+        return fields
+    if fields[0] in names and len(fields) == 5:
+        place = PLACE.fullmatch(fields[1])
+        if place is None or not (place["start"] or changed_file(place["path"], names)):
+            return fields
+        raise BadLine(f"`{fields[0]}` is a list number or the changed file of that name. Leave the number out, or write `./{fields[0]}` for the file")
+    return fields[1:]
 
 
-def parse_lines(text: str, known: dict[str, Any], section: str) -> tuple[list[dict[str, Any]], Optional[str], list[str]]:
-    """The usable candidates, what an empty search covered, and one problem per unusable line."""
+def parse_lines(text: str, known: dict[str, Any], names: dict[str, Any], section: str) -> tuple[list[dict[str, Any]], Optional[str], list[str]]:
+    """The usable candidates, what an empty search covered, and one problem per unusable line.
+
+    `names` holds the files of the searched section. A file that only a delta changes is none of `known`.
+    """
     items: list[dict[str, Any]] = []
     none: Optional[str] = None
     problems: list[str] = []
@@ -231,9 +266,9 @@ def parse_lines(text: str, known: dict[str, Any], section: str) -> tuple[list[di
     if not lines:
         problems.append("nothing was sent; send one line per candidate, or `none | what you searched`")
     for line in lines:
-        fields = split_fields(line, known)
         try:
-            if fields[0].lower() == "none" and not (len(fields) > 3 and fields[0] in known):
+            fields = split_fields(line, names)
+            if fields[0].lower() == "none" and not (len(fields) > 3 and fields[0] in names):
                 if len(fields) < 2 or not fields[1]:
                     raise BadLine("say what you searched: `none | what you searched`")
                 none = " ".join(fields[1:])
@@ -271,12 +306,13 @@ def section_in_use(store: Any, delta: bool) -> str:
     return "delta-diff" if delta else "diff"
 
 
-def add(store: Any, letter: str, text: str, section: str = "diff") -> tuple[list[dict[str, Any]], list[str]]:
-    """Append the usable lines to one list. A resent line is not added twice, so a retry is safe."""
+def add(store: Any, letter: str, text: str, blocks: Iterable[Any], section: str = "diff") -> tuple[list[dict[str, Any]], list[str]]:
+    """Append the usable lines to one list, given the full diff's blocks. A resent line is not added twice, so a retry is safe."""
     entry = store.setdefault("candidates", {}).setdefault(letter, {"items": [], "none": None, "complete": False})
     if section != "diff":
         entry["section"] = section
-    parsed, none, problems = parse_lines(text, known_paths(store["context"]), section)
+    known = known_paths(store["context"], blocks)
+    parsed, none, problems = parse_lines(text, known, known if section == "diff" else known_paths(store["context"]["delta"]), section)
     added = []
     for item in parsed:
         if all({**item, "id": old["id"]} != old for old in entry["items"]):
@@ -389,7 +425,7 @@ class Built:
 
 def text_of(answer: dict[str, Any], key: str, default: str = "") -> str:
     value = answer.get(key, default)
-    return value.strip() if isinstance(value, str) else ""
+    return "\n".join(value.splitlines()).strip() if isinstance(value, str) else ""  # the renderer splits lines this way too
 
 
 def proof_of(answer: dict[str, Any], required: bool) -> tuple[Optional[str], str]:
@@ -410,10 +446,10 @@ def proof_of(answer: dict[str, Any], required: bool) -> tuple[Optional[str], str
     return " ".join(filter(None, [sentence(trace) if trace else "", f"Lines: {', '.join(p.strip() for p in cited)}." if cited else ""])), ""
 
 
-def build(decisions: Any, store: Any, prior_items: Any, delta: bool = False) -> Built:
-    """Turn one answer per candidate into findings and questions. Every problem is collected."""
+def build(decisions: Any, store: Any, prior_items: Any, blocks: Iterable[Any], delta: bool = False) -> Built:
+    """Turn one answer per candidate into findings and questions, given the full diff's blocks. Every problem is collected."""
     built = Built()
-    known = known_paths(store.get("context") or {})
+    known = known_paths(store.get("context") or {}, blocks)
     section_used = section_in_use(store, delta)
     command = f"review_context.py --from <store>{section_flag(section_used)}"
     for letter in missing_lists(store):
@@ -506,7 +542,10 @@ def build(decisions: Any, store: Any, prior_items: Any, delta: bool = False) -> 
             wrong = proof_of(answer, False)[1]
             if wrong:
                 problem(name, wrong)
-            entry.update(evidence=text_of(answer, "evidence"), why_it_matters="Possible failure: " + ("\n" if "\n" in trigger else " ").join([trigger, result]),
+            why = "Possible failure:"
+            for part in (trigger, result):  # a fence opens on its own line, and nothing follows one on its closing line
+                why += ("\n" if "\n" in why or FENCED.match(part) else " ") + part
+            entry.update(evidence=text_of(answer, "evidence"), why_it_matters=why,
                          answer=text_of(answer, "settled_by"), anchor=anchor)
             built.items["questions"].append(entry)
             built.origin["questions"].append(name)

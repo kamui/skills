@@ -2391,7 +2391,8 @@ def derive_packet(report: Report, run: dict[str, Any], packet: dict[str, Any], c
     coordinates = None
     if isinstance(issues, list) and all(isinstance(issue, dict) and isinstance(issue.get("coordinate"), str) for issue in issues):
         coordinates = [issue["coordinate"] for issue in issues]
-    settle(report, run, "issues", coordinates, "run", "the packet's linked issues", same_set)
+    if isinstance(run.get("issues", []), list):  # read_run names any other value without repeating it
+        settle(report, run, "issues", coordinates, "run", "the packet's linked issues", same_set)
     try:
         digest = fp.packet_context(packet)
     except fp.PageError as error:
@@ -2409,7 +2410,8 @@ def web_host(url: str) -> str | None:
     try:
         parts = urllib.parse.urlsplit(url)
         port = "" if parts.port in (None, {"http": 80, "https": 443}.get(parts.scheme)) else f":{parts.port}"
-        return parts.hostname + port if parts.hostname else None
+        host = f"[{parts.hostname}]" if ":" in (parts.hostname or "") else parts.hostname  # IPv6
+        return host + port if host else None
     except ValueError:
         return None
 
@@ -2449,7 +2451,7 @@ def normalize_issues(report: Report, run: dict[str, Any], repository: str | None
             report.add("run.issues", "trailer-grammar", f"entry {number} is not text; write `owner/repo#number`")
             continue
         text = entry.strip()
-        url = re.fullmatch(r"https?://[^/\s@]+/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]+)(?:[/?#]\S*)?", text, re.IGNORECASE)
+        url = re.fullmatch(r"https?://[^/\s@?#]+/([\w.-]+/[\w.-]+)/(?:issues|pull)/([0-9]+)(?:[/?#]\S*)?", text, re.IGNORECASE)
         if url and web_host(text) in hosts:
             text = f"{url[1]}#{url[2]}"
         elif re.fullmatch(r"#[0-9]+", text):
@@ -2851,7 +2853,8 @@ def build_composition(answers: Any, store: dict[str, Any]) -> tuple[Any, cd.Buil
         built.problems.append("input: expected one JSON object with `decisions`")
         return answers, built
     delta = bool(object_or_empty(answers.get("run")).get("prior_head"))
-    built = cd.build(answers.get("decisions"), store, answers.get("prior_items"), delta)
+    diff = object_or_empty(store.get("context")).get("diff")
+    built = cd.build(answers.get("decisions"), store, answers.get("prior_items"), rc.split_blocks(diff if isinstance(diff, str) else ""), delta)
     flag = cd.section_flag(cd.section_in_use(store, delta))
     for key in ("findings", "questions"):
         if answers.get(key):

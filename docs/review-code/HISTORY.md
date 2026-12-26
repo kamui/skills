@@ -1722,18 +1722,18 @@ Commit `70b4d3a` was measured under limits fixed before each run, with blind gra
 
 ### Script fixes after the benchmark
 
-The results above belong to the scripts at `70b4d3a`, which are the same at `1312542`. The first review of [#487](https://github.com/kamui/skills/pull/487) then found defects in how the scripts read and publish answers. The fixes came after the benchmark and were not measured. The briefs, candidate rows, tightening rules and step order did not change. Three sentences about follow-ups in `prior-state.md` were reworded without changing a rule. The workflow id stays `v5b-46`, because no rule changed and no released version carried it.
+The results above belong to the scripts at `70b4d3a`, which are the same at `1312542`. The first two reviews of [#487](https://github.com/kamui/skills/pull/487) then found defects in how the scripts read and publish answers. The fixes came after the benchmark and were not measured. The briefs, candidate rows, tightening rules and step order did not change. Three sentences about follow-ups in `prior-state.md` were reworded without changing a rule. The workflow id stays `v5b-46`, because no rule changed and no released version carried it.
 
 What the scripts did before:
 
 - Every line number in a file that still exists meant the new version, so a comment could not point at a deleted line. The diff's own `b42` label was not accepted.
-- One line past the end of a file counted as a line of it, and any line number was accepted for a deleted file, even one counted from the prior head in a delta.
+- One line past the end of a file counted as a line of it, and so did the text after a lone carriage return. Any line number was accepted for a deleted file, even one counted from the prior head in a delta.
 - A path that ended in a changed file's name was moved to that file, even when it named another, unchanged one.
-- A row about a changed file named `none` was read as an empty list. One named like a list marker, such as `A1`, could lose its path.
-- Spacing inside code was collapsed, and a fenced suggestion in a replacement fix became one line.
+- A row about a changed file named `none` was read as an empty list. One named like a list marker, such as `A1`, could lose its path. The same happened to files that only a delta changes.
+- Spacing inside code was collapsed, and a fenced suggestion in a replacement fix became one line. In a question, a block after the trigger did not start on its own line.
 - A `fix_at` with a line break crashed the finalizer.
 - Messages for a missing list or a new failure left out `--section delta-diff` in a delta review, issue [#488](https://github.com/kamui/skills/issues/488).
-- An unusable `issues` entry without `https://` could be repeated with its login or token, and `login@host:owner/repo#7` was accepted. One entry of another type hid the problems in the rest. An issue link on the pull request's own host and port was refused.
+- An unusable `issues` entry without `https://` could be repeated with its login or token, and `login@host:owner/repo#7` was accepted. One entry of another type hid the problems in the rest. An issue link on the pull request's own host and port was refused. A link with an issue path only in its query, such as `https://github.com?next=/cc/dd/issues/5`, was accepted. An `issues` value that was no list was repeated in full.
 - A misspelled status was reported only after every candidate's problem was fixed.
 - `--example range` and `--example worktree` answered a candidate with a prior item that they do not have.
 - Running the scripts wrote bytecode beside them, inside the reviewed checkout when the skill is part of it.
