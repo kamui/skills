@@ -9,7 +9,7 @@ Usage:
 
 Finalization reads PRIVATE_DIR/composition.json: the judgments and prose the
 reviewer authored (`--example` prints one, with each vocabulary) with the private
-`record` accounting: `repository`, `requirements`, `files`, `check_evidence`
+`record` accounting: `requirements`, `files`, `check_evidence`
 and `verification` (`tasks`, `outstanding`, and optionally
 `carried_premises`), each written, empty lists included. Nothing judged is
 defaulted. Mechanical fields an input owns may be omitted and are filled first;
@@ -31,6 +31,22 @@ establishes is named:
     a local target     run.merged (false); it has no packet_context
     this run           record.paths private_dir, store, composition, skill_root
     RECORD             record.lineage: the prior's lineage plus the prior
+
+When the reviewer omits `record.repository`, the finalizer first uses the
+context store's inferred `origin` name. If the store has no repository name and
+a pull request packet supplies a usable base repository URL, the finalizer
+derives `owner/name` with the same safe parser. Otherwise the reviewer must
+supply `record.repository`.
+
+Every finding in composition.json declares a private `likelihood` of
+`normal`, `rare` or `contrived`. `normal` and `rare` admit any priority.
+`contrived` requires `P0` or `P1` with either `kind` set to `security`
+or private `harm` set to `data-loss` or `corruption`.
+`P3` findings must use `consider`. Findings with `kind` set to
+`requirement` also require a nonempty `source` citation and private
+`requirement_source` set to `issue`, `spec`, `user` or `base`. The
+private `likelihood`, `harm` and `requirement_source` fields stay in
+composition.json and are never published.
 
 A local target writes `run.target_kind` (`range` or `worktree`), `target`
 for a range, `base_ref`, `base_sha`, `issues`, `specs` and
@@ -78,10 +94,12 @@ summary lists both under `Settled premises` for the next round.
 
 `leads` answers a second reader line by line: `received` is how many lines came
 back and `answers` maps each lead (`A1`, `A2`) to one of `finding`, `question`,
-`prior`, `same_as`, `refuted` or `unproven`. When one finding settles several
-leads, at most one may omit its `case`, and only if `trigger` and `impact`
-already describe it. The finalizer appends each `case` to that finding's
-impact. The answers stay in composition.json.
+`prior`, `same_as`, `left_out`, `refuted` or `unproven`. `left_out` names
+the harm and the rule that permits omitting a true lead. A shared fix
+alone never justifies omission. When leads share a finding, at most one may
+omit `case`, and only if `trigger` and `impact` describe it. The finalizer
+appends each `case` to that finding's impact. The `leads` answers stay in
+composition.json.
 
 Each prior item may add `reply` (drafted reply prose, or null), `thread_id`
 and `comment_id`: both null for an item without a forge thread, otherwise the
@@ -150,7 +168,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-45"
+WORKFLOW = "v5b-54"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -670,6 +688,13 @@ def check_finding_prose(report: Report, location: str, markdown: str) -> None:
         report.add(location, "finding-prose", "a finding needs explanatory prose after its title, beyond code or permission text")
 
 
+def check_priority_action(report: Report, location: str, priority: Any, action: Any) -> None:
+    if priority == "P0" and action != "must-fix":
+        report.add(location, "priority-action", "P0 is inherently `must-fix`")
+    if priority == "P3" and action == "must-fix":
+        report.add(location, "priority-action", "`P3` is always `consider` and cannot use `must-fix`")
+
+
 def check_finding(report: Report, location: str, item: dict[str, Any]) -> None:
     markdown = item.get("markdown")
     if not isinstance(markdown, str) or not markdown.strip():
@@ -689,8 +714,7 @@ def check_finding(report: Report, location: str, item: dict[str, Any]) -> None:
     if kind not in KINDS:
         report.add(location, "trailer-agreement", f"kind `{kind!r}` must be one of {list(KINDS)}")
 
-    if priority == "P0" and action != "must-fix":
-        report.add(location, "priority-action", "P0 is inherently `must-fix`")
+    check_priority_action(report, location, priority, action)
     if action == "must-fix" and blocking is not True:
         report.add(location, "priority-action", "`must-fix` requires `blocking=true`")
     if action == "consider" and blocking is not False:
@@ -949,6 +973,9 @@ def emit_batch(payload: ReviewPayload, event: ReviewEvent = "COMMENT") -> Review
 
 STATUSES = ("Changes Requested", "Incomplete", "Needs Information", "Approved")
 ADVISORY_STATUSES = ("Changes Requested", "Approved")
+LIKELIHOODS = ("normal", "rare", "contrived")
+REQUIREMENT_SOURCES = ("issue", "spec", "user", "base")
+DATA_HARMS = ("data-loss", "corruption")
 CLASSIFICATIONS = ("fixed", "accepted", "obsolete", "still-open", "not-verifiable", "disputed")
 OPEN_CLASSIFICATIONS = ("still-open", "not-verifiable", "disputed")
 PRIOR_ACTIONS = ("must-fix", "consider", "question")
@@ -1116,6 +1143,22 @@ def render_finding_prose(prose: dict[str, str | None]) -> str:
     return "\n\n".join([" ".join(words), *blocks])
 
 
+def check_admission(report: Report, location: str, finding: dict[str, Any]) -> None:
+    likelihood, harm = finding.get("likelihood"), finding.get("harm")
+    kind, priority = finding.get("kind"), finding.get("priority")
+    if kind == "requirement" and finding.get("requirement_source") not in REQUIREMENT_SOURCES:
+        report.add(location, "admission", "a `requirement` finding must set `requirement_source` to `issue`, `spec`, `user` or `base`")
+    if harm is not None and harm not in DATA_HARMS:
+        report.add(location, "admission", f"`harm` must be one of {list(DATA_HARMS)} when present, not `{harm!r}`")
+    if likelihood not in LIKELIHOODS:
+        report.add(location, "admission", f"`likelihood` must be one of {list(LIKELIHOODS)}, not `{likelihood!r}`")
+    elif likelihood == "contrived":
+        if priority not in ("P0", "P1"):
+            report.add(location, "admission", f"a `contrived` finding must have priority `P0` or `P1`, not `{priority}`")
+        if kind != "security" and harm not in DATA_HARMS:
+            report.add(location, "admission", "a `contrived` finding requires `kind` set to `security` or `harm` set to `data-loss` or `corruption`")
+
+
 def compose_finding(report: Report, location: str, finding: Any, head: str) -> dict[str, Any] | None:
     if not isinstance(finding, dict):
         report.add(location, "schema", "a finding must be an object")
@@ -1129,8 +1172,8 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
         report.add(location, "priority-action", f"`action` must be one of {list(ACTIONS)}, not `{action!r}`")
     if kind not in KINDS:
         report.add(location, "priority-action", f"`kind` must be one of {list(KINDS)}, not `{kind!r}`")
-    if priority == "P0" and action == "consider":
-        report.add(location, "priority-action", "P0 is inherently `must-fix`; a P0 `consider` is contradictory")
+    check_priority_action(report, location, priority, action)
+    check_admission(report, location, finding)
     blocking = finding.get("blocking")
     derived = action == "must-fix"
     if blocking is None:
@@ -1146,7 +1189,7 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
     prose: dict[str, str | None] = {}
     for key in ("trigger", "impact", "change"):
         prose[key] = read_text(report, location, finding, key)
-    prose["source"] = read_text(report, location, finding, "source", required=False)
+    prose["source"] = read_text(report, location, finding, "source", required=kind == "requirement")
     for key, text in prose.items():
         if text is not None:
             check_prose_labels(report, location, key, text)
@@ -2227,7 +2270,8 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
 
 def allowed_values() -> str:
     """Each vocabulary a composition draws on, printed after ``--example`` so no reviewer reads it from this source."""
-    rows = {"finding kind": KINDS, "requirement class": REQUIREMENT_CLASSES, "requirement disposition": REQUIREMENT_DISPOSITIONS,
+    rows = {"finding kind": KINDS, "likelihood": LIKELIHOODS, "harm": DATA_HARMS, "requirement_source": REQUIREMENT_SOURCES,
+            "requirement class": REQUIREMENT_CLASSES, "requirement disposition": REQUIREMENT_DISPOSITIONS,
             "file state": FILE_STATES, "check outcome": EVIDENCE_OUTCOMES, "candidate trigger": TRIGGERS,
             "candidate ruling": CANDIDATE_RULINGS, "premise area": PREMISE_AREAS, "premise ruling": PREMISE_RULINGS}
     return "Allowed values:\n" + "\n".join(f"- {name}: {', '.join(values)}" for name, values in rows.items())
@@ -2243,6 +2287,7 @@ def example_composition(target: str = "pull-request") -> dict[str, Any]:
     finding = {
         "id": "payments/retry-idempotency", "title": "Preserve the idempotency key across retries",
         "priority": "P1", "action": "must-fix", "kind": "requirement",
+        "likelihood": "normal", "requirement_source": "issue",
         "trigger": "The server commits a charge but its response times out and the client retries.",
         "impact": "The retry uses a new idempotency key and can submit a second charge.",
         "change": "In `src/retry-policy.ts`, reuse one idempotency key across every attempt for the same logical charge.",
@@ -2434,15 +2479,19 @@ def derive_coverage(run: dict[str, Any], record: dict[str, Any]) -> None:
         run.setdefault("coverage", "complete" if run["files"] == run["verification"] == "complete" else "incomplete")
 
 
-def expand_compact(report: Report, composition: dict[str, Any], store: Any, prior: PriorState | None) -> None:
+def expand_compact(report: Report, composition: dict[str, Any], store: Any, packet: Any, prior: PriorState | None) -> None:
     """Expand compact authoring shortcuts into canonical composition fields before accounting and compose."""
     context = object_or_empty(store.get("context")) if isinstance(store, dict) else {}
     run = object_or_empty(composition.get("run"))
     record = composition.get("record")
     if not isinstance(record, dict):
         return
-    if "repository" not in record and text_or_none(context.get("repository")) is not None:
-        record["repository"] = text_or_none(context.get("repository"))
+    if "repository" not in record:
+        repository = text_or_none(context.get("repository"))
+        if repository is None and isinstance(packet, dict):
+            repository = rc.repository_name(text_or_none(packet.get("repository_url")) or "")
+        if repository is not None:
+            record["repository"] = repository
     # Explicit `"files": "all-reviewed"` opt-in, gated to first full reviews with complete diff delivery.
     if record.get("files") == "all-reviewed":
         # A full follow-up omits run.prior_head even when the store was built with --prior-head.
@@ -2530,7 +2579,7 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, prio
             existing_ids.add(fid)
 
 
-LEAD_ANSWERS = ("finding", "question", "prior", "same_as", "refuted", "unproven")
+LEAD_ANSWERS = ("finding", "question", "prior", "same_as", "left_out", "refuted", "unproven")
 LEAD_ID = re.compile(r"([AB])([1-9]|1[0-5])")  # two readers, at most 15 lines each
 
 
@@ -2605,7 +2654,7 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
     if isinstance(composition.get("run"), dict):
         derive_run(report, composition["run"], packet, store)
     settle_leads(report, composition)
-    expand_compact(report, composition, store, prior)
+    expand_compact(report, composition, store, packet, prior)
     record = composition.get("record")
     if not isinstance(record, dict):
         return composition, report.lines

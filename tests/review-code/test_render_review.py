@@ -723,6 +723,41 @@ class Derive(unittest.TestCase):
         self.assertIn(needle, result.stdout)
         self.assertEqual(sorted(n for n in (*OUTPUTS, "report.md") if (private / n).exists()), [])
 
+    def test_packet_supplies_missing_repository(self):
+        kind = "pull-request"
+        private = self.directory()
+        extra = self.args(private, kind)
+        value = self.authored(private, kind)
+        del value["record"]["repository"]
+
+        def check(expected):
+            result = self.finalize(private, kind, *extra, composition=value)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            record = json.loads((private / "record.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["record"]["repository"], expected)
+
+        self.assertNotIn("repository", self.context(kind))
+        check("acme/payments")
+        self.git("remote", "add", "origin", "https://github.com/fork/payments.git")
+        self.stores.clear()
+        check("fork/payments")
+        value["record"]["repository"] = "explicit/payments"
+        check("explicit/payments")
+
+    def test_packet_without_a_safe_repository_name_still_requires_one(self):
+        kind = "pull-request"
+        private = self.directory()
+        path = self.forge_packet(private)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        value = self.authored(private, kind)
+        del value["record"]["repository"]
+        for url in ("https://example.org/payments", "https://example.org/acme/payments%3Ftoken"):
+            with self.subTest(url=url):
+                saved["repository_url"] = url
+                path.write_text(json.dumps(saved), encoding="utf-8")
+                result = self.finalize(private, kind, "--packet", path, composition=value)
+                self.refused(result, "accounting", "`repository` is required", private)
+
     def test_targets_derive_identity_paths_and_packet_identity(self):
         for kind in ("pull-request", "range", "worktree"):
             with self.subTest(kind=kind):
@@ -949,6 +984,7 @@ class PriorRecord(unittest.TestCase):
     def must_fix(self, **overrides):
         value = {"id": FINDING_ID, "title": "Refuse transfers into frozen accounts", "priority": "P1", "action": "must-fix",
                  "kind": "requirement", "trigger": "A transfer targets a frozen account.",
+                 "likelihood": "normal", "requirement_source": "spec", "source": "Transfer spec, frozen accounts.",
                  "impact": "Money reaches an account the specification freezes.",
                  "change": "Check the destination's `frozen` flag in `transfer`.",
                  "anchor": {"type": "line", "path": "src/ledger.py", "start_line": 1, "end_line": 1, "side": "RIGHT"}}
@@ -957,7 +993,7 @@ class PriorRecord(unittest.TestCase):
 
     def consider(self):
         return {"id": CONSIDER_ID, "title": "Document the frozen error", "priority": "P3", "action": "consider",
-                "kind": "maintainability", "trigger": "A caller reads `post`'s docstring.",
+                "kind": "maintainability", "likelihood": "normal", "trigger": "A caller reads `post`'s docstring.",
                 "impact": "The new error is undocumented.", "change": "Name the frozen error in the docstring.",
                 "anchor": {"type": "line", "path": "src/ledger.py", "start_line": 2, "end_line": 2, "side": "RIGHT"}}
 
@@ -1024,6 +1060,19 @@ class PriorRecord(unittest.TestCase):
         self.assertEqual([p["classification"] for p in record["prior_items"]], ["fixed"])
         checked = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r1, "--lineage", r2, "--lineage", r3, r3.parent])
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_partial_fix_settles_blocker_with_minor_remainder(self):
+        blocker = self.must_fix(priority="P2", title="Limit duplicate alerts", trigger="A frozen transfer is rejected.",
+                                impact="Each rejection sends hundreds of alerts.", change="Send one alert per rejection.",
+                                proof="One rejected transfer sent 200 alerts.")
+        first = self.accepted(self.directory(), 0, self.composition(findings=[blocker]))
+        note = "Replaying the rejection now sends two alerts. The flood is gone and one duplicate is minor."
+        settled = dict(self.open_items("accepted")[0], note=note)
+        second = self.accepted(self.directory(), 1, self.composition(status="Approved", prior_items=[settled]), first)
+        record = json.loads(second.read_text(encoding="utf-8"))
+        self.assertEqual(record["items"], [])
+        self.assertEqual(record["prior_items"][0]["note"], note)
+        self.assertEqual(record["prior_items"][0]["action"], "must-fix")
 
     def test_missing_repository_reuses_the_prior_value(self):
         literal = str(self.root / "a\tb")
@@ -1390,7 +1439,7 @@ class CompactAuthoringTests(unittest.TestCase):
             "findings": [{
                 "id": "a/wrong-return",
                 "title": "Return 1 instead of 2",
-                "priority": "P1", "action": "must-fix", "kind": "bug",
+                "priority": "P1", "action": "must-fix", "kind": "bug", "likelihood": "normal",
                 "trigger": "Any caller invokes f().",
                 "impact": "Callers receive 2 instead of 1.",
                 "change": "Restore return 1.",
@@ -1409,6 +1458,60 @@ class CompactAuthoringTests(unittest.TestCase):
                 "verification": {"tasks": [], "outstanding": []},
             },
         }
+
+    def test_finding_admission(self):
+        private = self.root / "admission"
+        private.mkdir()
+        store = self.build_store(private)
+        obj = self.base_compact()
+        example = obj["findings"][0]
+
+        def finalize(finding):
+            obj["findings"] = [finding]
+            return run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(obj))
+
+        missing = example.copy()
+        del missing["likelihood"]
+        requirement = dict(example, kind="requirement", source="Issue #123", requirement_source="issue")
+        for finding, diagnostic in (
+            (missing, "likelihood"),
+            (dict(example, likelihood="possible"), "likelihood"),
+            (dict(requirement, priority="P3"), "priority-action"),
+            (dict(example, priority="P3", likelihood="rare"), "priority-action"),
+            (dict(example, priority="P3", action="consider", likelihood="contrived"), "admission"),
+            (dict(example, priority="P2", likelihood="contrived"), "admission"),
+            (dict(requirement, likelihood="contrived"), "admission"),
+            (dict(example, likelihood="contrived", priority="P2", kind="security"), "admission"),
+            (dict(example, likelihood="contrived", harm="formatting"), "harm"),
+            (dict(requirement, requirement_source="pr"), "requirement_source"),
+            (dict(example, kind="requirement", source="PR description"), "requirement_source"),
+            (dict(requirement, source="  "), "source"),
+        ):
+            with self.subTest(finding=finding):
+                result = finalize(finding)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(diagnostic, result.stdout)
+                self.assertFalse((private / "record.json").exists())
+
+        for finding in (dict(example, likelihood="rare", priority="P2"),
+                        dict(example, likelihood="contrived", kind="security"),
+                        dict(example, likelihood="contrived", harm="data-loss"),
+                        dict(example, likelihood="contrived", harm="corruption"),
+                        requirement):
+            with self.subTest(finding=finding):
+                result = finalize(finding)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads((private / "composition.json").read_bytes())["findings"], [finding])
+                for name in ("payload.json", "batch.json"):
+                    self.assertNotRegex((private / name).read_text(encoding="utf-8"), r'"(likelihood|harm|requirement_source)"')
+
+        obj["summary"]["status"] = "Approved"
+        optional = dict(requirement, priority="P3", action="consider", likelihood="rare")
+        del optional["proof"]
+        result = finalize(optional)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        payload = json.loads((private / "payload.json").read_bytes())
+        self.assertIs(payload["items"][0]["blocking"], False)
 
     def test_standalone_install(self):
         installed = self.root / "installed" / "review-code"
@@ -1591,6 +1694,22 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(checks[1]["outcome"], "historical")
         self.assertIn("reviewer-executed at merge-base", checks[1]["reason"])
 
+    def test_skill_example_publishes_distinct_case_and_keeps_omission_private(self):
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        example = json.loads(skill.split("<<'JSON'\n", 1)[1].split("\nJSON", 1)[0])
+        value = self.base_compact()
+        value["findings"][0]["id"] = example["findings"][0]["id"]
+        value["leads"] = example["leads"]
+        answers = value["leads"]["answers"]
+        case = answers["A2"]["case"]
+        private = self.root / "example"
+        private.mkdir()
+        result = run([RENDER, "--store", self.build_store(private), "--stdin", private], cwd=self.repo, stdin=json.dumps(value))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        markdown = json.loads((private / "payload.json").read_text(encoding="utf-8"))["items"][0]["markdown"]
+        self.assertIn(f"Callers receive 2 instead of 1. {case} Restore return 1.", markdown)
+        self.assertNotIn(answers["B1"]["left_out"], markdown)
+
     def test_leads_are_answered_and_cases_published(self):
         private = self.root / "leads"
         private.mkdir()
@@ -1610,6 +1729,13 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertIn("Callers receive 2 instead of 1. A cached caller keeps 2 until restart. Restore return 1.", markdown)
         self.assertEqual(finalize({"received": 0, "answers": {}}).returncode, 0)
 
+        reason = "Only a hand-edited cache file reaches it, and the next run repairs it."
+        result = finalize({"received": 2, "answers": {"A1": own, "B1": {"left_out": reason}}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads((private / "composition.json").read_text(encoding="utf-8"))["leads"]["answers"]["B1"], {"left_out": reason})
+        for name in ("payload.json", "batch.json", "record.json", "report.md"):
+            self.assertNotIn("hand-edited cache", (private / name).read_text(encoding="utf-8"), name)
+
         for leads, message in (
             ({"received": 2, "answers": {"A1": own}}, "2 leads received, 1 answered"),
             ({"received": 2, "answers": {"A1": own, "A3": case}}, "no answer for A2"),
@@ -1620,6 +1746,9 @@ class CompactAuthoringTests(unittest.TestCase):
             ({"received": 1, "answers": {"A1": {"same_as": "A1"}}}, "must name another lead"),
             ({"received": 1, "answers": {"A1": {"refuted": " "}}}, "non-empty string"),
             ({"received": 1, "answers": {"A1": {"refuted": "x", "case": "y"}}}, "give exactly one of"),
+            ({"received": 1, "answers": {"A1": {"left_out": " "}}}, "non-empty string"),
+            ({"received": 1, "answers": {"A1": {"left_out": "x", "case": "y"}}}, "only `finding` may add a `case`"),
+            ({"received": 1, "answers": {"A1": {"left_out": "x", "refuted": "y"}}}, "give exactly one of"),
             ({"received": 1, "answers": {"first": own}}, "letter and line number"),
             ({"received": 1, "answers": {"C1": own}}, "letter and line number"),
             ({"received": 1, "answers": {"A16": own}}, "letter and line number"),

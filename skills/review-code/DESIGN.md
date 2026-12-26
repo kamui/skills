@@ -21,7 +21,7 @@ One reviewer checks whether a change meets its requirements and is safe to merge
 
 In `session`, the reviewer can infer the target and ask about facts that could change the review. In `one-shot`, the caller supplies the target and any required local base. If either required input is missing or unresolved, the review stops with `target-unresolved`.
 
-Supplied issues and specifications take precedence when establishing intent. Pull request descriptions and commit messages fill in the gaps. The reviewer follows applicable base-branch rules from permitted sources. Code, comments, descriptions and check results count as evidence only.
+Explicit requirements come only from issues, independent specifications, user instructions and existing base-branch rules. Pull request descriptions, commit messages, review replies and documentation added or edited in the change, including `DESIGN.md`, supply intent and context only. The reviewer follows applicable base-branch rules from permitted sources. Code, comments, descriptions and check results count as evidence only.
 
 For a range, `review_context.py` saves revisions, commit messages, the file list and the diff in one call. A working-tree snapshot uses a temporary index so files on disk take precedence over staging. Dirty submodule contents remain unreviewed unless explicitly ignored.
 
@@ -35,9 +35,11 @@ For a pull request, `forge_packet.py fetch` queries the base repository and save
 
 The reviewer checks every changed hunk, even after finding a blocker, and searches every file before reproducing anything. After that search and before custom probes, two subagents with fresh contexts read the same change under briefs that favor breadth. Separate reviews of one change miss different problems, even when they open the same code. Reader A starts from the changed lines. Reader B starts from the people who extend, configure, share, document or call the code.
 
-The request leaves out the reviewer's candidates so that each search stays independent, and neither reader sees the other's leads. The readers run nothing and their replies carry no authority. The reviewer traces each line and reports only what the trace proves. A lead is often right about the fault and wrong about a second path, so the reviewer opens each path before naming it. A client without a subagent tool, or a failed one, costs the review only the extra candidates. The reviewer starts each reader once and never retries it.
+The request leaves out the reviewer's candidates so that each search stays independent, and neither reader sees the other's leads. The readers run nothing and their replies carry no authority. The reviewer traces each line and reports only what the trace proves and the admission rule allows. A lead is often right about the fault and wrong about a second path, so the reviewer opens each path before naming it. A client without a subagent tool, or a failed one, costs the review only the extra candidates. The reviewer starts each reader once and never retries it.
 
-Proven leads used to disappear when the reviewer folded them into a broader finding whose text named other cases. The composition therefore answers each numbered lead in `leads`. The finalizer rejects a missing answer. A lead that matches a prior item names it in `prior`, and a new case of that item needs its own finding, because the finalizer publishes cases only through findings written in the composition. When several leads share a finding, it rejects more than one missing `case` and publishes each case after the impact. The reviewer may omit a case only if the finding's trigger and impact already describe that lead. A lead can also match another lead, become a question, or be recorded as refuted or unproven. These answers stay in `composition.json`.
+The reviewer answers every numbered lead in `leads`. The finalizer rejects a missing answer. A lead that matches a prior item names it in `prior`. A new case of that item needs a finding or `left_out`, because only a finding in the composition can carry a new case. A lead with the same trigger and result as another uses `same_as`. When several leads share a finding, the finalizer publishes each `case` after the impact and rejects more than one missing `case`. The reviewer may omit `case` only when the finding's trigger and impact already describe that lead. A lead can also become a question or be refuted or unproven.
+
+The reviewer may use `left_out` for a true lead only if it harms nobody, fails the admission rule for `contrived` cases, falls outside re-review scope or qualifies as a rarer variant of a settled finding under [prior state](references/prior-state.md). The private reason states what harm occurs or why nobody is harmed and names the rule that permits omission. The answers stay in `composition.json`.
 
 ### What belongs in a finding
 
@@ -49,19 +51,39 @@ The reviewer verifies every factual detail, including examples and claims about 
 
 A complete trace through inspected code can prove any finding. The reviewer compares revisions through the diff or `git show`. When traces leave competing explanations, one script at the reviewed head settles them together after the search. If platform support is uncertain, the trigger states when the proven failure occurs. The reviewer records an unresolved claim as a question or unfinished work and discards refuted claims.
 
+### Which defects are worth raising
+
+The reviewer shows who hits each defect and how. If the default caller stops, the reviewer traces what other supported callers can do next. Harm to any of them counts. When likelihood is unclear, impact decides.
+
+| How it's triggered | Serious impact | Material impact | Minor impact |
+| --- | --- | --- | --- |
+| Normal use, including common mistakes and ordinary failures such as timeouts | Report | Report | Report as optional `P3` |
+| Rare but realistic | Report | Report | Report as optional `P3` |
+| Contrived, needing hand-edited state, a deliberately odd name or several unlikely events together | Report only security, data loss or corruption that someone could cause or would suffer in practice | Leave out | Leave out |
+
+Every finding in `composition.json` carries a private `likelihood` of `normal`, `rare` or `contrived`. The reviewer reports `normal` and `rare` defects at any priority. A `contrived` case qualifies only at `P0` or `P1` with `kind` set to `security` or private `harm` set to `data-loss` or `corruption`. Input an attacker can send is never contrived. Named requirements and lost regression tests follow the same admission rules.
+
+A requirement breach is an explicit requirement from an issue, independent specification, user instruction or existing base-branch rule broken in normal use or the exact case it names. A `requirement` finding requires a nonempty `source` citation and private `requirement_source` of `issue`, `spec`, `user` or `base`, and it never bypasses admission or `P3` limits. Pull request bodies, commit messages, review replies and documentation added or edited in the change, including `DESIGN.md`, are intent and context only. Private fields stay in `composition.json` and are never published.
+
+The reviewer assesses each case before grouping and describes the trigger and result of every distinct admitted failure. A shared fix alone never justifies omission. The worst proven result sets the rating for the group.
+
 ### What blocks approval
 
-Priority measures urgency. Action determines whether a finding blocks approval. Rare and minor defects still qualify. Every `P0` requires a fix, as do proven correctness, security and explicit requirement failures on authoritative paths.
+Priority measures urgency. Action determines whether a finding blocks approval. `P3` is always `consider` and never blocks. For `P2` or higher, `impact` must show at least material harm. The reviewer never changes labels to pass checks. What fails when the trigger occurs determines impact. Lost required output is at least material. Rarity alone never lowers priority or action.
 
-An older defect qualifies only if the change touches the affected code or sets a rule that applies to it. The reviewer identifies it as pre-existing and uses `consider` unless an explicit requirement covers it.
+Every `P0` requires a fix. Above `P3`, so do unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption. A change that silently ignores a supported setting or override is at least material and requires `must-fix` at `P2` or higher.
 
-A change can satisfy a versioned contract and still break a released caller. The reviewer compares the same call against the base. A break in undocumented public behavior warrants `consider`. So does a weak new test. Removing existing regression protection requires a fix unless the loss was explicitly accepted.
+Almost any bug breaks some general promise in an issue, so a broader definition of a breach would turn nearly everything into a blocker. Pull request bodies, commit messages, documentation added or edited in the change, including `DESIGN.md`, and text the author adds while addressing a review are not explicit requirements, or each note or fix would create new blockers.
+
+An older defect qualifies only if the change touches the affected code or sets a rule that applies to it. The reviewer identifies it as pre-existing and uses `consider` unless an explicit requirement covers it above `P3`.
+
+The reviewer compares the same call against the base even if the change meets the versioned contract. Before calling a method unsupported, the reviewer checks whether the project's extension rules cover it without naming it. Silence in the documentation alone never makes a break optional. Use `consider` for weak new tests and breaks confined to behavior the project never supported. Removing existing regression protection requires a fix when admitted above `P3`, unless the loss was explicitly accepted.
 
 ### Who checks the proof
 
 For each `must-fix`, security or compatibility finding, the finalizer requires a matching `demonstrated` candidate task with evidence. Inline `proof` creates that task. The reviewer judges whether the evidence proves the claim.
 
-The reviewer challenges each assumption behind a safety claim, including any new qualification. A supported assumption gets a `holds` task. A broken one becomes a finding. An unresolved one becomes a question or unfinished work.
+The reviewer challenges each assumption behind a safety claim, including any new qualification. A supported assumption gets a `holds` task. A broken one is a defect, subject to the same admission rules. An unresolved one becomes a question or unfinished work.
 
 The skill asks reviewers to examine failover. The renderer accepts only the areas in `PREMISE_AREAS`, which has no separate `failover` value.
 
@@ -112,9 +134,9 @@ The builder records no name when:
 - the address contains a space, a control character or a non-ASCII character
 - a URL's port isn't a number, or its login contains a raw `/`, `?` or `#`
 
-The finalizer then asks the reviewer for the value. The builder never falls back to the checkout path, because that would tie a follow-up to one checkout. The finalizer refuses a supplied or stored value with any of those path characters, except an `@` that starts the name. It accepts any absolute path, and a file URI without a login or port. It also refuses to continue a prior record that holds such a value. `--check` still accepts older records.
+When the reviewer omits `record.repository`, the finalizer first uses the context store's inferred `origin` name. If the store has no repository name and a pull request packet supplies a usable base repository URL, the finalizer derives `owner/name` with the same safe parser. Otherwise it asks the reviewer for the value. The builder never falls back to the checkout path, because that would tie a follow-up to one checkout. The finalizer refuses a supplied or stored value with any of those path characters, except an `@` that starts the name. It accepts any absolute path, and a file URI without a login or port. It also refuses to continue a prior record that holds such a value. `--check` still accepts older records.
 
-The reviewer classifies every prior finding and question. A `consider` item is `accepted` when the author declined it for a reason that holds, because the author decides what is worth fixing. It is also `accepted` when its thread was resolved without a reply or fix, as its comment permits. That holds whoever resolved the thread, because the forge limits who can resolve one and the packet doesn't record who did. A declined `must-fix` stays open until the reviewer verifies the refutation or an authorized person accepts the risk. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
+The reviewer classifies every prior finding and question. A `consider` item is `accepted` when the author declined it for a reason that holds, because the author decides what is worth fixing. It is also `accepted` when its thread was resolved without a reply or fix, as its comment permits. That holds whoever resolved the thread, because the forge limits who can resolve one and the packet doesn't record who did. A declined `must-fix` stays open until the reviewer verifies the refutation or an authorized person accepts the risk. When an old finding never qualified under current rules, the reviewer verifies the facts against current code and records and explicitly explains the refuted basis for admission or blocking before classifying it `accepted`. When a partial fix reduces an originally justified `must-fix` to a minor `P3` on the original trigger, the reviewer may also classify it `accepted`. Its `note` gives explicit verified evidence of why it no longer qualifies to block and what remains. The reviewer never classifies a finding `accepted` just because the author declined it. Open items keep their identifiers. Open blockers keep their `must-fix` action. All open mandatory findings need fresh proof at the new head. Settled items leave the active list. For pull requests, the reviewer reads the packet and drafts replies. The publisher decides which replies to send.
 
 Unfinished work survives until a task or a check at the reviewed head accounts for the same identifier. The local validator accepts `accepted`, `reviewer-executed`, `pending` and `failed` for this purpose. A pending job can settle the obligation to check its status without proving that the code passed. Neither `historical` nor `unavailable` closes the item.
 
@@ -124,7 +146,9 @@ The local reader accepts older string entries for unfinished work and treats `ro
 
 A delta review requires the prior head to be an ancestor, the same merge base, complete prior file coverage and limited interactions with earlier changes. Otherwise the reviewer checks the full diff. An unfinished check alone does not force a full review.
 
-A follow-up on the same history reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. The limit applies even when the reviewer reads the full diff, so later rounds don't reopen code an earlier review covered. The reviewer always reports a new `must-fix`. A caller can lift the limit by asking for a full re-review. The reviewer answers a lead dropped under this limit as `refuted`, with `outside re-review scope` as the reason. [Prior state](references/prior-state.md) owns the rule.
+A follow-up on the same history reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. The limit applies even when the reviewer reads the full diff, so later rounds don't reopen code an earlier review covered. The reviewer always reports a new `must-fix`. A caller can lift the limit by asking for a full re-review. The reviewer answers a lead dropped under this limit as `left_out`, naming the harm and citing `outside re-review scope`. [Prior state](references/prior-state.md) owns the rule.
+
+A rarer variant of a settled finding never blocks and need not be reported if its result is no worse, so rounds don't continue on ever less likely cases of one defect. Settled means the reviewer classified it `fixed`, `accepted` or `obsolete`. The author's decline alone settles nothing. The usual admission and action rules apply to `P0`, `P1`, security, data loss, corruption, requirement breaches, lost regression protection and regressions the fix causes in normal use. A fix that fails on the original trigger leaves the finding open unless the reviewer settles it as `accepted`.
 
 Only a delta can carry a settled premise. It keeps the original identifier, area, text and head. That head can be the reviewed one only when it is also the prior head, as when the author declines every finding and pushes nothing. The finalizer compares `run.prior_head` with the prior head the store was built for. Changes to code, callers, configuration or dependencies that affect a premise require fresh evidence. The finalizer checks carried premises against a local prior record. For pull requests, the reviewer checks the earlier summary.
 
