@@ -58,10 +58,10 @@ The reviewer shows who hits each defect and how. If the default caller stops, th
 | How it's triggered | Serious impact | Material impact | Minor impact |
 | --- | --- | --- | --- |
 | Normal use, including common mistakes and ordinary failures such as timeouts | Report | Report | Report as optional `P3` |
-| Rare but realistic | Report | Report | Report as optional `P3` |
-| Contrived, needing hand-edited state, a deliberately odd name or several unlikely events together | Report only security, data loss or corruption that someone could cause or would suffer in practice | Leave out | Leave out |
+| Rare but realistic, including races, crashes, eviction, expiry and failed calls, even together | Report | Report | Report as optional `P3` |
+| Contrived, needing hand-edited state or a deliberately odd name or value | Report only security, data loss or corruption that someone could cause or would suffer in practice | Leave out | Leave out |
 
-Every finding in `composition.json` carries a private `likelihood` of `normal`, `rare` or `contrived`. The reviewer reports `normal` and `rare` defects at any priority. A `contrived` case qualifies only at `P0` or `P1` with `kind` set to `security` or private `harm` set to `data-loss` or `corruption`. Input an attacker can send is never contrived. Named requirements and lost regression tests follow the same admission rules.
+Every finding in `composition.json` carries a private `likelihood` of `normal`, `rare` or `contrived`. The reviewer reports `normal` and `rare` defects at any priority. A `contrived` case qualifies only at `P0` or `P1` with `kind` set to `security` or private `harm` set to `data-loss` or `corruption`. The reviewer never calls a case contrived by counting the events it needs. The likeliest proven path sets the likelihood. Input an attacker can send is never contrived. Named requirements and lost regression tests follow the same admission rules.
 
 A requirement breach is an explicit requirement from an issue, independent specification, user instruction or existing base-branch rule broken in normal use or the exact case it names. A `requirement` finding requires a nonempty `source` citation and private `requirement_source` of `issue`, `spec`, `user` or `base`, and it never bypasses admission or `P3` limits. Pull request bodies, commit messages, review replies and documentation added or edited in the change, including `DESIGN.md`, are intent and context only. Private fields stay in `composition.json` and are never published.
 
@@ -69,7 +69,7 @@ The reviewer assesses each case before grouping and describes the trigger and re
 
 ### What blocks approval
 
-Priority measures urgency. Action determines whether a finding blocks approval. `P3` is always `consider` and never blocks. For `P2` or higher, `impact` must show at least material harm. The reviewer never changes labels to pass checks. What fails when the trigger occurs determines impact. Lost required output is at least material. Rarity alone never lowers priority or action.
+Priority measures urgency. Action determines whether a finding blocks approval. `P3` is always `consider` and never blocks. For `P2` or higher, `impact` must show at least material harm. The reviewer never changes labels to pass checks. What fails when the trigger occurs determines impact. Lost required output is at least material. Rarity alone never lowers priority or action in a first review. In a follow-up, a new `P2` finding with a rare trigger is optional, so each fix does not open another blocking round. Security, data loss, corruption, requirement breaches and lost regression protection still block.
 
 Every `P0` requires a fix. Above `P3`, so do unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption. A change that silently ignores a supported setting or override is at least material and requires `must-fix` at `P2` or higher.
 

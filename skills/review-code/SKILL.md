@@ -110,10 +110,10 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 
 ## Proof and admission
 
-- **Findings.** Prove who hits each defect and how. Trace other supported callers. Harm to one counts even if the default caller stops first. Judge impact by what fails. Lost required output is at least material. Set private `likelihood`. If unsure, impact decides.
-  - `normal` includes common mistakes and ordinary failures like timeouts, retries or empty input. `rare` means uncommon but realistic. Report both even at `P3`.
-  - `contrived` needs hand-edited state, a deliberately odd name or several unlikely events together. Report only `P0` or `P1` harm someone could cause or suffer in practice. Require `kind` of `security` or private `harm` of `data-loss` or `corruption`. Attacker input is never contrived.
-  - No exceptions apply, even for named requirements or lost tests.
+- **Findings.** Prove who hits each defect and how. Trace other supported callers. Harm to one counts even if the default stops. Judge impact by what fails. Lost required output is at least material. Set private `likelihood` by the likeliest proven path. If unsure, impact decides.
+  - `normal` covers common mistakes, retries, timeouts and empty input. `rare` is uncommon but realistic. Races, crashes, eviction, expiry and failed calls are `rare`, even together. Report both even at `P3`.
+  - `contrived` needs hand-edited state or a deliberately odd name or value. Attacker input is never contrived. Report only real `P0`/`P1` harm with `kind` of `security` or private `harm` of `data-loss` or `corruption`.
+  - No exceptions for requirements or lost tests.
   - A `requirement` finding needs a nonempty `source` citation, private `requirement_source` of `issue`, `spec`, `user` or `base`, and a breach in normal use or the exact case it names.
   - Assess each case before grouping by shared cause and fix. State the trigger and result of each distinct admitted failure. Rate by the worst proven result. State expected behavior and a proportionate fix.
 - **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches that code or sets a rule it must follow, note that it predates the change and use `consider` unless an explicit requirement covers it above `P3`.

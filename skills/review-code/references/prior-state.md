@@ -16,6 +16,8 @@ When `ancestor: yes`, even on a full diff, report a new `consider` finding only 
 
 Only `fixed`, `accepted` and `obsolete` settle a finding. A rarer variant with no worse outcome need not be reported and never blocks. Apply the usual rules instead for `P0`, `P1`, security, data loss, corruption, requirement breaches, lost regression protection or a regression the fix caused in normal use. A fix failing the original case stays `still-open` unless it reduces a blocker to a verified minor `P3`.
 
+In a follow-up, a new `P2` finding with a `rare` trigger is `consider`, whatever other action rule applies, except for security, data loss, corruption, requirement breaches or lost regression protection.
+
 Carry unresolved items; keep prior `Unfinished verification` in `outstanding` until a task or exact-head check settles it. On a delta, copy unchanged prior `Settled premises` to `verification.carried_premises` (`id`, `area`, `premise`, `head`); re-challenge any affected by delta, callers, config or dependencies, or unsettled. On any full diff, carry no premises; challenge needed premises at head.
 
 ## Local `prior_record`
