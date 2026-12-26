@@ -8,7 +8,7 @@ One reviewer checks whether a change meets its requirements and is safe to merge
 
 | What changes | Where to change it |
 | --- | --- |
-| How the reviewer searches for defects, proves them, ranks them and chooses a verdict | [SKILL.md](SKILL.md) |
+| How the reviewer searches for defects, proves them, ranks them and chooses a verdict | [SKILL.md](SKILL.md). `resolve-review` must work when installed alone, so it repeats the likelihood, priority and action rules under [Rating a finding](../resolve-review/references/addressing-protocol.md#rating-a-finding). Change both together. |
 | What the second readers look for and return | [Second readers](references/second-readers.md) |
 | Branch selection, working-tree snapshots and diff delivery | [Local targets](references/local.md) and [review_context.py](scripts/review_context.py) |
 | Pull request inputs, pagination and issue collection | [Pull requests](references/pull-request.md) and [forge_packet.py](scripts/forge_packet.py) |

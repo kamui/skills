@@ -14,7 +14,9 @@ Before choosing a disposition, rate each confirmed finding from code and callers
 
 **Impact.** What fails for any supported caller when triggered? `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. Lost required output is at least material. If likelihood is unclear, impact decides. Never lower priority or action for rarity alone. Use the worst proven result across cases.
 
-A contrived case blocks only for `P0` or `P1` harm from security flaws, data loss or corruption someone could cause or suffer in practice. Otherwise `P3` never blocks and every `P0` blocks. These also block above `P3`.
+A contrived case blocks only for `P0` or `P1` harm from security flaws, data loss or corruption someone could cause or suffer in practice. No exceptions apply, even for named requirements or lost tests.
+
+For `normal` and `rare` cases, `P3` never blocks and every `P0` blocks. These also block above `P3`.
 
 - An unaccepted breach of an explicit requirement from an issue, independent spec, user instruction or existing base-branch rule in normal use or the exact case it names.
 - Lost regression protection.
@@ -25,7 +27,7 @@ If the pull request doesn't introduce, worsen or expose a defect, rate it option
 
 Maintainability, weak new tests, optional consistency and breaks confined to unsupported behavior are optional. First check whether extension rules cover the case without naming it.
 
-Compare blocking effect only. Throughout this protocol a finding blocks if your rating or the marker under Reading a finding blocks. Otherwise it's optional.
+Compare blocking effect only. For disposition and thread state, a finding blocks if the addresser's rating or the marker under Reading a finding blocks. Otherwise it's optional.
 
 - Only you rate it blocking. Fix it or leave the thread open. Never decline on scope or preference or resolve without a fix.
 - Only you rate it optional. Use the rule for optional findings under Questions to decide whether to fix it or decline. Don't fix it just because the marker blocks. Never decline on scope or preference alone. If you decline, give evidence for the lower rating and leave the thread open for the reviewer or a person to settle.
@@ -55,7 +57,7 @@ The bold word is the disposition:
 
 ## Questions
 
-Ask a focused question only after checking code, spec, standards and history. Ask the user in session when present, otherwise reply `needs-info` on the thread. The finding keeps its severity. Only blocking findings hold `Changes Requested` until the reviewer settles them.
+Ask a focused question only after checking code, spec, standards and history. Ask the user in session when present, otherwise reply `needs-info` on the thread. The finding keeps its severity. Only the forge reviewer's open `must-fix` findings hold `Changes Requested`. The addresser's rating can't set or clear it.
 
 Answer a line [Question] with `answered` and resolve its thread. For each whole-change question under `## Open questions`, copy the exact `question id` into the summary entry and its `reply to` trailer. Never add or strip `question/`. The next reviewer drops answered questions and gives any resulting defect a new finding id.
 
@@ -115,7 +117,7 @@ You are the reviewer. Work read-only: probe in a temporary directory, start no a
 
 1. Assess every concern and question yourself. Is it valid, does the final head settle it, and what does the change break in callers, boundaries or tests? Rate each confirmed finding yourself under Rating a finding. Recorded checks count at the head and inputs they name, so probe what they leave open.
 2. Submit that assessment, including your ratings, through the `drafts --assess` command printed below. It opens the proposed replies, waiting if they are still being written. Never look for them earlier. When only the drafts change later, run `drafts` without `--assess`.
-3. Check each claim, disposition, thread action and the summary against the code, the evidence, Thread state and Addressing summary. Whenever the addresser's rating differs from the marker, check the reply's stated rating against the code and verify the thread action. Block publication for an unsupported lower rating or a proposed resolution of a declined finding you rate blocking. Declined optional findings resolve after posting the reason; declined blocking findings, `needs-info` and `blocked` items stay open; shared threads resolve only when every item allows it.
+3. Check each claim, disposition, thread action and the summary against the code, the evidence, Thread state and Addressing summary. Whenever the addresser's rating differs from the marker, check the reply's stated rating against the code and verify the thread action. Block publication for an unsupported lower rating or a proposed resolution of a declined finding you rate blocking. For thread state, either the addresser's rating or the marker suffices to block. Declined optional findings resolve after posting the reason; declined blocking findings, `needs-info` and `blocked` items stay open; shared threads resolve only when every item allows it.
 
 The assessment is now recorded, so do not repeat it. Return `approved` with the head and digest, or the blocking problems with `file:line` evidence. Add only optional follow-ups and coverage gaps.
 
