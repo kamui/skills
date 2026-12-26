@@ -417,6 +417,10 @@ class Candidates(unittest.TestCase):
         environment = {key: value for key, value in os.environ.items() if key not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
         for name in ("review_context.py", "render_review.py", "forge_packet.py"):
             subprocess.run([sys.executable, str(copy / "scripts" / name), "--help"], check=True, capture_output=True, env=environment)
+        packet = self.root / "packet.json"
+        packet.write_text("{}", encoding="utf-8")
+        shortcut = ("shortcut", packet, "--review", "1", "--merge-base", "a" * 40, "--supplied-inputs", "no")
+        subprocess.run([sys.executable, str(copy / "scripts" / "forge_packet.py"), *map(str, shortcut)], capture_output=True, env=environment)
         self.assertEqual(sorted(path.name for path in (copy / "scripts").iterdir()),
                          ["candidates.py", "forge_packet.py", "render_review.py", "review_context.py"])
 
@@ -756,16 +760,20 @@ class Candidates(unittest.TestCase):
         self.assertIn("--section delta-diff --brief A`", self.finalize({}, code=1, run={"issues": [], "specs": [], "prior_head": old}))
 
     def test_a_delta_numbers_deleted_lines_at_the_prior_head(self):
+        self.commit({"old.py": "# new\n" + BASE["old.py"]}, "Keep the file for now")
         old = self.git("rev-parse", "HEAD")
+        (self.repo / "old.py").unlink()
         self.commit({"cart.py": head_files()["cart.py"].replace("y = x + 1", "y = x")}, "Follow up")
         self.build("--prior-head", old, "--base-ref", "main")
         section = ("--section", "delta-diff")
-        self.step(*section, "--record", "A", "--reader", stdin=line("cart.py:b11") + "\n")
+        rows = [line(place) for place in ("cart.py:b11", "old.py:b2", "a/old.py:2", "old.py", "cart.py:11")]
+        self.step(*section, "--record", "A", "--reader", stdin="\n".join(rows) + "\n")
         self.step(*section, "--record", "B", "--reader", stdin="none | the callers\n")
-        self.assertFalse(self.lists()["A"]["items"][0]["placed"])
+        self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [False, False, False, True, True])
         run = {"issues": [], "specs": [], "prior_head": old}
-        out = self.finalize({"A1": {"keep": "P3 consider bug"}}, code=1, run=run)
-        self.assertIn("`cart.py:b11` is no changed line (a delta's `b` lines count from the prior head); add `at`", out)
+        out = self.finalize({f"A{n}": {"keep": "P3 consider bug"} for n in range(1, 6)}, code=1, run=run)
+        for place in ("cart.py:b11", "old.py:b2", "a/old.py:2"):
+            self.assertIn(f"`{place}` is no changed line (a delta counts deleted lines from the prior head); add `at`", out)
 
     def test_build_with_prior_head_leaves_the_scope_to_the_reviewer(self):
         out = self.script(CONTEXT, "--base", "main", "--head", "topic", "--store", self.root / "s.json", "--brief", "A", "--prior-head", "main", code=2)

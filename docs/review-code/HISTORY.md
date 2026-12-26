@@ -1727,7 +1727,7 @@ The results above belong to the scripts at `70b4d3a`, which are the same at `131
 What the scripts did before:
 
 - Every line number in a file that still exists meant the new version, so a comment could not point at a deleted line. The diff's own `b42` label was not accepted.
-- One line past the end of a file counted as a line of it, and any line number was accepted for a deleted file.
+- One line past the end of a file counted as a line of it, and any line number was accepted for a deleted file, even one counted from the prior head in a delta.
 - A path that ended in a changed file's name was moved to that file, even when it named another, unchanged one.
 - A row about a changed file named `none` was read as an empty list. One named like a list marker, such as `A1`, could lose its path.
 - Spacing inside code was collapsed, and a fenced suggestion in a replacement fix became one line.

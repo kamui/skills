@@ -15,8 +15,8 @@ The store keeps the lists under `candidates`, by brief:
 Input of `--record`, one line per candidate, with ` | ` inside code protected by backticks:
     path:start-end | who triggers it and how | faulty step and what they see | fix | doubt, if any
     none | what was searched
-A deleted line is `path:b42` or `path:b42-b44`, as the full diff labels it. A delta's `b` numbers count lines at
-the prior head, where no comment can go, so such a location needs `at`.
+A deleted line is `path:b42` or `path:b42-b44`, as the full diff labels it. A delta counts deleted lines from the
+prior head, where no comment can go, so such a location needs `at`, and so does a line of a deleted file.
 
 `decisions` maps every recorded id to exactly one answer:
     {"keep": "P2 consider bug", "seen": ["path:line"], "trace": "..."}   seen and trace required on
@@ -159,13 +159,17 @@ def within_checkout(path: str) -> str:
     return path if relative.startswith("..") else relative
 
 
+def changed_file(named: str, known: dict[str, Any]) -> Optional[dict[str, Any]]:
+    return known.get(named) or known.get(re.sub(r"^(?:\./|[ab]/)", "", named)) or known.get(within_checkout(named))
+
+
 def parse_place(text: str, known: dict[str, Any]) -> dict[str, Any]:
     """Resolve `path:start-end` or `path` to a changed file."""
     match = PLACE.fullmatch(text.strip().strip("`"))
     if match is None:
         raise BadLine("the location is empty")
     named = match["path"]
-    row = known.get(named) or known.get(re.sub(r"^(?:\./|[ab]/)", "", named)) or known.get(within_checkout(named))
+    row = changed_file(named, known)
     if row is None:
         raise BadLine(f"`{named}` is not a changed file")
     if match["start"] is None:
@@ -183,11 +187,20 @@ def parse_place(text: str, known: dict[str, Any]) -> dict[str, Any]:
     return {"path": row["path"], "start": start, "end": min(end, last), **({"side": "LEFT"} if match["old"] and not deleted else {})}
 
 
+def in_old_version(text: str, known: dict[str, Any]) -> bool:
+    """Whether a location is numbered in the old version: a `b` line, or a line of a deleted file."""
+    match = PLACE.fullmatch(text.strip().strip("`"))
+    if match is None or match["start"] is None:
+        return False
+    row = changed_file(match["path"], known)
+    return bool(match["old"]) or row is not None and row["status"].startswith("D")
+
+
 def locate(text: str, known: dict[str, Any], section: str) -> dict[str, Any]:
     """The recorded location, kept as written when no changed line matches it. The answer then names one."""
     try:
         place = parse_place(text, known)
-        if "side" not in place or section == "diff":
+        if section == "diff" or place["start"] is None or not in_old_version(text, known):
             return {**place, "placed": True}
     except BadLine:
         pass
@@ -461,7 +474,7 @@ def build(decisions: Any, store: Any, prior_items: Any, delta: bool = False) -> 
                 problem(name, f"at: {error}")
                 continue
         elif not item["placed"]:
-            prior_line = " (a delta's `b` lines count from the prior head)" if section_used != "diff" and re.search(r":b\d", item["path"]) else ""
+            prior_line = " (a delta counts deleted lines from the prior head)" if section_used != "diff" and in_old_version(item["path"], known) else ""
             problem(name, f"`{item['path']}` is no changed line{prior_line}; add `at` with the changed lines that cause the failure, as `path:start-end`")
             continue
         row = known.get(place["path"], {})
