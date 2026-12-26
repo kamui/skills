@@ -21,7 +21,7 @@ A contrived case blocks only for `P0` or `P1` harm from security flaws, data los
 - Proven correctness or security failures on authoritative paths, including data loss or corruption.
 - Silently ignoring a supported setting or override, at least `P2`.
 
-If the change doesn't introduce, worsen or expose a defect, rate it optional even at `P0`. The only exception is a breach of an explicit requirement above `P3`.
+If the pull request doesn't introduce, worsen or expose a defect, rate it optional. The exceptions are `P0` and breaches of explicit requirements above `P3`.
 
 Maintainability, weak new tests, optional consistency and breaks confined to unsupported behavior are optional. First check whether extension rules cover the case without naming it.
 
