@@ -69,7 +69,7 @@ Priority measures urgency. Action determines whether a finding blocks approval. 
 
 `P3` is `consider` by default. Every `P0` requires a fix, as do proven security, data loss, corruption and explicit requirement failures on authoritative paths. Other proven correctness failures on those paths require one at `P2` or above.
 
-A rare or contrived trigger alone never lowers a `P0`, a `P1`, security, data loss, corruption, an explicit requirement or lost regression protection. The requirement must name that case. Almost any bug breaks some general promise in an issue, so a broader reading would exempt nearly everything. Text the author adds while addressing a review isn't by itself an explicit requirement, or each fix would create new blockers.
+A rare or contrived trigger alone never lowers a `P0`, a `P1`, security, data loss, corruption or lost regression protection. It also never lowers an explicit requirement failure when the requirement names that case. Almost any bug breaks some general promise in an issue, so a broader reading would exempt nearly everything. A requirement broken in realistic use doesn't need to name the case. Text the author adds while addressing a review isn't by itself an explicit requirement, or each fix would create new blockers.
 
 An older defect qualifies only if the change touches the affected code or sets a rule that applies to it. The reviewer identifies it as pre-existing and uses `consider` unless an explicit requirement covers it.
 
