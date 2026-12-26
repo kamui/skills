@@ -6,6 +6,30 @@ Key the ledger by the raw HTML trailer's stable `id`, falling back to the commen
 
 `review-code-publish` pairs [P0]–[P3] with [must-fix] (`action=must-fix blocking=true`) or [consider] (`action=consider blocking=false`). Either optional marker suffices. Clarify visible/trailer conflicts. Everything else blocks, including unmarked human feedback.
 
+## Rating a finding
+
+Before choosing a disposition, rate each confirmed finding from code and callers. Include optional and unmarked feedback. Ignore the posted priority, action and wording. Skip false claims and questions.
+
+**Likelihood.** `normal` includes common mistakes and ordinary failures like timeouts, retries or empty input. `rare` means uncommon but realistic. `contrived` needs hand-edited state, a deliberately odd name or several unlikely events together. Attacker input is never contrived.
+
+**Impact.** What fails for any supported caller when triggered? `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. Lost required output is at least material. If likelihood is unclear, impact decides. Never lower priority or action for rarity alone. Use the worst proven result across cases.
+
+A contrived case blocks only for `P0` or `P1` harm from security flaws, data loss or corruption someone could cause or suffer in practice. Otherwise `P3` never blocks and every `P0` blocks. These also block above `P3`.
+
+- An unaccepted breach of an explicit requirement from an issue, independent spec, user instruction or existing base-branch rule in normal use or the exact case it names.
+- Lost regression protection.
+- Proven correctness or security failures on authoritative paths, including data loss or corruption.
+- Silently ignoring a supported setting or override, at least `P2`.
+
+Maintainability, weak new tests, optional consistency and breaks confined to unsupported behavior are optional. First check whether extension rules cover the case without naming it.
+
+Compare blocking effect only. Throughout this protocol a finding blocks if your rating or the marker under Reading a finding blocks. Otherwise it's optional.
+
+- Only you rate it blocking. Fix it or leave the thread open. Never decline on scope or preference or resolve without a fix.
+- Only you rate it optional. Fix it or decline. Evidence for the lower rating is a technical case. You usually judge your own code, so leave declines open for the reviewer or a person to settle.
+
+If you agree, proceed as usual. If you differ, every reply must give your rating (blocking or optional, priority, likelihood) and what in the code decided it. Preserve the marker, trailer and reply trailer format.
+
 ## Reply comments
 
 Reply once per item. Use a bold disposition and a raw trailer.
@@ -23,7 +47,7 @@ The bold word is the disposition:
 | `implemented` | change made | what changed, the check and the head it passed at, the commit |
 | `already-addressed` | the code already satisfied it | where |
 | `answered` | a question resolved, no code change | the answer |
-| `declined` | correct to leave as-is, or not this change's job | the reason: technical for a blocking finding, scope or preference for an optional one |
+| `declined` | correct to leave as-is, or not this change's job | for a blocking finding, a technical case such as evidence for a lower rating. For an optional finding, scope or preference |
 | `needs-info` | cannot act without an answer | the focused question |
 | `blocked` | warranted, not yet possible | the blocker and the next step |
 
@@ -33,11 +57,11 @@ Ask a focused question only after checking code, spec, standards and history. As
 
 Answer a line [Question] with `answered` and resolve its thread. For each whole-change question under `## Open questions`, copy the exact `question id` into the summary entry and its `reply to` trailer. Never add or strip `question/`. The next reviewer drops answered questions and gives any resulting defect a new finding id.
 
-Judge whether each optional finding is worth fixing in this change. Proof alone doesn't decide it, because reviewers prove optional findings too. Weigh who hits the problem, how often and what it costs them against the size of the fix and the new code the next review must cover. Correcting a wrong sentence is usually worth it. Supporting a rare input usually isn't. Implementing all, some or none can be right. Say in each reply what decided it. If you decline a finding that deserves its own issue, say that too. Preference or scope suffices to decline an optional item. A blocking decline needs a technical case.
+Judge whether each optional finding is worth fixing in this change. Proof alone doesn't decide it, because reviewers prove optional findings too. Weigh who hits the problem, how often and what it costs them against the size of the fix and the new code the next review must cover. Correcting a wrong sentence is usually worth it. Supporting a rare input usually isn't. Implementing all, some or none can be right. Say in each reply what decided it. If you decline a finding that deserves its own issue, say that too.
 
 ## Thread state
 
-Pair each action with its confirmed replies and live work, never as a detached sweep of resolutions after the replies. Resolve when work is complete, including withdrawn or irrelevant items. When declining an optional finding, post the reason and resolve the thread. Outdated alone never proves a fix. Leave stale threads from earlier rounds to the reviewer. Keep a declined blocking finding open until the reviewer or a person settles it. Reading a finding defines optional and blocking; unmarked feedback, including human feedback, is blocking. Keep `needs-info` and `blocked` items open. On a thread shared by several items, resolve only when every item allows it. Reopen the original thread with an explanation if a fix regressed, was undone or a reply overstated it.
+Pair each action with its confirmed replies and live work, never as a detached sweep of resolutions after the replies. Resolve when work is complete, including withdrawn or irrelevant items. When declining an optional finding, post the reason and resolve the thread. Outdated alone never proves a fix. Leave stale threads from earlier rounds to the reviewer. Keep a declined blocking finding open until the reviewer or a person settles it. Rating a finding defines optional and blocking. Keep `needs-info` and `blocked` items open. On a thread shared by several items, resolve only when every item allows it. Reopen the original thread with an explanation if a fix regressed, was undone or a reply overstated it.
 
 ## Verdicts and the round cap
 
@@ -61,7 +85,7 @@ Match title and description to final diff and spec. Preserve links and valid con
 <!-- addressed head=5844a3c1c954730a374572ff2d9a9903c7da422b -->
 ```
 
-Include the addressed full SHA in the final trailer, commits, counts, linked thread index, check evidence and open items with who owes what. List every declined item with a short reason, and say "open for your verdict" only for the ones left open. Never state thread status, that the round is finished or that nothing is outstanding: feedback can still arrive during publication, and `publish` reports it above the summary. Keep further details in threads except whole-change answers, each with its own trailer. Link named coordinates outside thread links as code-formatted text pointing to `https://<host>/<owner>/<repo>/blob/<full sha>/<path>?plain=1#L<line>` (range `#L<start>-L<end>`, whole file omits query and fragment).
+Include the addressed full SHA in the final trailer, commits, counts, linked thread index, check evidence and open items with who owes what. List every declined item with a short reason. Say "open for your verdict" only for those left open, including blockers declined on a lower rating. Never state thread status, that the round is finished or that nothing is outstanding: feedback can still arrive during publication, and `publish` reports it above the summary. Keep further details in threads except whole-change answers, each with its own trailer. Link named coordinates outside thread links as code-formatted text pointing to `https://<host>/<owner>/<repo>/blob/<full sha>/<path>?plain=1#L<line>` (range `#L<start>-L<end>`, whole file omits query and fragment).
 
 `publish` routes re-review: apps are left to the orchestrator and never requested or mentioned, users are requested. When the reviewer is the PR author, or the forge has no requests, put `Re-requesting review from @<login>.` in the summary.
 
@@ -87,9 +111,9 @@ Run commands as `check [--before PATH ...] DIR COMMAND [ARG ...]`, which records
 
 You are the reviewer. Work read-only: probe in a temporary directory, start no agents, and leave the checkout, its branch and the forge alone. Use this output, the repository and the named spec. Ask for nothing about how the fix was made.
 
-1. Assess every concern and question yourself. Is it valid, does the final head settle it, and what does the change break in callers, boundaries or tests? Recorded checks count at the head and inputs they name, so probe what they leave open.
-2. Submit that assessment through the `drafts --assess` command printed below. It opens the proposed replies, waiting if they are still being written. Never look for them earlier. When only the drafts change later, run `drafts` without `--assess`.
-3. Check each claim, disposition, thread action and the summary against the code, the evidence, Thread state and Addressing summary. Declined optional findings resolve after posting the reason; declined blocking findings, `needs-info` and `blocked` items stay open; shared threads resolve only when every item allows it.
+1. Assess every concern and question yourself. Is it valid, does the final head settle it, and what does the change break in callers, boundaries or tests? Rate each confirmed finding yourself under Rating a finding. Recorded checks count at the head and inputs they name, so probe what they leave open.
+2. Submit that assessment, including your ratings, through the `drafts --assess` command printed below. It opens the proposed replies, waiting if they are still being written. Never look for them earlier. When only the drafts change later, run `drafts` without `--assess`.
+3. Check each claim, disposition, thread action and the summary against the code, the evidence, Thread state and Addressing summary. Whenever the addresser's rating differs from the marker, check the reply's stated rating against the code and verify the thread action. Block publication for an unsupported lower rating or a proposed resolution of a declined finding you rate blocking. Declined optional findings resolve after posting the reason; declined blocking findings, `needs-info` and `blocked` items stay open; shared threads resolve only when every item allows it.
 
 The assessment is now recorded, so do not repeat it. Return `approved` with the head and digest, or the blocking problems with `file:line` evidence. Add only optional follow-ups and coverage gaps.
 

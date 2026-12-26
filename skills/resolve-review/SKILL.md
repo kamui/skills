@@ -22,7 +22,7 @@ Track every concern by finding id or comment id through its confirmed reply. Inc
 
 ## 2. Address
 
-Investigate shared causes together. Check each concern against intent, code and callers. Choose the smallest sound fix, even if it differs from the proposal. Add a test that fails without the fix where feasible. Follow any user-named implementation skill. Optional suggestions, disputes and unanswerable items follow Questions and Verdicts. Ask only after the available evidence fails, in session or on the PR as permitted.
+Investigate shared causes together. Check each concern against intent, code and callers. Rate each confirmed finding under Rating a finding before choosing its disposition. Choose the smallest sound fix, even if it differs from the proposal. Add a test that fails without the fix where feasible. Follow any user-named implementation skill. Optional suggestions, disputes and unanswerable items follow Questions and Verdicts. Ask only after the available evidence fails, in session or on the PR as permitted.
 
 Edit, commit and verify in one turn. `check --before <fixed source file> DIR COMMAND` runs the check on the commit and again without the fix. Select, reuse and invalidate results under the protocol's Check evidence section.
 
