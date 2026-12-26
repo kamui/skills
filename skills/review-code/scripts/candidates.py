@@ -89,7 +89,7 @@ def section(name: str, **values: str) -> str:
 
 def mask(text: str) -> str:
     """The text with every fenced block and one-line code span blanked, same length."""
-    return CODE_SPAN.sub(lambda match: "x" * len(match[0]), FENCED.sub(lambda match: "\n" * len(match[0]), text))
+    return CODE_SPAN.sub(lambda match: "\0" * len(match[0]), FENCED.sub(lambda match: "\n" * len(match[0]), text))
 
 
 def prose(text: str) -> str:
@@ -101,7 +101,7 @@ def prose(text: str) -> str:
 
 def flagged(*texts: str) -> dict[str, list[str]]:
     """The words in published text that claim reach, history or a skipped step, by the rule that covers them."""
-    text = HARMLESS.sub(lambda match: "x" * len(match[0]), "\n".join(map(prose, texts)))
+    text = HARMLESS.sub(lambda match: "\0" * len(match[0]), "\n".join(map(prose, texts)))
     found = {name: list(dict.fromkeys(match[0].lower() for match in words.finditer(text))) for name, words in FLAGS.items()}
     return {name: hits for name, hits in found.items() if hits}
 

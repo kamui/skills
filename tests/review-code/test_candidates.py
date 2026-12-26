@@ -534,7 +534,7 @@ class Candidates(unittest.TestCase):
                              "A3": {**ask, "evidence": "1. One ` mark.\n2. It never fails ` here."}, "A4": {**ask, "evidence": "- A span `it\n  always` here."}}, code=1)
         self.assertEqual(re.findall(r"decisions\.(A\d): the final text says (.*?);", out), [("A1", "`always`"), ("A2", "`always`"), ("A3", "`never`"), ("A4", "`always`")])
         inside = ("`it always` fails.", "``it ` always`` fails.", "It fails:\n```\nalways\n```\nand `never` here.", "It fails:\n~~~~\n~~~\nalways\n~~~~")
-        claims = ("One ` mark.\n***\nIt always fails ` here.", "One ` mark.\n---\nIt always fails ` here.", "One ` mark.\n\nIt always fails ` here.",
+        claims = ("It fails `x`always.", "It always`x` fails.", "One ` mark.\n***\nIt always fails ` here.", "One ` mark.\n---\nIt always fails ` here.", "One ` mark.\n\nIt always fails ` here.",
                   "> A `span\n> always` here.", "A span `with\n2. always` here.", "One ` mark\n`always` c", "\\`It always fails\\`.",
                   "- ```\n  x\n  ```\nIt always fails.\n- ```\n  y\n  ```", "- One\n  ```\n  x\nIt always fails.\n```", "- ~~~\n  x\n  ~~~\nIt always fails.")
         for evidence, words in (*((text, []) for text in inside), *((text, ["`always`"]) for text in claims)):
