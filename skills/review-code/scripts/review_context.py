@@ -208,7 +208,6 @@ SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
 class ManifestMarks(TypedDict, total=False):
     unterminated: bool  # the head's last line has no newline, so `lines` leaves it out
-    shadowed: list[str]  # files at the head that could be read as this one: with git's `a/` or `b/`, or named like a line of it
 
 
 class ManifestEntry(ManifestMarks):
@@ -467,11 +466,6 @@ def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[Manif
         run_git(["diff", "--name-status", "-M", "-z", revisions], cwd)
     )
     numstat = parse_numstat(run_git(["diff", "--numstat", "-M", "-z", revisions], cwd))
-    lookalikes: dict[Optional[str], set[str]] = {}
-    for name in run_git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", head], cwd).split("\0"):
-        if ":" in name or name[:2] in ("a/", "b/"):
-            for reading in candidates.other_readings(name):
-                lookalikes.setdefault(reading, set()).add(name)
     manifest: list[ManifestEntry] = []
     for status, old_path, path in name_status:
         insertions, deletions = numstat.get(path, ("0", "0"))
@@ -487,9 +481,6 @@ def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[Manif
         }
         if unterminated:
             entry["unterminated"] = True
-        shadowed = sorted(lookalikes.get(path, set()) | lookalikes.get(old_path, set()))
-        if shadowed:
-            entry["shadowed"] = shadowed
         manifest.append(entry)
     return manifest
 
@@ -610,7 +601,7 @@ def read_diff(revisions: str, bound: Optional[int], cwd: Optional[str]) -> tuple
     harness's limit reaches the reviewer as a preview. Text that would crowd one
     bounded call falls back to git's usual context.
     """
-    text = run_git(["diff", "-M", revisions, "--function-context"], cwd)
+    text = run_git(["diff", "-M", "--unified=3", "--function-context", revisions], cwd)
     files = parse_diff(text)
     if bound is None or len(text.encode("utf-8")) <= bound * 6 // 7:
         return text, build_notes(files), files

@@ -1722,7 +1722,7 @@ Commit `70b4d3a` was measured under limits fixed before each run, with blind gra
 
 ### Script fixes after the benchmark
 
-The results above belong to the scripts at `70b4d3a`, which are the same at `1312542`. The three reviews of [#487](https://github.com/kamui/skills/pull/487) then found defects in how the scripts read and publish answers. The fixes came after the benchmark and were not measured. The briefs, candidate rows, tightening rules and step order did not change. The printed diff changed in one case: a line that contains a lone carriage return is now one line, as git counts it. Three sentences about follow-ups in `prior-state.md` were reworded without changing a rule. The workflow id stays `v5b-46`, because no rule changed and no released version carried it.
+The results above belong to the scripts at `70b4d3a`, which are the same at `1312542`. The four reviews of [#487](https://github.com/kamui/skills/pull/487) then found defects in how the scripts read and publish answers. The fixes came after the benchmark and were not measured. The briefs, candidate rows, tightening rules and step order did not change. The printed diff changed in one case: a line that contains a lone carriage return is now one line, as git counts it. Three sentences about follow-ups in `prior-state.md` were reworded without changing a rule. The workflow id stays `v5b-46`, because no rule changed and no released version carried it.
 
 What the scripts did before:
 
@@ -1737,3 +1737,6 @@ What the scripts did before:
 - A misspelled status was reported only after every candidate's problem was fixed.
 - `--example range` and `--example worktree` answered a candidate with a prior item that they do not have.
 - Running the scripts wrote bytecode beside them, inside the reviewed checkout when the skill is part of it.
+- The function diff took its context from `diff.context`.
+
+The first fixes for locations, list rows and code tried to recognize every reading and refuse two that differed: git's `a/` and `b/`, `./`, absolute paths, renamed files under their old names, file names that look like a line or a list marker, list numbers, and Markdown blocks that end a code span. The manifest kept files that could be confused with a changed one, and a range of deleted lines was cut to those in one hunk. Each review then found another pair that was missed. The last round removed these readings instead. A location is the exact path, with an optional line. Four or five fields are always a candidate. A deleted range holds only deleted lines. Only a fenced block or a one-line span is skipped as code. Anything else goes back to the reviewer, which costs a correction for spellings that the benchmarked build accepted.
