@@ -1693,20 +1693,21 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(checks[1]["outcome"], "historical")
         self.assertIn("reviewer-executed at merge-base", checks[1]["reason"])
 
-    def test_skill_example_keeps_lesser_lead_private(self):
+    def test_skill_example_publishes_distinct_case_and_keeps_omission_private(self):
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         example = json.loads(skill.split("<<'JSON'\n", 1)[1].split("\nJSON", 1)[0])
         value = self.base_compact()
         value["findings"][0]["id"] = example["findings"][0]["id"]
         value["leads"] = example["leads"]
-        answers = value["leads"]["answers"].values()
-        self.assertTrue(any("left_out" in answer for answer in answers))
+        answers = value["leads"]["answers"]
+        case = answers["A2"]["case"]
         private = self.root / "example"
         private.mkdir()
         result = run([RENDER, "--store", self.build_store(private), "--stdin", private], cwd=self.repo, stdin=json.dumps(value))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         markdown = json.loads((private / "payload.json").read_text(encoding="utf-8"))["items"][0]["markdown"]
-        self.assertIn("Callers receive 2 instead of 1. Restore return 1.", markdown)
+        self.assertIn(f"Callers receive 2 instead of 1. {case} Restore return 1.", markdown)
+        self.assertNotIn(answers["B1"]["left_out"], markdown)
 
     def test_leads_are_answered_and_cases_published(self):
         private = self.root / "leads"

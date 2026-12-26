@@ -103,9 +103,9 @@ Each line of a reply is a lead, not evidence. Trace it yourself and report it on
 
 When you finalize, answer every lead in `leads` and set `received` to the total numbered lines.
 
-- `finding` maps a lead to a finding id. Publish only the worst proven example per cause. A `case` is public and follows `impact`. Omit `case` only when `trigger` and `impact` already cover that lead.
+- `finding` names a finding id. At most one lead per finding can omit `case`, and only if `trigger` and `impact` cover it. Put each other lead's trigger and result only in its public `case`.
 - `same_as`: another lead with the same trigger and result.
-- `left_out` gives a private reason to omit a true lead. Before dropping a lesser example, check that the same fix covers it.
+- `left_out` gives a private reason to omit a true lead. A shared fix alone never justifies omission.
 - `question`, `prior`, `refuted` or `unproven`: question or prior id, disproof or missing fact. A new case of a prior item needs a finding or `left_out`. If you can prove only a narrower claim, answer for it instead of `unproven`.
 
 ## Proof and admission
@@ -116,9 +116,9 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
   - `contrived` needs hand-edited state, an odd name or several unlikely events together. A `contrived` finding requires priority `P0` or `P1` and either `kind` set to `security` or private `harm` set to `data-loss` or `corruption`. Report only what someone could cause or suffer in practice. Attacker input is never contrived.
   - No exceptions apply, even for named requirements or lost tests.
   - A `requirement` finding needs a nonempty `source` citation, private `requirement_source` of `issue`, `spec`, `user` or `base`, and a breach in normal use or the exact case it names.
-  - Per cause, report only the worst proven example, which sets the rating. State expected behavior and a proportionate fix.
+  - Assess each case before grouping. Group only cases with the same cause and fix. For each distinct failure with material or greater impact, say what triggers it and what goes wrong. Rate the finding by the worst proven result. State expected behavior and a proportionate fix.
 - **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches that code or sets a rule it must follow, note that it predates the change and use `consider` unless an explicit requirement covers it above `P3`.
-- **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. Trace each distinct caller, input or outcome, even if one fix covers it. Group cases only when cause and fix match.
+- **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. Trace each distinct caller, input or outcome.
 - **Proof.** A complete trace showing how a caller reaches the fault and what fails proves any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at merge base. After searching, settle run-only questions in one script at head. Test minimal real interactions with a working case and correct the script at most once. A mock assuming the disputed behavior proves nothing.
 - **Uncertainty.** If a proven failure depends on unconfirmed platform behavior, state that condition in `trigger`. Record an unproven failure as a question or `outstanding` work.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, state safety assumptions and try to disprove them. Check what fails without a qualification. A broken assumption is a defect.
@@ -146,7 +146,7 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
   "run": {"issues": [], "specs": []},
   "summary": {"status": "Changes Requested|Incomplete|Needs Information|Approved", "intent": "...", "issue_fit": "...", "coverage": "...", "check_details": []},
   "findings": [{"id": "path/defect-slug", "title": "Imperative", "priority": "P0|P1|P2|P3", "action": "must-fix|consider", "kind": "bug|compatibility|concurrency|invariant|security|performance|maintainability|requirement", "likelihood": "normal|rare|contrived", "harm": null, "requirement_source": null, "trigger": "Who hits it.", "impact": "Faulty step and effect.", "change": "Fix cases, keep valid behavior.", "source": null, "anchor": {"type": "line", "path": "...", "start_line": 1, "end_line": 1, "side": "RIGHT"}, "fix": null, "proof": "Trace or run for must-fix, security or compatibility"}],
-  "leads": {"received": 3, "answers": {"A1": {"finding": "path/defect-slug"}, "A2": {"left_out": "lesser case of the same cause"}, "B1": {"refuted": "..."}}},
+  "leads": {"received": 3, "answers": {"A1": {"finding": "path/defect-slug"}, "A2": {"finding": "path/defect-slug", "case": "Second trigger and result."}, "B1": {"left_out": "Rarer example of the same failure."}}},
   "questions": [],
   "prior_items": [],
   "record": {"requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": [], "outstanding": []}}

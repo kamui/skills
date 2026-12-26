@@ -95,11 +95,11 @@ summary lists both under `Settled premises` for the next round.
 `leads` answers a second reader line by line: `received` is how many lines came
 back and `answers` maps each lead (`A1`, `A2`) to one of `finding`, `question`,
 `prior`, `same_as`, `left_out`, `refuted` or `unproven`. `left_out` gives the
-private reason a true lead isn't raised, including a less serious example of
-the same cause instead of a published `case`. When one finding settles several
-leads, at most one may omit its `case`, and only if `trigger` and `impact`
-already describe it. The finalizer appends each `case` to that finding's
-impact, while the `leads` answers stay in composition.json.
+private reason for omitting a true lead. A shared fix alone never justifies
+omission. When one finding covers several leads, at most one may omit its
+`case`, and only if `trigger` and `impact` already describe it. The finalizer
+appends each `case` to that finding's impact. The `leads` answers stay in
+composition.json.
 
 Each prior item may add `reply` (drafted reply prose, or null), `thread_id`
 and `comment_id`: both null for an item without a forge thread, otherwise the
@@ -168,7 +168,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-51"
+WORKFLOW = "v5b-52"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
