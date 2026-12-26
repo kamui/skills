@@ -32,6 +32,7 @@ def base_composition() -> dict:
             {
                 "id": "payments/retry-idempotency", "title": "Preserve the idempotency key across retries",
                 "priority": "P1", "action": "must-fix", "kind": "requirement",
+                "likelihood": "normal", "requirement_source": "issue",
                 "trigger": "The server commits a charge but its response times out and the\nclient retries.",
                 "impact": "The retry uses a new idempotency key and can submit a second charge.",
                 "change": "In `src/retry-policy.ts`, reuse one idempotency key across every attempt\nfor the same logical charge.",
@@ -61,6 +62,8 @@ def base_composition() -> dict:
 def finding(**overrides) -> dict:
     value = base_composition()["findings"][0]
     value.update(overrides)
+    if value["kind"] != "requirement":
+        del value["requirement_source"]
     return value
 
 

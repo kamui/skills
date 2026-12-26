@@ -113,7 +113,7 @@ def local_targets() -> None:
         value["run"].pop("packet_context")
         value["run"].update(target_kind=kind, target="main..HEAD", tree="e" * 40,
                             change_description="Keep the key", specs=["spec/retries"], supplied_inputs="yes")
-        value["findings"][0]["source"] = 'commit-abcdef0/"Keep the key"'
+        value["findings"] = [finding(kind="bug", source='commit-abcdef0/"Keep the key"')]
         value["findings"][0]["anchor"]["side"] = "LEFT"
         result = run(COMPOSER, json.dumps(value))
         assert result.returncode == 0, result.stdout + result.stderr
@@ -605,7 +605,7 @@ def main() -> int:
     dropped["summary"]["body"] = dropped["summary"]["body"].replace(second + "\n", "")
     assert any("appears 1 times; expected 2" in line for line in vr.validate(dropped)), vr.validate(dropped)
     blank = base_composition()
-    blank["findings"][0]["source"] = ""
+    blank["findings"] = [finding(kind="bug", source="")]
     payload, _, _ = composed(blank, "a blank optional source is an absent one")
     assert "criterion 2" not in payload["items"][0]["markdown"]
     refused({**blank, "findings": [finding(impact=" ")]}, "schema", "a blank required field", needle="`impact`")
