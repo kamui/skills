@@ -105,14 +105,14 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 
 - `finding` maps a lead to a finding id. Publish only the worst proven example per cause. A `case` is public and follows `impact`. Omit `case` only when `trigger` and `impact` already cover that lead.
 - `same_as`: another lead with the same trigger and result.
-- `left_out` gives a private reason to omit a true lead. Use it for a lesser example of the same cause.
+- `left_out` gives a private reason to omit a true lead. Before dropping a lesser example, check that the same fix covers it.
 - `question`, `prior`, `refuted` or `unproven`: question or prior id, disproof or missing fact. A new case of a prior item needs a finding or `left_out`. If you can prove only a narrower claim, answer for it instead of `unproven`.
 
 ## Proof and admission
 
-- **Findings.** Report proven defects worth raising. Say plainly who hits each defect and how. Possibility alone is not enough. If likelihood is unclear, impact decides. Set private `likelihood` on every finding.
+- **Findings.** Say who hits each proven defect and how. Possibility alone is not enough. Judge impact by what fails when the trigger occurs. Losing required output or silently ignoring a supported setting or override is at least material. Set private `likelihood` on every finding. If likelihood is unclear, let impact decide.
   - `normal` covers common mistakes and ordinary failures like timeouts, retries or empty input, and admits any impact.
-  - `rare` means someone could realistically hit it, and excludes minor `P3`.
+  - `rare` means uncommon but realistic. Omit only minor `P3` cases.
   - `contrived` needs hand-edited state, an odd name or several unlikely events together. A `contrived` finding requires priority `P0` or `P1` and either `kind` set to `security` or private `harm` set to `data-loss` or `corruption`. Report only what someone could cause or suffer in practice. Attacker input is never contrived.
   - No exceptions apply, even for named requirements or lost tests.
   - A `requirement` finding needs a nonempty `source` citation, private `requirement_source` of `issue`, `spec`, `user` or `base`, and a breach in normal use or the exact case it names.
@@ -123,8 +123,8 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 - **Uncertainty.** If a proven failure depends on unconfirmed platform behavior, state that condition in `trigger`. Record an unproven failure as a question or `outstanding` work.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, state safety assumptions and try to disprove them. Check what fails without a qualification. A broken assumption is a defect.
 - **Priority and action.** `P0` is critical and universally blocking, `P1` serious or urgent, `P2` material and `P3` minor. `P3` is always `consider`. Only genuine material or worse impact merits `P2` or above, with evidence in `impact`. Never raise priority or change a label to pass checks.
-  - Within admission and `P3` limits, a rare trigger or small consequence lowers both priority and action. Rare or contrived triggers alone never lower `P0`, `P1`, security, data loss, corruption or an admitted `P2` or higher requirement breach or lost regression protection.
-  - Use `must-fix` for `P0`, and above `P3` for unaccepted requirement breaches, lost regression protection, proven security, data loss or corruption on authoritative paths, and other proven correctness failures there after lowering.
+  - Never lower priority or action for rarity alone.
+  - Use `must-fix` for every `P0`. Above `P3`, use it for unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption.
   - Use `consider` for maintainability, weak new tests, optional consistency and undocumented compatibility breaks.
 
 ## Status and return

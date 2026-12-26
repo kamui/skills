@@ -14,7 +14,7 @@ Inspect the `delta-*` sections of the `--prior-head` store. Review `delta-diff` 
 
 When `ancestor: yes`, even on a full diff, report a new `consider` finding only if changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a prior question or `Unfinished verification` item. Answer a dropped lead with `left_out: outside re-review scope`. A requested full re-review lifts the limit.
 
-Only `fixed`, `accepted` and `obsolete` settle a finding. A rarer variant of one never blocks and need not be reported if no worse, unless the fix caused a regression in normal use or `SKILL.md` bars lowering it, within admission and `P3` limits. A fix failing the original case stays `still-open` unless it reduces a blocker to a verified minor `P3`.
+Only `fixed`, `accepted` and `obsolete` settle a finding. A rarer variant with no worse outcome need not be reported and never blocks. Apply the usual rules instead for `P0`, `P1`, security, data loss, corruption, requirement breaches, lost regression protection or a regression the fix caused in normal use. A fix failing the original case stays `still-open` unless it reduces a blocker to a verified minor `P3`.
 
 Carry unresolved items; keep prior `Unfinished verification` in `outstanding` until a task or exact-head check settles it. On a delta, copy unchanged prior `Settled premises` to `verification.carried_premises` (`id`, `area`, `premise`, `head`); re-challenge any affected by delta, callers, config or dependencies, or unsettled. On any full diff, carry no premises; challenge needed premises at head.
 
