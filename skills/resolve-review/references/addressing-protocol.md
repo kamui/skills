@@ -21,6 +21,8 @@ A contrived case blocks only for `P0` or `P1` harm from security flaws, data los
 - Proven correctness or security failures on authoritative paths, including data loss or corruption.
 - Silently ignoring a supported setting or override, at least `P2`.
 
+If the change doesn't introduce, worsen or expose a defect, rate it optional even at `P0`. The only exception is a breach of an explicit requirement above `P3`.
+
 Maintainability, weak new tests, optional consistency and breaks confined to unsupported behavior are optional. First check whether extension rules cover the case without naming it.
 
 Compare blocking effect only. Throughout this protocol a finding blocks if your rating or the marker under Reading a finding blocks. Otherwise it's optional.
