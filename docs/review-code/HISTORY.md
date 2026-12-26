@@ -1658,3 +1658,22 @@ A follow-up also accepts a `consider` item the author declined for a reason that
 The finalizer refused every carried premise that named the reviewed head. A follow-up at the same head as the previous review therefore had to prove its settled premises again, although nothing had changed. It now accepts one when `run.prior_head` is also the reviewed head, and it refuses a `run.prior_head` that differs from the prior head the store was built for. A premise that names the reviewed head is still refused once the head has moved.
 
 The instructions never named `run.prior_head`. In saved transcripts from other repositories, 11 of 19 reviews that carried premises were refused. Nine were delta reviews that left it out. One was at an unchanged head and hit the refusal described above. The last copied premises into a full follow-up after a rebase, and the refusal cost it another verifier batch. That one ran Fable 5.2 and the other 18 ran Opus 5.5, all on earlier versions. `prior-state.md` now says to set `run.prior_head` on a delta review and leave it out of a full one, and that a full review carries no premises. To make room, the local steps no longer repeat the rule for unfinished checks. The effect hasn't been measured.
+
+## Rare triggers lower priority and action (`v5b-48`)
+
+Reviews began to report far more and to block on trivia. Before [#472](https://github.com/kamui/skills/pull/472), a finding needed a "meaningful consequence" and "speculative harm" did not qualify. #472 dropped the first condition and said that a rare trigger or small consequence "lowers priority and action; it never drops the finding". [#476](https://github.com/kamui/skills/pull/476) shortened that to "however rare or minor". It lost the clause that lowered the rating and, with the old rubric, the "speculative harm" exclusion. An older rule made every proven correctness failure on an authoritative path `must-fix` at any priority, so a rare `P3` blocked the merge.
+
+These figures cover published reviews on two repositories, read on 2026-12-26:
+
+| Measure | `v5b-36` | `v5b-45` |
+| --- | --- | --- |
+| Findings per first review | 0.35 (20 reviews) | 9.0 (3 reviews) |
+| `P3` `must-fix` among all findings, follow-ups included | 0 of 9 | 31 of 80 |
+
+One rater judged the trigger of each of the 65 `must-fix` findings on [#487](https://github.com/kamui/skills/pull/487) and one pull request in the other repository. 43 needed a contrived trigger, 15 a rare one and 7 a realistic one. 20 of the 43 were `P2`, so a rule for `P3` alone would have missed them. Of the 21 with kind `requirement`, 19 had a rare or contrived trigger. That is why a requirement now has to name the rare case. 47 of the 58 rare or contrived findings came from follow-ups, most of them variants of an earlier finding. The limit from `v5b-44` covers only new `consider` findings, so it let them through.
+
+The sample is small: three first reviews on `v5b-45`, two pull requests with trigger labels and a single rater. The reviewing model varied between reviews and isn't recorded in the data. The `v5b-36` reviews all come from the other repository, and the pull requests differ in size. The figures show the pattern, not how much of it each rule change caused.
+
+A rare trigger or small consequence now lowers both ratings, `P3` is `consider` by default, and a rarer variant of a settled finding doesn't block a follow-up. Findings are still reported and the second readers are unchanged. On a follow-up, a finding that is now `consider` also falls under the `v5b-44` limit, so one that the latest changes don't affect can be left out. That would have applied to at most 3 of the 47. A `must-fix` carried from an earlier review keeps its action until it is settled.
+
+**Budget.** No limit rises. The runtime text had one byte free, so the new sentences replace text that `SKILL.md` repeated or that the references repeated from it. The effect on real reviews hasn't been measured.

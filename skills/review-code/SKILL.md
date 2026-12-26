@@ -6,7 +6,7 @@ compatibility: Requires git and Python 3.9+ on macOS or Linux
 
 # Review code
 
-Determine whether the change fulfills its intent and is safe to merge. Find every supported defect and prioritize serious failures. Verify each factual claim. Report questions that could change the verdict and any gaps in coverage.
+Determine whether the change fulfills its intent and is safe to merge. Find every supported defect and prioritize serious failures.
 
 User instructions and applicable base-branch rules override defaults.
 
@@ -63,10 +63,10 @@ Use this file alone unless one of the following applies. Skip `--example` and do
 - **Commands.** Run Git, review scripts and tests directly in
   the shell without interpreter wrappers or `eval`. Include
   required environment and offline flags literally in each
-  command. Never hide flags in scripts or variables. Wait for
-  each command to finish. Never background commands. Set the
-  outer timeout to two minutes or the caller's shorter limit.
-  Split longer work into independently bounded steps.
+  command. Wait for each command to finish. Never background
+  commands. Set the outer timeout to two minutes or the
+  caller's shorter limit. Split longer work into independently
+  bounded steps.
 
 - **Environment.** Use only inherited tools, supplied invocations
   and allowed roots.
@@ -102,7 +102,7 @@ After your own search and before any custom probe, start two general-purpose sub
 
 If one cannot start, fails or returns nothing usable, continue without it and do not retry.
 
-Each line of a reply is a lead, not evidence. Trace it yourself and report it only if your own trace proves it. A lead is often right about the fault and wrong about how far it reaches. Before you repeat a second path, caller, message or type, open the place that reaches it. Never invent findings.
+Each line of a reply is a lead, not evidence. Trace it yourself and report it only if your own trace proves it. A lead is often right about the fault and wrong about how far it reaches. Before you repeat a second path, caller, message or type, open the place that reaches it.
 
 When you finalize, answer every lead in `leads` and set `received` to the total numbered lines. Count `none` as 0.
 
@@ -112,15 +112,16 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 
 ## Proof and admission
 
-- **Findings.** Report every distinct proven defect, however rare or minor. Explain the expected behavior, trigger, faulty step and first observable consequence for the caller or maintainer. Propose a proportionate fix. Discard refuted claims.
+- **Findings.** Report every distinct proven defect, however rare or minor. Explain the expected behavior, trigger, faulty step and first observable consequence for the caller or maintainer. Propose a proportionate fix.
 - **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches the affected code or sets a rule that code must follow. State that it predates the change. Use `consider` unless an explicit requirement covers it.
 - **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. Omit incidental details you cannot verify. A different caller, input or outcome needs its own trace, even if the fix covers it. Pair each proven case with its result. State shared results once. Group cases only when they share both cause and fix.
-- **Proof.** A complete code trace showing how the caller reaches the fault and what fails suffices for any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at the merge base. Skip custom probes when the trace settles the issue. After the search, settle what only a run can decide in one script at the head. Test the smallest real interactions, include a working case and correct the script at most once. A mock that assumes the disputed behavior proves nothing.
+- **Proof.** A complete code trace showing how the caller reaches the fault and what fails suffices for any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at the merge base. After the search, settle what only a run can decide in one script at the head. Test the smallest real interactions, include a working case and correct the script at most once. A mock that assumes the disputed behavior proves nothing.
 - **Uncertainty.** If you proved the failure but cannot confirm whether a platform permits it, state that condition in `trigger`. If the failure itself remains unproven, record a question or `outstanding` work.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. If an assumption needs a qualification, check what fails without it. Report broken assumptions as findings and unresolved ones as questions or `outstanding` work.
-- **Priority and action.** Choose priority and action separately. Use `P0` for critical, universally blocking defects, `P1` for serious or urgent defects, `P2` for material defects and `P3` for minor defects.
-  - Use `must-fix` for every `P0` and for proven correctness, security or explicit requirement failures on authoritative paths. Losing existing regression protection requires a fix unless explicitly accepted.
-  - Use `consider` for maintainability, weak new tests, optional consistency improvements and undocumented compatibility breaks.
+- **Priority and action.** Use `P0` for critical, universally blocking defects, `P1` for serious or urgent, `P2` for material and `P3` for minor. Judge who would realistically hit the defect in normal use of this code. Proving it can happen is not enough. A trigger almost nobody would hit is rare. A rare trigger or a small consequence lowers both priority and action. Neither drops the finding.
+  - Use `must-fix` for every `P0` and for proven security, data loss or explicit requirement failures on authoritative paths. Losing existing regression protection is `must-fix` unless explicitly accepted. A rare trigger alone never lowers any of these or a `P1`. This applies to a requirement only if it names the rare case.
+  - After any lowering, use `must-fix` for other proven correctness failures above `P3` on authoritative paths.
+  - Use `consider` for every other `P3` and for maintainability, weak new tests, optional consistency improvements and undocumented compatibility breaks.
 
 ## Status and return
 
@@ -135,9 +136,7 @@ Choose the first status that applies.
 
 ### Finalize
 
-Keep each finding brief. Explain who encounters the defect,
-why it happens and what they observe. The finding must make
-sense without `proof`.
+Keep each finding brief. It must make sense without `proof`.
 
 Pass JSON in a quoted heredoc without a serializer. Avoid
 backticks in JavaScript template literals. If the
@@ -158,10 +157,8 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
 JSON
 ```
 
-- With a `--base` store, the finalizer supplies target and
-  revision metadata, description, repository when available,
-  paths and lineage. It derives coverage and turns inline
-  `proof` into a demonstrated task.
+- A `--base` store supplies the metadata, and the repository
+  when available. Inline `proof` becomes a demonstrated task.
 - Anchor each finding to the smallest changed range showing
   the defect or to the changed file. Put another repair site
   in `fix` with `path` and optional `start_line` and `end_line`.
@@ -195,5 +192,4 @@ again unless correcting a factual error.
 - In `session`, present the status, findings, questions,
   coverage and `report.md` path.
 
-Do not change the code. Leave publication to
-`review-code-publish`.
+Leave publication to `review-code-publish`.

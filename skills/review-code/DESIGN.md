@@ -51,7 +51,11 @@ A complete trace through inspected code can prove any finding. The reviewer comp
 
 ### What blocks approval
 
-Priority measures urgency. Action determines whether a finding blocks approval. Rare and minor defects still qualify. Every `P0` requires a fix, as do proven correctness, security and explicit requirement failures on authoritative paths.
+Priority measures urgency. Action determines whether a finding blocks approval. Rare and minor defects are still reported, but a rare trigger or a small consequence lowers both ratings. A trigger is rare when almost nobody would hit it in normal use of the code. The reviewer has to judge that, because a proof shows only that a failure is possible.
+
+`P3` is `consider` by default. Every `P0` requires a fix, as do proven security, data loss and explicit requirement failures on authoritative paths. Other proven correctness failures there require one at `P2` or above.
+
+A rare trigger alone never lowers a `P0`, a `P1`, security, data loss, an explicit requirement or lost regression protection. The requirement has to name the rare case. Almost any bug breaks some general promise in an issue, so a broader reading would exempt nearly everything. Text the author adds while addressing a review isn't an explicit requirement by itself, or each fix would create new blockers.
 
 An older defect qualifies only if the change touches the affected code or sets a rule that applies to it. The reviewer identifies it as pre-existing and uses `consider` unless an explicit requirement covers it.
 
@@ -125,6 +129,8 @@ The local reader accepts older string entries for unfinished work and treats `ro
 A delta review requires the prior head to be an ancestor, the same merge base, complete prior file coverage and limited interactions with earlier changes. Otherwise the reviewer checks the full diff. An unfinished check alone does not force a full review.
 
 A follow-up on the same history reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. The limit applies even when the reviewer reads the full diff, so later rounds don't reopen code an earlier review covered. The reviewer always reports a new `must-fix`. A caller can lift the limit by asking for a full re-review. The reviewer answers a lead dropped under this limit as `refuted`, with `outside re-review scope` as the reason. [Prior state](references/prior-state.md) owns the rule.
+
+A rarer variant of a finding that was fixed, accepted or declined doesn't block again. It is a `consider` finding under the same limit, so rounds don't continue on ever less likely cases of one defect. The exceptions are anything a rare trigger never lowers and a regression the fix itself causes in realistic use. A fix that fails for the case first reported leaves the finding open.
 
 Only a delta can carry a settled premise. It keeps the original identifier, area, text and head. That head can be the reviewed one only when it is also the prior head, as when the author declines every finding and pushes nothing. The finalizer compares `run.prior_head` with the prior head the store was built for. Changes to code, callers, configuration or dependencies that affect a premise require fresh evidence. The finalizer checks carried premises against a local prior record. For pull requests, the reviewer checks the earlier summary.
 

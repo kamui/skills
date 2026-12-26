@@ -81,7 +81,7 @@ Invokes `review-code` with `mode: one-shot` to review the complete merge-base di
 
 A missing issue required by the repository workflow produces a `[Question]` instead of a stop: the ledger uses the pull-request text and, absent blockers or other coverage gaps, the status is `Needs Information`.
 
-Each finding carries an impact priority and an independent action: `must-fix` blocks the merge, while `consider` is optional. The review reaches `Changes Requested`, `Incomplete`, `Needs Information`, or `Approved`, and reports its coverage. Publication is atomic against a freshly checked head; findings without an honest line anchor remain complete in the review body rather than being attached to unrelated code.
+Each finding carries an impact priority and an action: `must-fix` blocks the merge, while `consider` is optional. A defect almost nobody would hit is still reported, usually as `consider`. The review reaches `Changes Requested`, `Incomplete`, `Needs Information`, or `Approved`, and reports its coverage. Publication is atomic against a freshly checked head; findings without an honest line anchor remain complete in the review body rather than being attached to unrelated code.
 
 Findings and questions are separate channels: behavior the review could not establish routes to a question instead of becoming a finding an agent would dutifully "fix", while a defect it showed whose reach depends on a platform publishes as a finding that states the condition. A run trailer records the workflow version and a context digest, so an unchanged pull request is reported rather than re-reviewed. This workflow was evaluated through successive prototypes before becoming the current review publisher.
 

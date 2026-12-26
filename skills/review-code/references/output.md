@@ -19,4 +19,4 @@ Pipe JSON via `--stdin` (or write `<private-dir>/composition.json`) in the revie
 python3 scripts/render_review.py --store <store> <private-dir>
 ```
 
-On a composition validation error, repair `composition.json` and rerun (never edit generated output or drop verified findings; record an ambiguity if a validation rule contradicts instructions). If a publisher reports a malformed forge comment, repair its anchor (or use a file anchor) and finalize again. After exit 0, do not read `report.md` back or re-render.
+Never edit generated output. Record an ambiguity if a validation rule contradicts instructions. If a publisher reports a malformed forge comment, repair its anchor (or use a file anchor) and finalize again.

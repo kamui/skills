@@ -2,11 +2,11 @@
 
 ## What did the author agree to deliver?
 
-Read the supplied issues and specifications first. Use the pull request or commit messages to fill in the intent. Write down what a caller must be able to do before you inspect how the author did it. Accept any implementation that meets that obligation.
+Write down what a caller must be able to do before you inspect how the author did it. Accept any implementation that meets that obligation.
 
 Use one row in `record.requirements` per outcome. Leave the list empty when you have no source. Give each row a stable `source` such as `issue-123/criterion-2`, a `class`, a `disposition` and the decisive `evidence`.
 
-- Use `acceptance` for a promised result, including behavior the author agreed to preserve. An omission can violate it even when the base has the same omission. Cite the base rule when repository policy imposes the obligation.
+- Use `acceptance` for a promised result, including behavior the author agreed to preserve. An omission can violate it even when the base has the same omission. Cite the base rule when repository policy imposes the obligation. Text the author adds while addressing a review is not by itself an explicit requirement.
 - Use `supporting` for context. A mismatch needs a separate defect to warrant a finding. For a speed target, read the measurements and check the workload. Ask about a missing result only if a specific threshold affects the decision.
 - Use `artifact` for a contract tied to a version. Cite `artifact-<id>@<version>/<path>:<name>`. Inspect that version or the requested delta. Follow aliases, exports and platform branches before declaring an entry missing. Apply documented exceptions.
 
@@ -16,7 +16,7 @@ Record `met` when the evidence covers the outcome. For `partial`, name what fail
 
 A change can satisfy its issue and still break a released caller. Compare the same call against the release contract and the base. Check documented extension points, tests and ordinary use. For a subclass, follow the call that used to dispatch to its override. The method can still exist after callers stop using it.
 
-For a supported break, locate the release decision and the migration or compatibility path. Check exactly what the decision covers. Report a demonstrated break in undocumented public behavior as `consider`. Limit your conclusion to the paths you checked. You do not need an inventory of downstream users.
+For a supported break, locate the release decision and the migration or compatibility path. Check exactly what the decision covers. Limit your conclusion to the paths you checked. You do not need an inventory of downstream users.
 
 ## Supplied checks
 
@@ -33,7 +33,7 @@ Account for each supplied check in `summary.check_details`. Give its identity, o
 
 ## Changed tests
 
-Trace the setup, assertion and cleanup even after a green run. Identify the failure that would turn the test red. Losing existing regression protection requires a fix unless the loss was accepted. A weak new test warrants `consider`.
+Trace the setup, assertion and cleanup even after a green run. Identify the failure that would turn the test red.
 
 When the change can affect an uncovered check, run the smallest relevant test group once at the head if a disposable environment permits it. Use at most one suite and the shorter of two minutes or the caller's limit. Avoid live services, credentials and destructive operations. Never expand to a suite to reproduce a focused failure. For `reviewer-executed` checks, give the command, commit, exit status and decisive output. Explain any check you could not run.
 
