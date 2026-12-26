@@ -1658,3 +1658,85 @@ A follow-up also accepts a `consider` item the author declined for a reason that
 The finalizer refused every carried premise that named the reviewed head. A follow-up at the same head as the previous review therefore had to prove its settled premises again, although nothing had changed. It now accepts one when `run.prior_head` is also the reviewed head, and it refuses a `run.prior_head` that differs from the prior head the store was built for. A premise that names the reviewed head is still refused once the head has moved.
 
 The instructions never named `run.prior_head`. In saved transcripts from other repositories, 11 of 19 reviews that carried premises were refused. Nine were delta reviews that left it out. One was at an unchanged head and hit the refusal described above. The last copied premises into a full follow-up after a rebase, and the refusal cost it another verifier batch. That one ran Fable 5.2 and the other 18 ran Opus 5.5, all on earlier versions. `prior-state.md` now says to set `run.prior_head` on a delta review and leave it out of a full one, and that a full review carries no premises. To make room, the local steps no longer repeat the rule for unfinished checks. The effect hasn't been measured.
+
+## Two searches, one written form (`v5b-46`)
+
+This version went through unreleased trial builds. Commit `91554b2` was the first and `6d55e51` the second. Both carried workflow ids that `main` later gave to other versions, so they are named here by commit. Neither is the released `v5b-44` or `v5b-45` described above.
+
+`v5b-43` paid for three searches and wrote most findings three times: as a lead, as a finding and as proof. In saved Opus 5.6 reviews, every credited problem had been raised by a reader, so the reviewer's own search added none. On Sonnet 5.6 it added 2 of 82. Most refuted claims were a wrong detail in a true finding, often a sweeping word or a statement about earlier behavior.
+
+It now searches twice, once per brief. Opus and Fable do both in one context, because a second search there gave Claude Code's built-in reviewer 7 more finds on Opus. Other models use the two readers alone. An earlier trial that gated a second search on Opus, without these briefs, found 70 of 92 known problems against 77 for `v5b-43`. No benchmark review of the first trial build had run when it was written.
+
+Superseded rules:
+
+- The six discovery questions, and the reviewer's own search before the readers start.
+- "Each line of a reply is a lead, not evidence", `leads` with `received`, `case` and `unproven`, and a finding that settles several leads. Each candidate now has its own answer and its own finding.
+- "If you proved the failure but cannot confirm whether a platform permits it, state that condition in `trigger`." Such a claim is now a finding only if repository or dependency source shows the failure, and otherwise a question.
+- Findings written in full in the finalizer's input. `composition.json` keeps its form but is generated, and `decisions.json` holds the input.
+- `second-readers.md`, which is now `search-briefs.md`. The text of both briefs is unchanged. The reply format became the recorded line.
+
+Finalized records still load. The new identifier stops the duplicate-review shortcut from reusing a verdict reached under the earlier search.
+
+### Second trial build: final text is held to the lines that show it
+
+On three pull requests, the unreleased trial build `91554b2` found 16 of 22 known problems with Opus 5.6 and 12 of 22 with Sonnet 5.6. On Opus it cost 39% less than `v5b-43` and took a third less time. On Sonnet it cost 12% less. Every step ran in order. All three Opus reviews still had a refuted detail inside a true finding. Of the six details, two were added in the final answer, three were kept or rewritten after a flag, and one misdescribed the diff. Three true failures were lost: two to probes of a different failure and one merged into a candidate that became a question.
+
+Superseded rules:
+
+- Flagged wording as a prompt only. A finding or question whose final text still has it now needs `holds`. An earlier draft asked for `seen`, which proven findings already carried, so toy reviews passed false claims unread. The words "none" and "used to" are no longer flagged, because they mostly have ordinary uses.
+- "Before you drop a candidate, keep the narrower failure you can prove" as the only rule on drops. A drop must now disprove the recorded trigger and result, or show that the failure is out of scope.
+- The fix's first sentence printed as the title and again in the body.
+- Diffs without line numbers. Toy reviews then recorded and published some locations one line off.
+- Readers who printed the diff themselves. In toy runs that took one or two extra calls each, and each reader sent its whole list back after recording it.
+
+### Fewer avoidable refusals
+
+The unreleased trial builds `91554b2` and `6d55e51` were cheaper and faster than `v5b-43`, but neither reduced false claims. In its first Opus 5.6 test, on nine pull requests, `6d55e51` cost 38% less and took 32% less time. It found as many serious problems and made slightly more false claims. Requiring `holds` did not change that.
+
+Seven of those nine reviews also had one finalizer refusal, each costing a round. Three were about the form of `issues`. The finalizer now accepts issue addresses and short numbers, and names an entry from another tracker. The others repeated a flag the reviewer had been shown or cited a file without a line.
+
+Superseded rules:
+
+- A "Flagged" sentence after each tightening rule. The words now stand in brackets on the candidate's own row, which also takes fewer bytes. The heading adds that a question publishes its recorded trigger and result, because reviewers rewrote a question's evidence and overlooked them.
+- One general message for any `seen` entry without a line. The refusal now names each entry and still does not guess the line.
+- Probing without comparing the result to the record. A probe that shows no failure now drops or narrows the candidate, and one that shows another cause leaves only the failure.
+- Sentences in the references that repeated `SKILL.md` or a script's own message.
+
+### Results
+
+Commit `70b4d3a` was measured under limits fixed before each run, with blind grading. Pairs read `v5b-46` / `v5b-43`, except on Fable, where the second value is Claude Code's built-in reviewer. Cost and time are the mean and median per review.
+
+| Model and set | Result | Known problems found | Serious | False claims | Cost | Minutes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Opus 5.6, 18 reviews, nine tuning pull requests | **Fail** on finds | 86 / 95 | 32 / 30 | 4 / 15.5 | $1.63 / $2.59 | 3.58 / 5.34 |
+| Opus 5.6, nine unused pull requests | Pass | 2 / 3 | | 10 / 17 | $1.70 / $2.70 | 3.30 / 4.43 |
+| Sonnet 5.6, 18 reviews, tuning pull requests | Pass | 77 / 82 | 29 / 29.5 | 10 / 19 | $1.06 / $1.15 | |
+| GPT-6.3 Astra, 18 reviews, tuning pull requests | **Fail** | 76 / 79 | 30 / 32 | 3 / 2 | $1.92 / $2.27 | 3.65 / 4.52 |
+| Fable 5.2, nine reviews, against the built-in only | Pass | 40 / 40 | 16 / 15 | 3 to 4 / about 35 | $4.11 / $1.32 | 8.3 / 6.1 |
+
+- **Opus finds.** The limit was 89 and this version found 86. The owner accepted that afterwards, for fewer false claims and lower cost and time.
+- **Astra.** The pooled rules were set after the first round, which failed its own stricter ones. It had one more review with a false claim than allowed, and no result good enough to count as a win. Both rounds missed a serious problem in Django 17914, where a connection pool opened before a fork is shared by the child processes. In the first round the reviewer recorded it and then narrowed it away. The owner chose to ship on all models anyway.
+- **Unused pull requests.** Only three known problems could be checked there. The nine tuning pull requests shaped this version, so their results say less about other code.
+- **Fable.** No `v5b-43` review on Fable exists. The serious lead is one problem. Three claims have two differing grades and were left undecided. The rules give the same result whichever way they fall.
+- **Suggested fixes.** Graders marked fixes that would not work or would break something: 7 of 84 against 2 of 149 on Fable, 7 of 158 against 4 of 166 on Sonnet, and 2 of 165 against 2 of 136 on Astra. They were often not followed through other paths that use the same code. No limit covered them.
+
+### Script fixes after the benchmark
+
+The results above belong to the scripts at `70b4d3a`, which are the same at `1312542`. The four reviews of [#487](https://github.com/kamui/skills/pull/487) then found defects in how the scripts read and publish answers. The fixes came after the benchmark and were not measured. The briefs, candidate rows, tightening rules and step order did not change. The printed diff changed in one case: a line that contains a lone carriage return is now one line, as git counts it. Three sentences about follow-ups in `prior-state.md` were reworded without changing a rule. The workflow id stays `v5b-46`, because no rule changed and no released version carried it.
+
+What the scripts did before:
+
+- Every line number in a file that still exists meant the new version, so a comment could not point at a deleted line. The diff's own `b42` label was not accepted.
+- One line past the end of a file counted as a line of it, and so did the text after a lone carriage return, which also shifted the numbers of deleted lines after it. Any line number was accepted for a deleted file, even one counted from the prior head in a delta.
+- A path that ended in a changed file's name was moved to that file, even when it named another, unchanged one.
+- A row about a changed file named `none` was read as an empty list. One named like a list marker, such as `A1`, could lose its path. The same happened to files that only a delta changes.
+- Spacing inside code was collapsed, and a fenced suggestion in a replacement fix became one line. In a question, a block after the trigger did not start on its own line.
+- A `fix_at` with a line break crashed the finalizer.
+- Messages for a missing list or a new failure left out `--section delta-diff` in a delta review, issue [#488](https://github.com/kamui/skills/issues/488).
+- An unusable `issues` entry without `https://` could be repeated with its login or token, and `login@host:owner/repo#7` was accepted. One entry of another type hid the problems in the rest. An issue link on the pull request's own host and port was refused. A link with an issue path only in its query, such as `https://github.com?next=/cc/dd/issues/5`, was accepted. An `issues` value that was no list was repeated in full.
+- A misspelled status was reported only after every candidate's problem was fixed.
+- `--example range` and `--example worktree` answered a candidate with a prior item that they do not have.
+- Running the scripts wrote bytecode beside them, inside the reviewed checkout when the skill is part of it.
+- The function diff took its context from `diff.context`.
+
+The first fixes for locations, list rows and code tried to recognize every reading and refuse two that differed: git's `a/` and `b/`, `./`, absolute paths, renamed files under their old names, file names that look like a line or a list marker, list numbers, and Markdown blocks that end a code span. The manifest kept files that could be confused with a changed one, and a range of deleted lines was cut to those in one hunk. Each review then found another pair that was missed. The last round removed these readings instead. A location is the exact path, with an optional line. Four or five fields are always a candidate. A deleted range holds only deleted lines. Only a fenced block or a one-line span is skipped as code. Anything else goes back to the reviewer, which costs a correction for spellings that the benchmarked build accepted.
