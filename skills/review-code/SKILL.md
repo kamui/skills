@@ -110,7 +110,7 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 
 ## Proof and admission
 
-- **Findings.** Say who hits each proven defect and how. Possibility alone is not enough. Judge impact by what fails when the trigger occurs. Losing required output or silently ignoring a supported setting or override is at least material. Set private `likelihood` on every finding. If likelihood is unclear, let impact decide.
+- **Findings.** Prove who hits each defect and how. If the default caller stops, trace what other supported callers can do next. Judge impact by what fails. Lost required output is at least material. Set private `likelihood` on each finding. If unsure, let impact decide.
   - `normal` covers common mistakes and ordinary failures like timeouts, retries or empty input, and admits any impact.
   - `rare` means uncommon but realistic. Omit only minor `P3` cases.
   - `contrived` needs hand-edited state, an odd name or several unlikely events together. A `contrived` finding requires priority `P0` or `P1` and either `kind` set to `security` or private `harm` set to `data-loss` or `corruption`. Report only what someone could cause or suffer in practice. Attacker input is never contrived.
@@ -122,10 +122,11 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 - **Proof.** A complete trace showing how a caller reaches the fault and what fails proves any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at merge base. After searching, settle run-only questions in one script at head. Test minimal real interactions with a working case and correct the script at most once. A mock assuming the disputed behavior proves nothing.
 - **Uncertainty.** If a proven failure depends on unconfirmed platform behavior, state that condition in `trigger`. Record an unproven failure as a question or `outstanding` work.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, state safety assumptions and try to disprove them. Check what fails without a qualification. A broken assumption is a defect.
-- **Priority and action.** `P0` is critical and universally blocking, `P1` serious or urgent, `P2` material and `P3` minor. `P3` is always `consider`. Only genuine material or worse impact merits `P2` or above, with evidence in `impact`. Never raise priority or change a label to pass checks.
+- **Priority and action.** `P0` is critical and always blocks, `P1` serious or urgent, `P2` material and `P3` minor. `P3` is always `consider`. For `P2` or higher, show at least material harm in `impact`. Never change labels to pass checks.
   - Never lower priority or action for rarity alone.
   - Use `must-fix` for every `P0`. Above `P3`, use it for unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption.
-  - Use `consider` for maintainability, weak new tests, optional consistency and undocumented compatibility breaks.
+  - Use `must-fix` at `P2` or above if a change silently ignores a supported setting or override.
+  - Use `consider` for maintainability, weak new tests, optional consistency and breaks confined to undocumented behavior.
 
 ## Status and return
 

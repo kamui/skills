@@ -59,7 +59,7 @@ Proof isn't enough for a finding. The reviewer weighs how likely someone is to h
 | Rare, but someone could realistically hit it | Report | Report | Leave out |
 | Contrived, needing hand-edited state, a deliberately odd name or several unlikely events together | Report only security, data loss or corruption that someone could cause or would suffer in practice | Leave out | Leave out |
 
-The reviewer must say who hits the defect and how with realistic examples. When the likelihood is unclear, the impact decides. Input an attacker can send isn't contrived, so security is judged by what an attacker can reach. Every finding in `composition.json` carries a private `likelihood` of `normal`, `rare` or `contrived`. `normal` admits any impact, `rare` excludes minor `P3` and `contrived` admits only `P0` or `P1` real `security`, `data-loss` or `corruption` that someone could cause or would suffer in practice. A contrived finding with another kind declares private `harm` as `data-loss` or `corruption`. Admission allows no exceptions, not even for named requirements or lost regression tests.
+The reviewer shows who hits the defect and how. If the default caller stops, the reviewer traces what other supported callers can do next. When likelihood is unclear, impact decides. Input an attacker can send isn't contrived, so security is judged by what an attacker can reach. Every finding in `composition.json` carries a private `likelihood` of `normal`, `rare` or `contrived`. `normal` admits any impact, `rare` excludes minor `P3` and `contrived` admits only `P0` or `P1` real `security`, `data-loss` or `corruption` that someone could cause or would suffer in practice. A contrived finding with another kind declares private `harm` as `data-loss` or `corruption`. Admission allows no exceptions, not even for named requirements or lost regression tests.
 
 A requirement breach is an explicit requirement from an issue, independent specification, user instruction or existing base-branch rule broken in normal use or the exact case it names. A `requirement` finding requires a nonempty `source` citation and private `requirement_source` of `issue`, `spec`, `user` or `base`, and it never bypasses admission or `P3` limits. Pull request bodies, commit messages, review replies and documentation added or edited in the change, including `DESIGN.md`, are intent and context only. Private fields stay in `composition.json` and are never published. The reviewer applies the admission rules to each case before grouping. A shared fix alone never justifies omission. The worst proven result sets the rating for the group.
 
@@ -67,15 +67,15 @@ This gives up some small true defects on purpose. Reporting all of them buried t
 
 ### What blocks approval
 
-Priority measures urgency. Action determines whether a finding blocks approval. `P3` is always `consider`. Only genuine material or worse impact merits `P2` or above, with evidence in `impact`. The reviewer never raises priority or changes a label to pass validation checks. The reviewer judges impact by what fails when the trigger occurs. Losing required output or silently ignoring a supported setting or override is at least material. Rarity alone never lowers priority or action.
+Priority measures urgency. Action determines whether a finding blocks approval. `P3` is always `consider`. For `P2` or higher, `impact` must show at least material harm. The reviewer never changes labels to pass checks. What fails when the trigger occurs determines impact. Lost required output is at least material. Rarity alone never lowers priority or action.
 
-Every `P0` requires a fix. Above `P3`, an unaccepted requirement breach or lost regression protection requires a fix, as do proven security, data loss and corruption failures on authoritative paths. Other proven correctness failures on those paths require a fix at `P2` or above.
+Every `P0` requires a fix. Above `P3`, so do unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption. A change that silently ignores a supported setting or override requires a fix at `P2` or higher.
 
 Almost any bug breaks some general promise in an issue, so a broader definition of a breach would turn nearly everything into a blocker. Pull request bodies, commit messages, documentation added or edited in the change, including `DESIGN.md`, and text the author adds while addressing a review are not explicit requirements, or each note or fix would create new blockers.
 
 An older defect qualifies only if the change touches the affected code or sets a rule that applies to it. The reviewer identifies it as pre-existing and uses `consider` unless an explicit requirement covers it above `P3`.
 
-A change can satisfy a versioned contract and still break a released caller. The reviewer compares the same call against the base. A break in undocumented public behavior warrants `consider`. So does a weak new test. Removing existing regression protection requires a fix when admitted above `P3`, unless the loss was explicitly accepted.
+The reviewer compares the same call against the base even if the change meets the versioned contract. Breaks confined to undocumented public behavior and weak new tests warrant `consider`. Removing existing regression protection requires a fix when admitted above `P3`, unless the loss was explicitly accepted.
 
 ### Who checks the proof
 
