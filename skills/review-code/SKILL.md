@@ -21,7 +21,7 @@ Complete the review yourself. Start no subagent except the two [second readers](
 
 When prior state applies, follow its procedure before building the context store.
 
-For the first review of an explicit local range, skip any preliminary `git diff`. Run this command once in the reviewed repository using the absolute script path. It prints the private directory path.
+For a first explicit local range review, skip preliminary `git diff`. Run this once in the reviewed repository with the absolute script path. It prints the private directory.
 
 ```sh
 d=$(mktemp -d) && echo "$d" && python3 <skill-dir>/scripts/review_context.py --base <base> --head <head> --store "$d/review-context.json"
@@ -29,7 +29,7 @@ d=$(mktemp -d) && echo "$d" && python3 <skill-dir>/scripts/review_context.py --b
 
 If the command fails after target resolution, return `script-failure`.
 
-Read supplied issues and specifications first. Use the pull request description or commit messages to establish remaining requirements. Text the author adds to address a review is not one by itself.
+Read supplied issues and specifications first. Explicit requirements come only from issues, independent specifications, user instructions or existing base-branch rules. Pull request bodies, commit messages, replies and added or changed documentation, including `DESIGN.md`, are intent and context only.
 
 ### Additional instructions
 
@@ -110,49 +110,42 @@ When you finalize, answer every lead in `leads` and set `received` to the total 
 
 ## Proof and admission
 
-- **Findings.** Report proven defects worth raising. Judge impact and say in ordinary terms who hits a defect and how. Possibility alone is not enough. If likelihood is unclear, impact decides.
-  - Normal use includes common mistakes and ordinary failures like timeouts, retries or empty input; report any impact.
-  - If rare but someone could realistically hit it, report serious or material impact, not minor.
-  - If contrived, needing hand-edited state, a deliberately odd name or several unlikely events together, report only security, data loss or corruption someone could cause or suffer in practice. Attacker input is never contrived.
-  - Always report lost regression protection and a requirement breach, an explicit requirement broken in normal use or a case it names.
-  - Per cause, report only the example with the worst proven result; it sets the rating. Leave out rarer variants no worse than it.
-  - State expected behavior and a proportionate fix.
-- **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches the affected code or sets a rule that code must follow. State that it predates the change. Use `consider` unless an explicit requirement covers it.
-- **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. A different caller, input or outcome needs its own trace, even if the fix covers it. Group cases only when they share both cause and fix.
-- **Proof.** A complete code trace showing how the caller reaches the fault and what fails suffices for any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at the merge base. After the search, settle what only a run can decide in one script at the head. Test the smallest real interactions, include a working case and correct the script at most once. A mock that assumes the disputed behavior proves nothing.
-- **Uncertainty.** If you proved the failure but cannot confirm whether a platform permits it, state that condition in `trigger`. If the failure itself remains unproven, record a question or `outstanding` work.
-- **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. If an assumption needs a qualification, check what fails without it. Treat a broken assumption as a defect.
-- **Priority and action.** Use `P0` for critical, universally blocking defects, `P1` for serious or urgent, `P2` for material and `P3` for minor. In a reported finding, a rare or contrived trigger or small consequence lowers both priority and action but never drops it.
-  - Use `must-fix` for every `P0`, requirement breach or lost regression protection not explicitly accepted, and for proven security, data loss or corruption on authoritative paths. A rare or contrived trigger alone never lowers these or a `P1`.
-  - After lowering, use `must-fix` for other proven correctness failures above `P3` on those paths.
-  - Use `consider` for every other `P3`, maintainability, weak new tests, optional consistency improvements and undocumented compatibility breaks.
+- **Findings.** Report proven defects worth raising. Say plainly who hits each defect and how. Possibility alone is not enough. If likelihood is unclear, impact decides. Set private `likelihood` on every finding.
+  - `normal` covers common mistakes and ordinary failures like timeouts, retries or empty input, and admits any impact.
+  - `rare` means someone could realistically hit it, and excludes minor `P3`.
+  - `contrived` needs hand-edited state, an odd name or several unlikely events together. A `contrived` finding requires priority `P0` or `P1` and either `kind` set to `security` or private `harm` set to `data-loss` or `corruption`. Report only what someone could cause or suffer in practice. Attacker input is never contrived.
+  - No exceptions apply, even for named requirements or lost tests.
+  - A `requirement` finding needs a nonempty `source` citation, private `requirement_source` of `issue`, `spec`, `user` or `base`, and a breach in normal use or the exact case it names.
+  - Per cause, report only the worst proven example, which sets the rating. State expected behavior and a proportionate fix.
+- **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches that code or sets a rule it must follow, note that it predates the change and use `consider` unless an explicit requirement covers it above `P3`.
+- **Accuracy.** Verify every factual claim against inspected code or results, including examples, callers and prior behavior. Trace each distinct caller, input or outcome, even if one fix covers it. Group cases only when cause and fix match.
+- **Proof.** A complete trace showing how a caller reaches the fault and what fails proves any finding. Compare revisions with the diff or `git show <merge-base>:<path>`. Never run scripts at merge base. After searching, settle run-only questions in one script at head. Test minimal real interactions with a working case and correct the script at most once. A mock assuming the disputed behavior proves nothing.
+- **Uncertainty.** If a proven failure depends on unconfirmed platform behavior, state that condition in `trigger`. Record an unproven failure as a question or `outstanding` work.
+- **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, state safety assumptions and try to disprove them. Check what fails without a qualification. A broken assumption is a defect.
+- **Priority and action.** `P0` is critical and universally blocking, `P1` serious or urgent, `P2` material and `P3` minor. `P3` is always `consider`. Only genuine material or worse impact merits `P2` or above, with evidence in `impact`. Never raise priority or change a label to pass checks.
+  - Within admission and `P3` limits, a rare trigger or small consequence lowers both priority and action. Rare or contrived triggers alone never lower `P0`, `P1`, security, data loss, corruption or an admitted `P2` or higher requirement breach or lost regression protection.
+  - Use `must-fix` for `P0`, and above `P3` for unaccepted requirement breaches, lost regression protection, proven security, data loss or corruption on authoritative paths, and other proven correctness failures there after lowering.
+  - Use `consider` for maintainability, weak new tests, optional consistency and undocumented compatibility breaks.
 
 ## Status and return
 
 Choose the first status that applies.
 
 1. `Changes Requested` if any `must-fix` remains open.
-2. `Incomplete` if a file is unreviewed or required
-   verification remains `outstanding`.
-3. `Needs Information` if an open question could change
-   the verdict.
+2. `Incomplete` if a file is unreviewed or required verification remains `outstanding`.
+3. `Needs Information` if an open question could change the verdict.
 4. `Approved` otherwise.
 
 ### Finalize
 
-Keep each finding brief. It must make sense without `proof`.
-
-Pass JSON in a quoted heredoc without a serializer. Avoid
-backticks in JavaScript template literals. If the
-caller wants copies of any artifact, add `--export-dir <dir>`
-here instead of copying afterwards.
+Keep findings brief and clear without `proof`. Pass JSON in a quoted heredoc without a serializer and avoid backticks in JavaScript template literals. Add `--export-dir <dir>` if the caller wants copies.
 
 ```sh
 python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-dir> <<'JSON'
 {
   "run": {"issues": [], "specs": []},
   "summary": {"status": "Changes Requested|Incomplete|Needs Information|Approved", "intent": "...", "issue_fit": "...", "coverage": "...", "check_details": []},
-  "findings": [{"id": "path/defect-slug", "title": "Imperative title", "priority": "P0|P1|P2|P3", "action": "must-fix|consider", "kind": "bug|compatibility|concurrency|invariant|security|performance|maintainability|requirement", "trigger": "Who hits the fault and when.", "impact": "Name the faulty step. Explain what the affected user, caller or maintainer observes as a result.", "change": "Fix all stated cases. Check that valid behavior still works.", "source": null, "anchor": {"type": "line", "path": "...", "start_line": 1, "end_line": 1, "side": "RIGHT"}, "fix": null, "proof": "Complete trace or run evidence (required on must-fix/security/compatibility)"}],
+  "findings": [{"id": "path/defect-slug", "title": "Imperative", "priority": "P0|P1|P2|P3", "action": "must-fix|consider", "kind": "bug|compatibility|concurrency|invariant|security|performance|maintainability|requirement", "likelihood": "normal|rare|contrived", "harm": null, "requirement_source": null, "trigger": "Who hits it.", "impact": "Faulty step and effect.", "change": "Fix cases, keep valid behavior.", "source": null, "anchor": {"type": "line", "path": "...", "start_line": 1, "end_line": 1, "side": "RIGHT"}, "fix": null, "proof": "Trace or run for must-fix, security or compatibility"}],
   "leads": {"received": 3, "answers": {"A1": {"finding": "path/defect-slug"}, "A2": {"finding": "path/defect-slug", "case": "..."}, "B1": {"refuted": "..."}}},
   "questions": [],
   "prior_items": [],
@@ -161,38 +154,18 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
 JSON
 ```
 
-- A `--base` store supplies metadata, and the repository
-  when available. Inline `proof` becomes a demonstrated task.
-- Anchor each finding to the smallest changed range showing
-  the defect or to the changed file. Put another repair site
-  in `fix` with `path` and optional `start_line` and `end_line`.
-- Give each question an `id`, `title`, `anchor`, `evidence`,
-  `why_it_matters` and an `answer` that says what settles it.
-- Use `"files":"all-reviewed"` only on a first full review
-  after reading every diff chunk. Otherwise list each file's
-  `path`, `state` (`reviewed`, `ignored` or `unreviewed`)
-  and `reason`.
-- In `record.check_evidence`, use only
-  `{"ran_at_head":"command","result":"exit and observation"}`
-  for a check you ran at the reviewed head. For other checks
-  with a known revision, supply `check`, `head`, `outcome`
-  and `reason`. Set `head` to a commit SHA, `head` or
-  `merge-base`. Keep checks with unknown revisions in prose.
-- Put `holds` premises in `verification.tasks`. For each
-  unfinished required check, add
-  `{"id":"...","claim":"...","settled_by":"what would settle the claim"}`
-  to `verification.outstanding`.
+- A `--base` store supplies metadata and repository when available. Inline `proof` creates a demonstrated task. Private fields stay in `composition.json`, never published.
+- Anchor findings on the smallest changed range showing the defect or the file. Put another repair site in `fix` with `path` and optional `start_line` and `end_line`.
+- Questions need `id`, `title`, `anchor`, `evidence`, `why_it_matters` and `answer` naming what settles them.
+- Use `"files":"all-reviewed"` only on a first full review after reading all diff chunks. Otherwise list each file's `path`, `state` of `reviewed`, `ignored` or `unreviewed` and `reason`.
+- In `record.check_evidence`, use `{"ran_at_head":"cmd","result":"exit and note"}` for checks you ran at head. For other known revisions, give `check`, `head` as SHA, `head` or `merge-base`, `outcome` and `reason`. Keep unknown revisions in prose.
+- Put `holds` premises in `verification.tasks` and unfinished required checks as `{"id":"...","claim":"...","settled_by":"..."}` in `verification.outstanding`.
 
-If validation rejects the input, fix `composition.json` and
-rerun without `--stdin` or the heredoc. Preserve verified
-findings. After exit 0, do not reread `report.md` or render
-again unless correcting a factual error.
+On validation failure, fix `composition.json`, keep verified findings and rerun without `--stdin`. After exit 0, do not reread `report.md` or rerun except for factual errors.
 
 ### Return
 
-- In `one-shot`, return only the finalizer's status lines,
-  paths and any unresolved questions.
-- In `session`, present the status, findings, questions,
-  coverage and `report.md` path.
+- In `one-shot`, return only the finalizer status lines, paths and unresolved questions.
+- In `session`, present the status, findings, questions, coverage and `report.md` path.
 
 Leave publication to `review-code-publish`.

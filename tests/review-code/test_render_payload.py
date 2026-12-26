@@ -388,6 +388,13 @@ def failing_cases() -> list[tuple[str, dict[str, Any], str]]:
             "action=consider blocking=false kind=requirement fix=src/retry-policy.ts:18 -->"
         )
 
+    def p3_must_fix(payload):
+        finding = payload["items"][0]
+        finding["priority"] = "P3"
+        finding["markdown"] = FINDING_MARKDOWN.replace("[P1]", "[P3]")
+        finding["trailer"] = finding["trailer"].replace("priority=P1", "priority=P3")
+        payload["summary"]["body"] = SUMMARY_BODY.replace("[P1]", "[P3]")
+
     def must_fix_not_blocking(payload):
         payload["items"][0]["blocking"] = False
         payload["items"][0]["trailer"] = payload["items"][0]["trailer"].replace("blocking=true", "blocking=false")
@@ -532,6 +539,7 @@ def failing_cases() -> list[tuple[str, dict[str, Any], str]]:
         ("consider without permission sentence", _mutate(consider_without_permission), "field-order"),
         ("permission sentence not last", _mutate(consider_permission_not_last), "field-order"),
         ("P0 marked consider", _mutate(p0_consider), "priority-action"),
+        ("P3 marked must-fix", _mutate(p3_must_fix), "priority-action"),
         ("must-fix not blocking", _mutate(must_fix_not_blocking), "priority-action"),
         ("consider blocking", _mutate(consider_blocking), "priority-action"),
         ("question with priority", _mutate(question_with_priority), "question-form"),

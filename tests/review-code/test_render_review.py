@@ -949,6 +949,7 @@ class PriorRecord(unittest.TestCase):
     def must_fix(self, **overrides):
         value = {"id": FINDING_ID, "title": "Refuse transfers into frozen accounts", "priority": "P1", "action": "must-fix",
                  "kind": "requirement", "trigger": "A transfer targets a frozen account.",
+                 "likelihood": "normal", "requirement_source": "spec", "source": "Transfer spec, frozen accounts.",
                  "impact": "Money reaches an account the specification freezes.",
                  "change": "Check the destination's `frozen` flag in `transfer`.",
                  "anchor": {"type": "line", "path": "src/ledger.py", "start_line": 1, "end_line": 1, "side": "RIGHT"}}
@@ -957,7 +958,7 @@ class PriorRecord(unittest.TestCase):
 
     def consider(self):
         return {"id": CONSIDER_ID, "title": "Document the frozen error", "priority": "P3", "action": "consider",
-                "kind": "maintainability", "trigger": "A caller reads `post`'s docstring.",
+                "kind": "maintainability", "likelihood": "normal", "trigger": "A caller reads `post`'s docstring.",
                 "impact": "The new error is undocumented.", "change": "Name the frozen error in the docstring.",
                 "anchor": {"type": "line", "path": "src/ledger.py", "start_line": 2, "end_line": 2, "side": "RIGHT"}}
 
@@ -1390,7 +1391,7 @@ class CompactAuthoringTests(unittest.TestCase):
             "findings": [{
                 "id": "a/wrong-return",
                 "title": "Return 1 instead of 2",
-                "priority": "P1", "action": "must-fix", "kind": "bug",
+                "priority": "P1", "action": "must-fix", "kind": "bug", "likelihood": "normal",
                 "trigger": "Any caller invokes f().",
                 "impact": "Callers receive 2 instead of 1.",
                 "change": "Restore return 1.",
@@ -1409,6 +1410,59 @@ class CompactAuthoringTests(unittest.TestCase):
                 "verification": {"tasks": [], "outstanding": []},
             },
         }
+
+    def test_finding_admission(self):
+        private = self.root / "admission"
+        private.mkdir()
+        store = self.build_store(private)
+        obj = self.base_compact()
+        example = obj["findings"][0]
+
+        def finalize(finding):
+            obj["findings"] = [finding]
+            return run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(obj))
+
+        missing = example.copy()
+        del missing["likelihood"]
+        requirement = dict(example, kind="requirement", source="Issue #123", requirement_source="issue")
+        for finding, diagnostic in (
+            (missing, "likelihood"),
+            (dict(example, likelihood="possible"), "likelihood"),
+            (dict(requirement, priority="P3"), "priority-action"),
+            (dict(requirement, priority="P3", action="consider", likelihood="rare"), "admission"),
+            (dict(example, priority="P2", likelihood="contrived"), "admission"),
+            (dict(requirement, likelihood="contrived"), "admission"),
+            (dict(example, likelihood="contrived", priority="P2", kind="security"), "admission"),
+            (dict(example, likelihood="contrived", harm="formatting"), "harm"),
+            (dict(requirement, requirement_source="pr"), "requirement_source"),
+            (dict(example, kind="requirement", source="PR description"), "requirement_source"),
+            (dict(requirement, source="  "), "source"),
+        ):
+            with self.subTest(finding=finding):
+                result = finalize(finding)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(diagnostic, result.stdout)
+                self.assertFalse((private / "record.json").exists())
+
+        for finding in (dict(example, likelihood="rare", priority="P2"),
+                        dict(example, likelihood="contrived", kind="security"),
+                        dict(example, likelihood="contrived", harm="data-loss"),
+                        dict(example, likelihood="contrived", harm="corruption"),
+                        requirement):
+            with self.subTest(finding=finding):
+                result = finalize(finding)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads((private / "composition.json").read_bytes())["findings"], [finding])
+                for name in ("payload.json", "batch.json"):
+                    self.assertNotRegex((private / name).read_text(encoding="utf-8"), r'"(likelihood|harm|requirement_source)"')
+
+        obj["summary"]["status"] = "Approved"
+        optional = dict(requirement, priority="P3", action="consider")
+        del optional["proof"]
+        result = finalize(optional)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        payload = json.loads((private / "payload.json").read_bytes())
+        self.assertIs(payload["items"][0]["blocking"], False)
 
     def test_standalone_install(self):
         installed = self.root / "installed" / "review-code"

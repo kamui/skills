@@ -2,15 +2,15 @@
 
 ## What did the author agree to deliver?
 
-Write down what a caller must be able to do before you inspect how the author did it. Accept any implementation that meets that obligation.
+State what callers must be able to do before reading the implementation, and accept any solution meeting it.
 
-Use one row in `record.requirements` per outcome. Leave the list empty when you have no source. Give each row a stable `source` such as `issue-123/criterion-2`, a `class`, a `disposition` and the decisive `evidence`.
+Add one `record.requirements` row per outcome, or leave empty without a source, with stable `source` like `issue-123/criterion-2`, `class`, `disposition` and decisive `evidence`.
 
-- Use `acceptance` for a promised result, including behavior the author agreed to preserve. An omission can violate it even when the base has the same omission. Cite the base rule when repository policy imposes the obligation.
-- Use `supporting` for context. A mismatch needs a separate defect to warrant a finding. For a speed target, read the measurements and check the workload. Ask about a missing result only if a specific threshold affects the decision.
-- Use `artifact` for a contract tied to a version. Cite `artifact-<id>@<version>/<path>:<name>`. Inspect that version or the requested delta. Follow aliases, exports and platform branches before declaring an entry missing. Apply documented exceptions.
+- Use `acceptance` only for an explicit requirement, including preserved behavior. Omission can break it even if base omits it. Cite the base rule for policy.
+- Use `supporting` for context, including pull request bodies, commit messages, review replies and added or changed documentation like `DESIGN.md`. A mismatch needs a separate defect. For speed targets, check measurements and workload. Ask about missing results only if a threshold affects the verdict.
+- Use `artifact` for a versioned contract, citing `artifact-<id>@<version>/<path>:<name>`. Inspect that version or delta, follow aliases, exports and platform branches, and apply documented exceptions.
 
-Record `met` when the evidence covers the outcome. For `partial`, name what fails or remains missing. Check a missed promise or artifact entry as a requirement finding. Use `not-verifiable` when the necessary evidence is unavailable. Record the missing work, such as obtaining a pinned artifact, under verification.
+Record `met` when evidence covers the outcome, `partial` with what fails or is missing, and `not-verifiable` with missing work under verification. Report a missed requirement only if it passes `SKILL.md` admission.
 
 ## Released compatibility
 

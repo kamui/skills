@@ -1680,4 +1680,10 @@ The sample is small: three first reviews on `v5b-45`, two pull requests with tri
 
 **Leads.** The second readers still search as broadly as before, because they also find serious problems. A true lead that isn't raised is now answered `left_out` with the reason. `refuted` would have been false. Follow-ups used `refuted: outside re-review scope` for true leads outside their scope, and they now use `left_out` too. These answers stay in `composition.json`.
 
-**Budget.** No limit rises. The runtime text had one byte free, so the new sentences replace text that `SKILL.md` repeated or that the references repeated from it. The effect on real reviews hasn't been measured.
+**Budget.** No limit rises. The runtime text had one byte free, so the new sentences replace text that `SKILL.md` repeated or that the references repeated from it.
+
+## Enforcing the reporting rules (`v5b-49`)
+
+Four first reviews of [#487](https://github.com/kamui/skills/pull/487) ran before the replay reached its budget. The two `v5b-45` runs produced 44 findings, including 12 blocking `P3`s. The two `v5b-48` runs produced 33, including 10 blocking `P3`s. All ten used `kind=requirement`. The reviewer treated the change's own description and design notes as obligations. These counts cover one pull request and no blind assessment of impact.
+
+`v5b-49` makes every `P3` optional. The reviewer must cite an independent source for a requirement and classify each trigger. The finalizer rejects combinations outside the reporting rules. It cannot tell whether the reviewer chose the right labels. The new rules need a fresh replay to check for missed defects and inflated ratings.
