@@ -1783,3 +1783,26 @@ The two parts were measured separately. The combination hasn't been.
 ## Candidate code spans (`v5b-59`)
 
 `v5b-57` used the conservative claim check’s one-line span matcher to split fields and format text. That could shift the remaining fields after an escaped backslash or collapse literal spaces in a multiline fix. `v5b-59` corrects those two cases. The claim check keeps its earlier boundaries.
+
+## Rating harm before likelihood (`v5b-60`)
+
+The first reviewer now assigns priority from the consequence before choosing likelihood and action. Losing required output is at least `P2`, even when the finding is optional. A display flaw that preserves meaning and function can stay `P3`. The blocking rules are unchanged. [Issue #498](https://github.com/kamui/skills/issues/498)
+
+Two saved Sonnet 5.6 high reviews per version and PR supplied 80 finding instances from [requests#6667](https://github.com/psf/requests/pull/6667) and [hono#5067](https://github.com/honojs/hono/pull/5067). The original version-blind grader rated 75 material or worse and five minor. Two fresh GPT-6.2 Astra high reviewers independently rated all 80 shuffled findings with the old or new admission text, without seeing the original priorities, actions or grades.
+
+| Saved findings | Material or worse | Originally rated P3 (of all P3s) | Rated P3 on replay, v5b-59 | Rated P3 on replay, v5b-60 |
+| --- | ---: | ---: | ---: | ---: |
+| v5b-45 | 42 of 45 | 21 of 24 | 0 of 42 material or worse | 0 of 42 material or worse |
+| v5b-56 | 33 of 35 | 9 of 11 | 0 of 33 material or worse | 0 of 33 material or worse |
+
+Both replays kept all 46 serious findings, rated all five minor findings optional and used `P2 consider` (20 times on v5b-59, 18 on v5b-60). Replaying recorded findings tests classification after discovery. Both rubrics cleared the historical false P3s on Astra, so this comparison cannot attribute the reduction to the wording. The original Sonnet model was not rerun.
+
+The same two reviewers independently searched three other pinned PR diffs using their respective rubrics. A separate grader saw the shuffled findings without version, priority or action and checked them against the source. Each reviewer reported seven findings, all confirmed. Neither gave material harm a P3 or blocked a minor finding.
+
+| Fresh PR | v5b-59 | v5b-60 |
+| --- | --- | --- |
+| [retriable#164](https://github.com/kamui/retriable/pull/164) | One material gem packaging regression, optional P2 | One minor documentation defect, optional P3 |
+| [kamui.github.io#13](https://github.com/kamui/kamui.github.io/pull/13) | No findings | No findings |
+| [django#17914](https://github.com/django/django/pull/17914) | Six findings, including three of four serious or critical registered defects | Same six findings and same three of four |
+
+Both missed the registered QuestDB timezone override regression. The new reviewer also missed the old reviewer's material packaging finding. These were single reviews of each diff, with no live PostgreSQL run.

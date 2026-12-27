@@ -21,7 +21,7 @@ Complete the review yourself. Start no subagent except the two readers under [Se
 
 When prior state applies, follow its procedure before building the context store.
 
-For a first explicit local range review, skip preliminary `git diff`. Run this once in the reviewed repository with the absolute script path. It prints the private directory.
+For a first explicit local range, skip preliminary `git diff`. Run once in the reviewed repository with the absolute script path.
 
 ```sh
 d=$(mktemp -d) && echo "$d" && python3 <skill-dir>/scripts/review_context.py --base <base> --head <head> --store "$d/review-context.json"
@@ -96,7 +96,7 @@ For a delta review, add `--section delta-diff` to each of these commands.
 
 ## Admission
 
-- **Findings.** Prove who hits each defect and how. Trace other supported callers. Harm to one counts even if the default stops. Judge impact by what fails. Lost required output is at least material. Set private `likelihood` by the likeliest proven path. If unsure, impact decides.
+- **Findings.** Trace each failure through supported callers, even if the default stops. Rate what fails when it happens: `P0` critical, `P1` serious or urgent, `P2` material, `P3` minor. Losing required output is at least `P2`. A display flaw that preserves meaning and function can be `P3`. Then set private `likelihood` by the likeliest proven path. If unsure, impact decides.
   - `normal` covers common mistakes, retries, timeouts and empty input. `rare` is uncommon but realistic. Races, crashes, eviction, expiry and failed calls are `rare`, even together. Report both even at `P3`.
   - `contrived` needs hand-edited state or a deliberately odd name or value. Attacker input is never contrived. Report only real `P0`/`P1` harm with `kind` of `security` or private `harm` of `data-loss` or `corruption`.
   - No exceptions for requirements or lost tests.
@@ -104,7 +104,7 @@ For a delta review, add `--section delta-diff` to each of these commands.
 - **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches that code or sets a rule it must follow, note that it predates the change and use `consider` unless an explicit requirement covers it above `P3`.
 - **Proof.** A complete trace through opened code is enough. Never run scripts at the merge base. A probe tests the smallest real interaction at the head and includes a working case. Correct each probe at most once. Mocking the disputed behavior proves nothing.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. Record a broken one as a candidate and an unresolved one as a question or `outstanding` work.
-- **Priority and action.** `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. `P3` is always `consider` and never blocks. At `P2` or above, show at least material harm in `impact`. Never change labels to pass checks.
+- **Action.** Choose separately. `P2` can be `consider`. `P3` always is. At `P2` or above, show the material harm in `impact`. Never change labels to pass checks.
   - Never lower priority or action for rarity alone.
   - Use `must-fix` for every `P0`. Above `P3`, use it for unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption.
   - A change that silently ignores a supported setting or override is at least `P2` and `must-fix`.

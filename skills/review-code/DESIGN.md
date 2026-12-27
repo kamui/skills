@@ -86,7 +86,7 @@ Each candidate holds one failure, so the reviewer rates it by its own proven res
 
 ### What blocks approval
 
-Priority measures urgency. Action determines whether a finding blocks approval. `P3` is always `consider` and never blocks. For `P2` or higher, `impact` must show at least material harm. The reviewer never changes labels to pass checks. What fails when the trigger occurs determines impact. Lost required output is at least material. Rarity alone never lowers priority or action in a first review. In a follow-up, a new `P2` finding with a rare trigger is optional, so each fix does not open another blocking round. Security, data loss, corruption, requirement breaches and lost regression protection still block.
+In a first review, the reviewer assigns priority from the proven consequence before assessing likelihood or deciding whether the finding blocks approval. Losing required output is at least `P2`. A display flaw that preserves meaning and function can be `P3`. For `P2` or higher, `impact` must show at least material harm. A `P2` can be optional. Every `P3` is optional. The reviewer never changes labels to pass checks. Rarity alone never lowers priority or action in a first review. In a follow-up, a new `P2` finding with a rare trigger is optional, so each fix does not open another blocking round. Security, data loss, corruption, requirement breaches and lost regression protection still block.
 
 Every `P0` requires a fix. Above `P3`, so do unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption. A change that silently ignores a supported setting or override is at least material and requires `must-fix` at `P2` or higher.
 
