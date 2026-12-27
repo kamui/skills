@@ -2,7 +2,7 @@
 """Mint a GitHub App installation token and report the app's identity.
 
 Usage: python3 scripts/review_token.py token --client-id ID OWNER/REPO
-       python3 scripts/review_token.py whoami (--client-id ID | --tracker) OWNER/REPO
+       python3 scripts/review_token.py whoami (--client-id ID | --tracker FILE) OWNER/REPO
 
 Inputs: the app's client id, the repository the token is scoped to (always
 named; never inferred from a remote), and the app's private key, resolved as
@@ -81,18 +81,35 @@ def client_id(value: str) -> str:
     return value
 
 
-def tracker_client_id() -> str:
+def tracker_client_id(path: Path) -> str:
+    limit = 1024 * 1024
     try:
-        lines = Path("docs/agents/issue-tracker.md").read_text(encoding="utf-8").splitlines()
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+        with os.fdopen(fd, "rb") as tracker:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise Unavailable("reviewing identity tracker must be a regular file")
+            data = tracker.read(limit + 1)
+            if len(data) > limit:
+                raise Unavailable("reviewing identity tracker exceeds 1 MiB")
+            lines = data.decode("utf-8").splitlines()
     except (OSError, UnicodeError) as error:
         raise Unavailable(f"could not read reviewing identity: {error}") from error
     section = False
+    fence = ""
     fields = {}
     for line in lines:
+        marker = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            continue
         if re.match(r"^#{1,2}\s", line):
             section = line.strip() == "## Reviewing identity"
         if section:
-            field = re.fullmatch(r"- \*\*(Reviewing app|Client id)\*\*:[ \t]*(.*)", line.strip())
+            field = re.fullmatch(r" {0,3}- \*\*(Reviewing app|Client id)\*\*:[ \t]*(.*)", line.rstrip())
             if field:
                 name, value = field.groups()
                 if name in fields:
@@ -314,7 +331,13 @@ def cmd_whoami(args: argparse.Namespace) -> int:
     print(f"graphql login: {login}")
     print(f"installation: {install.get('id', '')} on {owner}/{name}")
     print("permissions: " + (", ".join(f"{k}: {v}" for k, v in sorted(permissions.items())) or "none"))
-    print(f"review-token command: python3 {script} token --client-id {shlex.quote(args.client_id)} {owner}/{name}")
+    command = f"python3 {script} token --client-id {shlex.quote(args.client_id)} {owner}/{name}"
+    for setting in ("REVIEW_BOT_CACHE_DIR", "REVIEW_BOT_KEY"):
+        value = os.environ.get(setting)
+        if value and not Path(value).is_absolute():
+            command = f"cd {shlex.quote(str(Path.cwd()))} && {command}"
+            break
+    print(f"review-token command: {command}")
     return 0
 
 
@@ -335,13 +358,13 @@ def main(argv: list[str] | None = None) -> int:
     whoami = subparsers.add_parser("whoami", parents=[common], help="report the app, its logins, and the installation")
     identity = whoami.add_mutually_exclusive_group(required=True)
     identity.add_argument("--client-id", type=client_id)
-    identity.add_argument("--tracker", action="store_true", help="read the checkout's reviewing identity block")
+    identity.add_argument("--tracker", type=Path, metavar="FILE", help="read the checkout's reviewing identity block")
     whoami.set_defaults(run=cmd_whoami)
     args = parser.parse_args(argv)
     args.api = args.api.rstrip("/")
     try:
         if args.client_id is None:
-            args.client_id = tracker_client_id()
+            args.client_id = tracker_client_id(args.tracker)
         return args.run(args)
     except Refused as error:
         print(f"review_token: {error}", file=sys.stderr)

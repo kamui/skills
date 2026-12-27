@@ -159,7 +159,8 @@ class ReviewToken(unittest.TestCase):
         if key:
             command += ["--key", str(self.key)]
         command += list(args[1:])
-        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", env=environment, cwd=self.case)
+        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", env=environment,
+                              cwd=self.case, timeout=30)
 
     def mints(self) -> int:
         with self.forge.lock:
@@ -370,12 +371,13 @@ class ReviewToken(unittest.TestCase):
         marker = self.case / "legacy-command-ran"
         legacy = f"- **Review-token command**: touch {shlex.quote(str(marker))}\n"
         fields = f"- **Reviewing app**: Reviewer App\n- **Client id**: {CLIENT_ID}\n"
-        tracker.write_text(f"## Reviewing identity\n{legacy}{fields}\n## Other\n- **Client id**: other\n",
+        example = f"~~~~markdown\n## Reviewing identity\n{fields}```\n~~~~\n"
+        tracker.write_text(f"{example}## Reviewing identity\n{legacy}{fields}\n## Other\n- **Client id**: other\n",
                            encoding="utf-8")
         subprocess.run(["git", "init", "-q"], cwd=self.case, check=True)
         subprocess.run(["git", "remote", "add", "origin", "https://github.com/fork/widgets.git"],
                        cwd=self.case, check=True)
-        result = self.run_script("whoami", "--tracker", "--", INSTALLED, client_id=None)
+        result = self.run_script("whoami", "--tracker", str(tracker), "--", INSTALLED, client_id=None)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("graphql login: reviewer\n", result.stdout)
         self.assertIn(f"installation: 42 on {INSTALLED}\n", result.stdout)
@@ -386,7 +388,7 @@ class ReviewToken(unittest.TestCase):
         for declaration in (legacy, fields + "- **Client id**: duplicate\n", fields.replace(CLIENT_ID, "bad id")):
             with self.subTest(declaration=declaration):
                 tracker.write_text(f"## Reviewing identity\n{declaration}", encoding="utf-8")
-                result = self.run_script("whoami", "--tracker", INSTALLED, client_id=None)
+                result = self.run_script("whoami", "--tracker", str(tracker), INSTALLED, client_id=None)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
                 self.assertIn("review", result.stderr)
@@ -401,6 +403,19 @@ class ReviewToken(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertEqual(result.stdout, "")
                     self.assertNotIn("key not found", result.stderr)
+        self.assertEqual(self.forge.requests, [])
+
+    def test_tracker_rejects_nonregular_and_oversized_files(self):
+        fifo = self.case / "tracker.pipe"
+        os.mkfifo(fifo)
+        large = self.case / "oversized.md"
+        large.write_bytes(b"x" * (1024 * 1024 + 1))
+        for path, reason in ((fifo, "regular file"), (large, "exceeds 1 MiB")):
+            with self.subTest(path=path):
+                result = self.run_script("whoami", "--tracker", str(path), INSTALLED, client_id=None)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(result.stdout, "")
         self.assertEqual(self.forge.requests, [])
 
     def test_whoami_with_a_refused_probe_exits_1(self):

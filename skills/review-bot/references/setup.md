@@ -58,7 +58,7 @@ Paste into `docs/agents/issue-tracker.md`:
 - **Client id**: <Client ID>
 ```
 
-When migrating from **Review-token command**, remove the field and declare the app and client id above. Install its key on each publishing machine, then run the installed helper's `whoami --tracker` from the checkout against the base repository. A checkout with only the old field uses the authenticated user and records why gating was withheld.
+When migrating from **Review-token command**, remove the field and declare the app and client id above. Install its key on each publishing machine, then run `whoami --tracker <absolute tracker path> <base owner>/<repo>` from the installed skill directory. A checkout with only the old field uses the authenticated user and records why gating was withheld.
 
 ## GitHub Enterprise
 
