@@ -37,11 +37,13 @@ NASTY = "Line \"one\"\n\tback\\slash $(touch pwned) `touch pwned2` $HOME 'q' —
 FAKE_GH = r"""#!/usr/bin/env python3
 import json, os, re, subprocess, sys
 args = sys.argv[1:]
+host = os.environ.get("GH_HOST")
+token = os.environ.get("GH_ENTERPRISE_TOKEN" if host == "forge.example" else "GH_TOKEN")
 path = os.environ["GH_STATE"]
 with open(path, encoding="utf-8") as f:
     state = json.load(f)
 if "--silent" in args:  # the block's token check
-    state["checks"].append(os.environ.get("GH_TOKEN"))
+    state["checks"].append(token)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(state, f)
     sys.exit(int(os.environ.get("GH_SILENT_RC", "0")))
@@ -59,7 +61,7 @@ mode = plan.pop(0) if plan else "ok"
 repository = (subprocess.run(["git", "remote", "get-url", "origin"], cwd=os.getcwd(), capture_output=True,
                              text=True).stdout.strip() if os.environ.get("GH_RECORD_CONTEXT") else None)
 state["log"].append({"kind": kind, "target": target, "args": args, "input": request, "mode": mode,
-                     "token": os.environ.get("GH_TOKEN"), "cwd": os.getcwd(), "repository": repository})
+                     "token": token, "host": host, "cwd": os.getcwd(), "repository": repository, "base_repo": os.environ.get("GH_REPO")})
 out, err, rc = "", "", 0
 if kind == "reply":
     if mode in ("ok", "landed", "short"):
@@ -157,14 +159,16 @@ class Loop(unittest.TestCase):
         return private
 
     def run_loop(self, private, shell="sh", source=PUBLICATION, tok="", silent_rc=0,
-                 launcher=False, launcher_path=LAUNCHER, cwd=None, record_context=False):
+                 launcher=False, launcher_path=LAUNCHER, cwd=None, record_context=False, base_repo="acme/payments",
+                 forge_host="github.com"):
         text = loop_block(source).replace("<private-dir>", shlex.quote(str(private))).replace("<pr>", "7")
+        text = text.replace("<base-repo>", shlex.quote(base_repo)).replace("<forge-host>", shlex.quote(forge_host))
         if tok:  # the block assigns `tok=` empty; a reviewing app fills it in
             marker = "tok=  #"
             self.assertIn(marker, text)
             text = text.replace(marker, "tok=%s  #" % shlex.quote(tok), 1)
         env = dict(os.environ, PATH=f"{self.binary}{os.pathsep}{os.environ['PATH']}",
-                   GH_STATE=str(private / "state.json"), GH_SILENT_RC=str(silent_rc),
+                   GH_ENTERPRISE_TOKEN="human-token", GH_STATE=str(private / "state.json"), GH_SILENT_RC=str(silent_rc),
                    GH_RECORD_CONTEXT="1" if record_context else "")
         env.pop("GH_TOKEN", None)  # only the block's own acquisition may supply one
         env.pop("GH_REPO", None)  # the documented addressing invocation clears another-repository overrides

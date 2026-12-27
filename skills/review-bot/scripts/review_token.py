@@ -2,7 +2,7 @@
 """Mint a GitHub App installation token and report the app's identity.
 
 Usage: python3 scripts/review_token.py token --client-id ID OWNER/REPO
-       python3 scripts/review_token.py whoami --client-id ID OWNER/REPO
+       python3 scripts/review_token.py whoami (--client-id ID | --tracker FILE) OWNER/REPO
 
 Inputs: the app's client id, the repository the token is scoped to (always
 named; never inferred from a remote), and the app's private key, resolved as
@@ -12,7 +12,8 @@ named; never inferred from a remote), and the app's private key, resolved as
 Enterprise). REVIEW_BOT_CACHE_DIR replaces ~/.cache/review-bot, where minted
 tokens live under <client id>/<owner>/<repo>.json (directories 700, files
 600) and are reused while more than five minutes remain; REVIEW_BOT_NO_CACHE=1
-always mints. No config file is read.
+always mints. --tracker reads the Reviewing identity block in the checkout's
+docs/agents/issue-tracker.md.
 
 `token` prints the installation token, and nothing else, on stdout. `whoami`
 prints the app's name and slug, its REST login (<slug>[bot]), its GraphQL
@@ -26,16 +27,20 @@ Exit 1: the forge answered and refused: the app is not installed on the
 Exit 2: no answer or no local input: key missing or unreadable, openssl absent
         or refusing the key, network or TLS failure, naming the failing
         command on stderr.
-Every failure reason goes to stderr; a token never reaches the argv of any
-command this script runs.
+With `whoami --handoff AUTHENTICATED_LOGIN`, stdout carries the JSON identity
+packet. Provider failures also exit 0 with the authenticated login, an empty
+token command and the failure reason in publication.fallback_reason.
+Other modes print failures on stderr. Tokens stay out of subprocess arguments.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import datetime as dt
+import http.client
 import json
 import os
+import re
 import shlex
 import ssl
 import stat
@@ -67,9 +72,60 @@ def b64url(data: bytes) -> str:
 
 def split_repo(value: str) -> tuple[str, str]:
     owner, sep, name = value.partition("/")
-    if not sep or not owner or not name or "/" in name or ".." in (owner, name):
+    if (not sep or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", owner)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", "..")):
         raise argparse.ArgumentTypeError("repository must be OWNER/REPO")
     return owner, name
+
+
+def client_id(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value):
+        raise argparse.ArgumentTypeError("invalid reviewing app client id")
+    return value
+
+
+def tracker_client_id(path: Path) -> str:
+    limit = 1024 * 1024
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+        with os.fdopen(fd, "rb") as tracker:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise Unavailable("reviewing identity tracker must be a regular file")
+            data = tracker.read(limit + 1)
+            if len(data) > limit:
+                raise Unavailable("reviewing identity tracker exceeds 1 MiB")
+            lines = data.decode("utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise Unavailable(f"could not read reviewing identity: {error}") from error
+    section = False
+    fence = ""
+    fields = {}
+    for line in lines:
+        marker = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            continue
+        heading = re.fullmatch(r" {0,3}(#{1,2})(?:[ \t]+(.*)|$)", line)
+        if heading:
+            title = (heading[2] or "").strip()
+            section = heading[1] == "##" and re.fullmatch(r"Reviewing identity(?:[ \t]+#+)?", title) is not None
+        if section:
+            field = re.fullmatch(r" {0,3}- \*\*(Reviewing app|Client id)\*\*:[ \t]*(.*)", line.rstrip())
+            if field:
+                name, value = field.groups()
+                if name in fields:
+                    raise Unavailable(f"duplicate {name} in reviewing identity")
+                fields[name] = value
+    if not fields.get("Reviewing app") or not fields.get("Client id"):
+        raise Unavailable("missing reviewing app or client id in tracker doc")
+    try:
+        return client_id(fields["Client id"])
+    except argparse.ArgumentTypeError as error:
+        raise Unavailable(str(error)) from error
 
 
 def graphql_url(api: str) -> str:
@@ -140,21 +196,21 @@ def request(url: str, bearer: str, body: dict | None = None) -> dict:
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
     try:
         with urllib.request.urlopen(req, timeout=30) as response:
-            payload = response.read().decode("utf-8")
+            payload = response.read()
     except urllib.error.HTTPError as error:
         try:
             message = json.loads(error.read().decode("utf-8", "replace")).get("message", "")
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, OSError, http.client.HTTPException):
             message = ""
         raise Refused(f"forge refused {req.get_method()} {url}: HTTP {error.code}: {message or error.reason}") from error
     except urllib.error.URLError as error:
         if isinstance(error.reason, ssl.SSLCertVerificationError):
             raise Unavailable(f"{req.get_method()} {url}: {TLS_HINT}") from error
         raise Unavailable(f"{req.get_method()} {url}: network failure: {error.reason}") from error
-    except (OSError, ssl.SSLError) as error:
+    except (OSError, http.client.HTTPException) as error:
         raise Unavailable(f"{req.get_method()} {url}: network failure: {error}") from error
     try:
-        document = json.loads(payload)
+        document = json.loads(payload.decode("utf-8"))
     except ValueError as error:
         raise Unavailable(f"{req.get_method()} {url}: response is not JSON") from error
     if not isinstance(document, dict):
@@ -274,42 +330,69 @@ def cmd_whoami(args: argparse.Namespace) -> int:
         login = probe(args.api, token, "minted")
     slug = app.get("slug", "")
     permissions = install.get("permissions") or {}
-    script = shlex.quote(str(Path(__file__).resolve()))
+    token_args = ["python3", str(Path(__file__).resolve()), "token", "--client-id", args.client_id]
+    if args.key:
+        token_args.extend(["--key", str(key.absolute())])
+    if args.api_override:
+        token_args.extend(["--api", args.api])
+    command = shlex.join([*token_args, f"{owner}/{name}"])
+    for setting in ("REVIEW_BOT_CACHE_DIR", "REVIEW_BOT_KEY"):
+        value = os.environ.get(setting)
+        if value and not Path(value).is_absolute():
+            command = f"cd {shlex.quote(str(Path.cwd()))} && {command}"
+            break
+    if args.handoff:
+        print_handoff(args.repo, slug, command, None)
+        return 0
     print(f"app: {app.get('name', '')} ({slug})")
     print(f"rest login: {slug}[bot]")
     print(f"graphql login: {login}")
     print(f"installation: {install.get('id', '')} on {owner}/{name}")
     print("permissions: " + (", ".join(f"{k}: {v}" for k, v in sorted(permissions.items())) or "none"))
-    print(f"review-token command: python3 {script} token --client-id {shlex.quote(args.client_id)} {owner}/{name}")
+    print(f"review-token command: {command}")
     return 0
+
+
+def print_handoff(repo: tuple[str, str], reviewer: str, command: str, reason: str | None) -> None:
+    print(json.dumps({
+        "review_child": {"reviewer": reviewer},
+        "publication": {"base_repo": "/".join(repo), "source": "authenticated-user" if reason else "installed-review-bot",
+                        "token_command": command, "fallback_reason": reason},
+    }))
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Mint a GitHub App installation token or report the app's identity.")
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--client-id", required=True, help="the app's client id, the JWT issuer")
     common.add_argument("--key", help="private key path; else REVIEW_BOT_KEY, then ~/.config/review-bot")
     common.add_argument(
         "--api",
-        default=os.environ.get("REVIEW_BOT_API") or DEFAULT_API,
+        dest="api_override",
         help="forge REST base; GitHub Enterprise uses https://<host>/api/v3",
     )
     common.add_argument("repo", type=split_repo, metavar="OWNER/REPO", help="the repository the token is scoped to")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("token", parents=[common], help="print an installation token on stdout").set_defaults(run=cmd_token)
-    subparsers.add_parser("whoami", parents=[common], help="report the app, its logins, and the installation").set_defaults(
-        run=cmd_whoami
-    )
+    token = subparsers.add_parser("token", parents=[common], help="print an installation token on stdout")
+    token.add_argument("--client-id", type=client_id, required=True)
+    token.set_defaults(run=cmd_token)
+    whoami = subparsers.add_parser("whoami", parents=[common], help="report the app, its logins, and the installation")
+    whoami.add_argument("--handoff", metavar="AUTHENTICATED_LOGIN", help="emit the workflow identity packet, including fallback")
+    identity = whoami.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--client-id", type=client_id)
+    identity.add_argument("--tracker", type=Path, metavar="FILE", help="read the checkout's reviewing identity block")
+    whoami.set_defaults(run=cmd_whoami)
     args = parser.parse_args(argv)
-    args.api = args.api.rstrip("/")
+    args.api = (args.api_override or os.environ.get("REVIEW_BOT_API") or DEFAULT_API).rstrip("/")
     try:
+        if args.client_id is None:
+            args.client_id = tracker_client_id(args.tracker)
         return args.run(args)
-    except Refused as error:
+    except (Refused, Unavailable) as error:
+        if args.command == "whoami" and args.handoff:
+            print_handoff(args.repo, args.handoff, "", str(error))
+            return 0
         print(f"review_token: {error}", file=sys.stderr)
-        return 1
-    except Unavailable as error:
-        print(f"review_token: {error}", file=sys.stderr)
-        return 2
+        return 1 if isinstance(error, Refused) else 2
 
 
 if __name__ == "__main__":

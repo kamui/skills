@@ -78,6 +78,17 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length).decode("utf-8") if length else ""
         with self.server.lock:
             self.server.requests.append((method, self.path, body))
+            if path == "/truncated/app":
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"{")
+                return
+            if path == "/invalid-utf8/app":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"slug":"\xff"}')
+                return
             if method == "GET" and path == "/app":
                 self.server.jwts.append(self.bearer())
                 return self.reply(200, {"name": "Reviewer App", "slug": "reviewer"})
@@ -145,18 +156,22 @@ class ReviewToken(unittest.TestCase):
             self.forge.tokens.clear()
             self.forge.refuse_probe = False
 
-    def run_script(self, *args: str, env: dict | None = None, api: str | None = None, key: bool = True):
+    def run_script(self, *args: str, env: dict | None = None, api: str | None = None, key: bool = True,
+                   client_id: str | None = CLIENT_ID):
         environment = {
             "PATH": os.environ["PATH"],
             "HOME": str(self.case / "home"),
             "REVIEW_BOT_CACHE_DIR": str(self.cache),
         }
         environment.update(env or {})
-        command = [sys.executable, str(SCRIPT), args[0], "--client-id", CLIENT_ID, "--api", api or self.forge.url]
+        command = [sys.executable, str(SCRIPT), args[0], "--api", api or self.forge.url]
+        if client_id is not None:
+            command += ["--client-id", client_id]
         if key:
             command += ["--key", str(self.key)]
         command += list(args[1:])
-        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", env=environment)
+        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", env=environment,
+                              cwd=self.case, timeout=30)
 
     def mints(self) -> int:
         with self.forge.lock:
@@ -328,6 +343,17 @@ class ReviewToken(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("network failure", result.stderr)
 
+    def test_unreadable_responses_return_handoff_fallback(self):
+        for path, reason in (("/truncated", "network failure"), ("/invalid-utf8", "response is not JSON")):
+            with self.subTest(path=path):
+                result = self.run_script("whoami", "--handoff", "author", INSTALLED, api=self.forge.url + path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                packet = json.loads(result.stdout)
+                self.assertEqual(packet["review_child"], {"reviewer": "author"})
+                self.assertEqual(packet["publication"]["source"], "authenticated-user")
+                self.assertEqual(packet["publication"]["token_command"], "")
+                self.assertIn(reason, packet["publication"]["fallback_reason"])
+
     def test_whoami_prints_both_logins_and_the_installation(self):
         shared = self.case / "shared.pem"
         shared.write_bytes(self.key.read_bytes())
@@ -340,10 +366,9 @@ class ReviewToken(unittest.TestCase):
         self.assertEqual(lines[2], "graphql login: reviewer")
         self.assertEqual(lines[3], "installation: 42 on acme/widgets")
         self.assertEqual(lines[4], "permissions: issues: write, pull_requests: write")
-        self.assertEqual(
-            lines[5],
-            "review-token command: python3 %s token --client-id %s acme/widgets" % (shlex.quote(str(SCRIPT)), CLIENT_ID),
-        )
+        self.assertEqual(shlex.split(lines[5].split(": ", 1)[1]),
+                         ["python3", str(SCRIPT), "token", "--client-id", CLIENT_ID, "--key", str(shared),
+                          "--api", self.forge.url, INSTALLED])
         with self.forge.lock:
             paths = [path for _, path, _ in self.forge.requests]
         self.assertIn("/graphql", paths)
@@ -352,14 +377,78 @@ class ReviewToken(unittest.TestCase):
         self.assertEqual(result.stderr.count("readable by other users"), 1, "whoami signed more than one JWT")
 
     def test_whoami_derives_the_enterprise_graphql_url(self):
-        result = self.run_script("whoami", INSTALLED, api=self.forge.url + "/api/v3")
+        local_key = self.case / "explicit key.pem"
+        local_key.write_bytes(self.key.read_bytes())
+        local_key.chmod(0o600)
+        result = self.run_script("whoami", INSTALLED, "--key", local_key.name, key=False, api=self.forge.url + "/api/v3")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("graphql login: reviewer\n", result.stdout)
+        command = result.stdout.split("review-token command: ")[1].strip()
+        refreshed = subprocess.run(["sh", "-c", command], cwd=self.root, capture_output=True, text=True,
+                                   encoding="utf-8", env={"PATH": os.environ["PATH"], "HOME": str(self.case),
+                                   "REVIEW_BOT_CACHE_DIR": str(self.cache), "REVIEW_BOT_NO_CACHE": "1"})
+        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+        self.assertEqual(refreshed.stdout, "ghs_test2\n")
         with self.forge.lock:
             paths = [path for _, path, _ in self.forge.requests]
         self.assertIn("/api/graphql", paths)
+        self.assertEqual(paths.count("/api/v3/app/installations/42/access_tokens"), 2)
         self.assertIn("/api/v3/app", paths)
         self.assertNotIn("/graphql", paths)
+
+    def test_tracker_resolves_only_the_declared_client_for_the_base_repository(self):
+        tracker = self.case / "docs/agents/issue-tracker.md"
+        tracker.parent.mkdir(parents=True)
+        marker = self.case / "legacy-command-ran"
+        legacy = f"- **Review-token command**: touch {shlex.quote(str(marker))}\n"
+        fields = f"- **Reviewing app**: Reviewer App\n- **Client id**: {CLIENT_ID}\n"
+        example = f"~~~~markdown\n## Reviewing identity\n{fields}```\n~~~~\n"
+        tracker.write_text(f"{example} ## Reviewing identity ##\n{legacy}{fields}\n   ## Other\n- **Client id**: other\n",
+                           encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=self.case, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/fork/widgets.git"],
+                       cwd=self.case, check=True)
+        result = self.run_script("whoami", "--tracker", str(tracker), "--", INSTALLED, client_id=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("graphql login: reviewer\n", result.stdout)
+        self.assertIn(f"installation: 42 on {INSTALLED}\n", result.stdout)
+        command = result.stdout.split("review-token command: ")[1].strip()
+        self.assertEqual(shlex.split(command), ["python3", str(SCRIPT), "token", "--client-id", CLIENT_ID,
+                                                "--key", str(self.key), "--api", self.forge.url, INSTALLED])
+        self.assertFalse(marker.exists())
+
+        for declaration in (legacy, fields + "- **Client id**: duplicate\n", fields.replace(CLIENT_ID, "bad id")):
+            with self.subTest(declaration=declaration):
+                tracker.write_text(f"## Reviewing identity\n{declaration}", encoding="utf-8")
+                result = self.run_script("whoami", "--tracker", str(tracker), INSTALLED, client_id=None)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("review", result.stderr)
+                self.assertFalse(marker.exists())
+
+    def test_invalid_identifiers_stop_before_key_lookup_or_forge_access(self):
+        for operation in ("whoami", "token"):
+            for identifier, repo in (("../other", INSTALLED), ("bad id", INSTALLED),
+                                     (CLIENT_ID, "acme/.."), (CLIENT_ID, "acme/widgets extra")):
+                with self.subTest(operation=operation, identifier=identifier, repo=repo):
+                    result = self.run_script(operation, repo, client_id=identifier, key=False)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertNotIn("key not found", result.stderr)
+        self.assertEqual(self.forge.requests, [])
+
+    def test_tracker_rejects_nonregular_and_oversized_files(self):
+        fifo = self.case / "tracker.pipe"
+        os.mkfifo(fifo)
+        large = self.case / "oversized.md"
+        large.write_bytes(b"x" * (1024 * 1024 + 1))
+        for path, reason in ((fifo, "regular file"), (large, "exceeds 1 MiB")):
+            with self.subTest(path=path):
+                result = self.run_script("whoami", "--tracker", str(path), INSTALLED, client_id=None)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(result.stdout, "")
+        self.assertEqual(self.forge.requests, [])
 
     def test_whoami_with_a_refused_probe_exits_1(self):
         with self.forge.lock:
