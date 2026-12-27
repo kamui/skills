@@ -82,9 +82,7 @@ def section(name: str, **values: str) -> str:
     for part in BRIEFS.read_text(encoding="utf-8").split("\n## ")[1:]:
         heading, _, body = part.partition("\n")
         if heading.partition(":")[0] == name:
-            text = body.strip()
-            for key, value in values.items():
-                text = text.replace("{" + key + "}", value)
+            text = re.sub(r"\{(\w+)\}", lambda match: values.get(match[1], match[0]), body.strip())
             return f"## {heading}\n\n{text}\n"
     raise ValueError(f"{BRIEFS} has no section `{name}`")
 
@@ -336,13 +334,21 @@ def large_change_brief(letter: str, record: str, revisions: str) -> str:
     return "\n".join([section("Reader"), section("Large change", range=revisions), brief(letter, record)])
 
 
-def second_search(store: Any, blocks: Iterable[Any], record: str) -> str:
-    items = lists_of(store)["A"]["items"]
+def candidate_row(item: dict[str, Any], mark: str = "") -> str:
+    doubt = f" | doubt: {item['doubt']}" if item["doubt"] else ""
+    return f"{item['id']} {mark}{place_text(item)} | {item['trigger']} | {item['result']} | {item['fix']}{doubt}"
+
+
+def second_search(items: list[dict[str, Any]], blocks: Iterable[Any], record: str, *, after: str, takeover: bool) -> str:
+    letter = "B" if after == "A" else "A"
     places = without_candidate(changed_runs(blocks), items)
     more = f" and {len(places) - MAX_HUNKS} more" if len(places) > MAX_HUNKS else ""
     hunks = (f"These changed lines have no candidate. Take them first: {', '.join(places[:MAX_HUNKS])}{more}." if places
              else "Every changed place has a candidate nearby.")
-    return "\n".join([section("Second search", recorded=span(items), hunks=hunks, record=record), section("Brief B")])
+    rows = "\n\n" + "\n".join(map(candidate_row, items)) if takeover and items else ""
+    intro = section("Second search", other=after, recorded=span(items), rows=rows, hunks=hunks)
+    recording = section("Record", record=record) if takeover else f"`{record}`\n"
+    return "\n".join([intro, section(f"Brief {letter}"), recording])
 
 
 def tighten(store: Any, record: str) -> str:
@@ -352,10 +358,9 @@ def tighten(store: Any, record: str) -> str:
         return "Both lists are empty. Finalize with `\"decisions\": {}`.\n"
     rows, long = [], []
     for item in items:
-        doubt = f" | doubt: {item['doubt']}" if item["doubt"] else ""
         words = [word for hits in flagged(item["trigger"], item["result"]).values() for word in hits]
         mark = f"[{', '.join(words)}] " if words else ""
-        rows.append(f"{item['id']} {mark}{place_text(item)} | {item['trigger']} | {item['result']} | {item['fix']}{doubt}")
+        rows.append(candidate_row(item, mark))
         if len(f"{item['trigger']} {item['result']}".split()) > MAX_WORDS:
             long.append(item["id"])
     unplaced = [item["id"] for item in items if not item["placed"]]

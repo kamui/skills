@@ -1937,7 +1937,12 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
     if brief:
         if reader:
             return reader_brief(store, path, section, brief, part), 0
-        return candidates.brief(brief, step_command(path, section, brief, False)), 0
+        command = step_command(path, section, brief, False)
+        other = "B" if brief == "A" else "A"
+        entry = candidates.lists_of(store).get(other)
+        if entry:
+            return candidates.second_search(entry["items"], split_blocks(section_text(context, section)), command, after=other, takeover=True), 0
+        return candidates.brief(brief, command), 0
     again, hint = step_command(path, section, "B", False), candidates.section_flag(section)
     if record:
         unread = sum(chunk["section"] == section and not chunk["consumed"] for chunk in store["chunks"])
@@ -1955,7 +1960,8 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
         if not before:
             return f"{note} Answer every candidate when you finalize.\n", 0
         if "B" in candidates.missing_lists(store):
-            return candidates.second_search(store, split_blocks(section_text(context, section)), again), 0
+            items = candidates.lists_of(store)["A"]["items"]
+            return candidates.second_search(items, split_blocks(section_text(context, section)), again, after="A", takeover=False), 0
     missing = candidates.missing_lists(store)
     if missing:
         raise OutOfOrder("\n".join(f"list {name} is not recorded; follow that brief yourself: run this script with "
