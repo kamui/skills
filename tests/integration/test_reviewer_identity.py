@@ -59,7 +59,7 @@ class ReviewerIdentity(unittest.TestCase):
         commands = re.findall(r"^   (python3 .*whoami --tracker .*)$", resolve, re.MULTILINE)
         self.assertEqual(len(commands), 1)
         settings = {"tracker": str(tracker), "base_repo": bot.INSTALLED, "REVIEW_BOT_API": helper.forge.url,
-                    "REVIEW_BOT_KEY": str(helper.key), "REVIEW_BOT_CACHE_DIR": "relative-cache"}
+                    "REVIEW_BOT_KEY": str(helper.key), "REVIEW_BOT_CACHE_DIR": "relative-cache", "REVIEW_BOT_NO_CACHE": "0"}
         with patch.dict(os.environ, settings):
             result = post.sh("sh", commands[0], cwd=installed)
             self.assertEqual(result.returncode, 0, result.stderr)
