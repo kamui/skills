@@ -1783,3 +1783,28 @@ The two parts were measured separately. The combination hasn't been.
 ## Candidate code spans (`v5b-59`)
 
 `v5b-57` used the conservative claim check’s one-line span matcher to split fields and format text. That could shift the remaining fields after an escaped backslash or collapse literal spaces in a multiline fix. `v5b-59` corrects those two cases. The claim check keeps its earlier boundaries.
+
+## Rating harm before likelihood (`v5b-60`)
+
+The first reviewer now assigns priority from the consequence before choosing likelihood and action. Losing required output is at least `P2`, even when the finding is optional. A display flaw that preserves meaning and function can stay `P3`. The blocking rules are unchanged. [Issue #498](https://github.com/kamui/skills/issues/498)
+
+Two saved Sonnet 5.6 high reviews per version and PR supplied 80 finding instances from [requests#6667](https://github.com/psf/requests/pull/6667) and [hono#5067](https://github.com/honojs/hono/pull/5067). The original version-blind grader rated 75 material or worse and five minor. For each model, two independent reviewers rated all 80 shuffled findings with the old or new admission text. Both received the same cases without original priorities, actions or grades.
+
+| Saved findings | Material or worse | Material or worse among original P3s | Material or worse rated P3 by Sonnet 5.6 high (v5b-59 → v5b-60) | Same measure on GPT-6.2 Astra high |
+| --- | ---: | ---: | ---: | ---: |
+| v5b-45 | 42 of 45 | 21 of 24 | 6 → 2 | 0 → 0 |
+| v5b-56 | 33 of 35 | 9 of 11 | 5 → 1 | 0 → 0 |
+
+On Sonnet, material-or-worse findings rated P3 fell from 11 to three. All eight corrected ratings became optional P2s. The three remaining P3s describe the same skipped `formData()` override in Hono. Both versions on both models kept all 46 serious findings and left all five minor findings optional. The replay measures classification of previously found defects, with one run per rubric and model. Repeated instances count separately.
+
+The two Astra reviewers independently searched three other pinned PR diffs using their respective rubrics. A separate grader saw the shuffled findings without version, priority or action and checked them against the source. Each reviewer reported seven findings, all confirmed. Neither gave material harm a P3 or blocked a minor finding.
+
+| Fresh PR | v5b-59 | v5b-60 |
+| --- | --- | --- |
+| [retriable#164](https://github.com/kamui/retriable/pull/164) | One material gem packaging regression, optional P2 | One minor documentation defect, optional P3 |
+| [kamui.github.io#13](https://github.com/kamui/kamui.github.io/pull/13) | No findings | No findings |
+| [django#17914](https://github.com/django/django/pull/17914) | Six findings, including three of four serious or critical registered defects | Same six findings and same three of four |
+
+Both missed the registered QuestDB timezone override regression. The new reviewer also missed the old reviewer's material packaging finding. These were single reviews of each diff, with no live PostgreSQL run.
+
+A final paired run used the complete review workflow on the original Hono diff. Each Astra reviewer searched independently from the same pinned code and issue. Another grader scored the 19 shuffled findings without seeing priority, action or version. The old review had eight material and one minor finding, the new review eight material and two minor. Both rated all eight material findings P2 and every minor finding optional P3. Neither run reproduced the historical under-rating.
