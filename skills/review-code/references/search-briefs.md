@@ -45,11 +45,11 @@ LIST
 
 ## Second search
 
-List A is recorded: {recorded}. The review is not over.
+Recorded in list {other}: {recorded}. The review is not over.{rows}
 
 {hunks}
 
-Your next message must open code. Follow the brief below and add only failures that list A lacks. Record them in the same form with `{record}`.
+Your next message must open code. Follow the brief below and add only failures that list {other} lacks. Record them with the command below.
 
 ## Tighten
 

@@ -121,7 +121,7 @@ class Candidates(unittest.TestCase):
         self.assertEqual(self.lists(), {})
         self.assertIn("list A is not recorded", self.step("--candidates", code=1))
         reply = self.record("A", line())
-        self.assertIn("List A is recorded: A1.", reply)
+        self.assertIn("Recorded in list A: A1.", reply)
         self.assertIn("Your next message must open code.", reply)
         self.assertIn(RELEASED, reply)
         self.assertNotIn("## Tighten", reply)
@@ -290,9 +290,18 @@ class Candidates(unittest.TestCase):
         for recorded, absent in (("A", "B"), ("B", "A")):
             with self.subTest(absent=absent):
                 self.build()
-                self.record(recorded, line(), reader=True)
+                reader_brief = self.step("--brief", absent, "--reader")
+                first = line("cart.py:b7", "A caller retries.", "The retry prints `{hunks}`.", "Reuse the key.")
+                self.record(recorded, first + " | Can it expire?", line("notes.md"), reader=True)
+                self.assertEqual(reader_brief, self.step("--brief", absent, "--reader"))
                 self.assertIn(f"--brief {absent}", self.step("--candidates", code=1))
-                self.assertIn(f"## Brief {absent}", self.step("--brief", absent))
+                shown = self.step("--brief", absent)
+                self.assertIn(f"## Brief {absent}", shown)
+                self.assertIn(f"{recorded}1 {first} | doubt: Can it expire?", shown)
+                self.assertIn(f"{recorded}2 {line('notes.md')}", shown)
+                self.assertIn(f"add only failures that list {recorded} lacks", shown)
+                self.assertIn("Take them first: cart.py:47, old.py:1-2.", shown)
+                self.assertIn(f"--record {absent} <<'LIST'", shown)
                 self.assertIn("## Tighten", self.record(absent, "none | every changed file"))
 
     def test_first_route_waits_for_the_diff(self):
