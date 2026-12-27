@@ -23,12 +23,13 @@ a deleted line, and every line of such a range is deleted. A delta counts delete
 comment can go, so it takes none, nor a line of a deleted file.
 
 `decisions` maps every recorded id to exactly one answer:
-    {"keep": "P2 consider bug", "seen": ["path:line"], "trace": "..."}   seen and trace required on
-                                                                        must-fix, security and compatibility
+    {"keep": "P2 consider bug rare", "seen": ["path:line"], "trace": "..."}   seen and trace required on
+                                                                             must-fix, security and compatibility
     {"question": "...?", "evidence": "...", "settled_by": "..."}
-    {"same_as": "A1"}   {"prior": "<prior item id>"}   {"drop": "reason"}
+    {"same_as": "A1"}   {"prior": "<prior item id>"}   {"left_out": "harm and rule"}   {"drop": "disproof"}
+`left_out` omits a true candidate and `drop` a disproved one. Both reasons stay in decisions.json.
 `keep` and `question` may replace `trigger`, `result`, `title`, `at` (path:start-end) or `id`; `keep` also
-`fix`, `fix_at` (another repair site) and `source`. Either needs `holds` when its final trigger, result or
+`fix`, `fix_at` (another repair site), `source` and the private `harm` and `requirement_source`. Either needs `holds` when its final trigger, result or
 `evidence` has a flagged word: one sentence naming the counterexample looked for and where, with a `path:line`. It
 covers every flagged word in the answer, stays in decisions.json and is ignored where nothing needs it. Fixes,
 titles and `settled_by` ask for something, so they are not checked.
@@ -62,10 +63,11 @@ FLAGS = {
 HARMLESS = re.compile(r"\b(?:if any|whether any|at all|after all|above all|first of all|not only)\b|\"[^\"\n]*\"|“[^”\n]*”", re.IGNORECASE)
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
+LIKELIHOODS = ("normal", "rare", "contrived")
 PROVEN_KINDS = ("security", "compatibility")
 SHARED = {"trigger", "result", "title", "at", "id"}
-ANSWERS = {"keep": SHARED | {"seen", "trace", "fix", "fix_at", "source"}, "question": SHARED | {"seen", "evidence", "settled_by"},
-           "same_as": set(), "prior": set(), "drop": set()}
+ANSWERS = {"keep": SHARED | {"seen", "trace", "fix", "fix_at", "source", "harm", "requirement_source"}, "question": SHARED | {"seen", "evidence", "settled_by"},
+           "same_as": set(), "prior": set(), "left_out": set(), "drop": set()}
 
 
 class BadLine(Exception):
@@ -493,13 +495,14 @@ def build(decisions: Any, store: Any, prior_items: Any, blocks: Iterable[Any], d
         verdict = value.split()
         priority = [word for word in verdict if word in PRIORITIES]
         action = [word for word in verdict if word in ACTIONS]
-        rest = [word for word in verdict if word not in PRIORITIES + ACTIONS]
-        if not (len(priority) == len(action) == len(rest) == 1):
-            problem(name, "`keep` is a priority, an action and a kind, such as `P1 must-fix bug`")
+        likelihood = [word for word in verdict if word in LIKELIHOODS]
+        rest = [word for word in verdict if word not in PRIORITIES + ACTIONS + LIKELIHOODS]
+        if not (len(priority) == len(action) == len(rest) == len(likelihood) == 1):
+            problem(name, "`keep` is a priority, an action, a kind and a likelihood, such as `P1 must-fix bug normal`")
             continue
-        entry.update(priority=priority[0], action=action[0], kind=rest[0], trigger=trigger, impact=result, change=fix, anchor=anchor)
-        if "source" in answer:
-            entry["source"] = text_of(answer, "source")
+        entry.update(priority=priority[0], action=action[0], kind=rest[0], likelihood=likelihood[0], trigger=trigger, impact=result,
+                     change=fix, anchor=anchor)
+        entry.update({key: text_of(answer, key) for key in ("source", "harm", "requirement_source") if key in answer})
         if "fix_at" in answer:
             site = PLACE.fullmatch(text_of(answer, "fix_at"))
             if site is None or site["old"]:

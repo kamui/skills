@@ -21,7 +21,7 @@ Take the change four times, with one question each time.
 
 Use the diff only to learn which names, settings and documented promises it touches. For each person below, find how the repository, its documentation or the previous version lets them use those. Then walk one concrete use through the new code to its end, including what it leaves behind. Finish in about six messages.
 
-- **Extends it** through a subclass, plugin, wrapper, callback or generic function. They may have replaced any method the old code called and any value it passed along. Does their version still run at the same point, and does what they return or change still take effect?
+- **Extends it** through a subclass, plugin, wrapper, callback or generic function. They may have replaced any method the old code called and any value it passed along. Does their version still run at the same point, and does what they return or change still take effect? Check whether the project's extension rules cover a method without naming it before you call it unsupported.
 - **Configures it** with each accepted value, two options together, or another supported driver, platform or dependency version. When a setup is not allowed, does every way in say so correctly?
 - **Shares it** from another thread, process, request, instance or test run. What do they find that someone else created, changed or closed?
 - **Follows its documentation** to the letter. What must they know to avoid a failure that it does not say?
@@ -53,7 +53,7 @@ Your next message must open code. Follow the brief below and add only failures t
 
 ## Tighten
 
-For each candidate, open the failing line and a real caller that reaches it with the recorded input unless the printed diff or a prior read shows both. External users of public APIs count. Put these reads in one message. Keep the finding. Cut details the code you read doesn't show, including causes.
+For each candidate, open the failing line and a real caller that reaches it with the recorded input unless the printed diff or a prior read shows both. External users of public APIs count. Put these reads in one message. Keep the finding unless Admission in `SKILL.md` lets you leave it out. Cut details the code you read doesn't show, including causes.
 
 These rules cover all text the author reads, including replacements and question evidence. A replacement may only remove, narrow or add a fact needed for accuracy. First open the code showing any new fact. Prefer replacing a flagged word with the case you traced. To keep it, first seek a counterexample. Check real callers too. Say in `holds` what you looked for and where. Without `holds`, even unchanged flagged words fail validation. Most flagged findings are true.
 

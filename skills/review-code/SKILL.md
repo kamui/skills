@@ -6,7 +6,7 @@ compatibility: Requires git and Python 3.9+ on macOS or Linux
 
 # Review code
 
-Determine whether the change fulfills its intent and is safe to merge. Find every supported defect and prioritize serious failures. Verify each factual claim. Report questions that could change the verdict and any gaps in coverage.
+Check whether the change meets its intent and is safe to merge.
 
 User instructions and applicable base-branch rules override defaults.
 
@@ -21,7 +21,7 @@ Complete the review yourself. Start no subagent except the two readers under [Se
 
 When prior state applies, follow its procedure before building the context store.
 
-For the first review of an explicit local range, skip any preliminary `git diff`. Run this command once in the reviewed repository using the absolute script path. It creates a private directory outside the checkout and prints its path.
+For a first explicit local range review, skip preliminary `git diff`. Run this once in the reviewed repository with the absolute script path. It prints the private directory.
 
 ```sh
 d=$(mktemp -d) && echo "$d" && python3 <skill-dir>/scripts/review_context.py --base <base> --head <head> --store "$d/review-context.json"
@@ -29,7 +29,7 @@ d=$(mktemp -d) && echo "$d" && python3 <skill-dir>/scripts/review_context.py --b
 
 Claude Opus and Claude Fable append `--brief A`. If the command fails after target resolution, return `script-failure`.
 
-Read supplied issues and specifications first. Use the pull request description or commit messages to establish remaining requirements.
+Read supplied issues and specifications first. Explicit requirements come only from issues, independent specifications, user instructions or existing base-branch rules. Pull request bodies, commit messages, replies and added or changed documentation, including `DESIGN.md`, are intent and context only.
 
 ### Additional instructions
 
@@ -52,8 +52,7 @@ Use this file alone unless one of the following applies. Skip `--example` and do
 - **Reading.** Reuse the stored diff and code already in
   context. Put every read you can foresee in one message:
   enclosing code, callers, sibling implementations, affected
-  documentation and dependency source. Open whole files when
-  needed to understand the behavior.
+  documentation and dependency source.
 
 - **Isolation.** Leave the reviewed source, ignored caches and
   forge unchanged. Keep probes and scratch files in the private
@@ -61,12 +60,11 @@ Use this file alone unless one of the following applies. Skip `--example` and do
   between the two.
 
 - **Commands.** Run Git, review scripts and tests directly in
-  the shell without interpreter wrappers or `eval`. Include
+  the shell without interpreter wrappers or `eval`. Put
   required environment and offline flags literally in each
-  command. Never hide flags in scripts or variables. Wait for
-  each command to finish. Never background commands. Set the
-  outer timeout to two minutes or the caller's shorter limit.
-  Split longer work into independently bounded steps.
+  command. Wait for each to finish and never background it.
+  Set the outer timeout to two minutes or the caller's shorter
+  limit.
 
 - **Environment.** Use only inherited tools, supplied invocations
   and allowed roots.
@@ -98,30 +96,32 @@ For a delta review, add `--section delta-diff` to each of these commands.
 
 ## Admission
 
-- **Findings.** Keep every distinct failure the code shows, however rare or minor. A complete trace through opened code is enough. Never run scripts at the merge base. A probe tests the smallest real interaction at the head and includes a working case. Correct each probe at most once. Mocking the disputed behavior proves nothing.
-- **Scope.** Include defects the change introduces, worsens or exposes. Keep an older defect only if the change touches the affected code or sets a rule that code must follow. State that it predates the change. Use `consider` unless an explicit requirement covers it.
+- **Findings.** Prove who hits each defect and how. Trace other supported callers. Harm to one counts even if the default stops. Judge impact by what fails. Lost required output is at least material. Set private `likelihood` by the likeliest proven path. If unsure, impact decides.
+  - `normal` covers common mistakes, retries, timeouts and empty input. `rare` is uncommon but realistic. Races, crashes, eviction, expiry and failed calls are `rare`, even together. Report both even at `P3`.
+  - `contrived` needs hand-edited state or a deliberately odd name or value. Attacker input is never contrived. Report only real `P0`/`P1` harm with `kind` of `security` or private `harm` of `data-loss` or `corruption`.
+  - No exceptions for requirements or lost tests.
+  - A `requirement` finding needs a nonempty `source` citation, private `requirement_source` of `issue`, `spec`, `user` or `base`, and a breach in normal use or the exact case it names.
+- **Scope.** Include defects the change introduces, worsens or exposes. Report an older defect only if the change touches that code or sets a rule it must follow, note that it predates the change and use `consider` unless an explicit requirement covers it above `P3`.
+- **Proof.** A complete trace through opened code is enough. Never run scripts at the merge base. A probe tests the smallest real interaction at the head and includes a working case. Correct each probe at most once. Mocking the disputed behavior proves nothing.
 - **Safety.** For security, data integrity, destructive migrations, released compatibility, concurrency and failover, name the assumptions behind a safe verdict and try to disprove them. Record a broken one as a candidate and an unresolved one as a question or `outstanding` work.
-- **Priority and action.** Choose them separately. Use `P0` for critical, universally blocking defects, `P1` for serious or urgent defects, `P2` for material defects and `P3` for minor defects.
-  - Use `must-fix` for every `P0` and for proven correctness, security or explicit requirement failures on authoritative paths. Losing existing regression protection requires a fix unless explicitly accepted.
-  - Use `consider` for maintainability, weak new tests, optional consistency improvements and undocumented compatibility breaks.
+- **Priority and action.** `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. `P3` is always `consider` and never blocks. At `P2` or above, show at least material harm in `impact`. Never change labels to pass checks.
+  - Never lower priority or action for rarity alone.
+  - Use `must-fix` for every `P0`. Above `P3`, use it for unaccepted requirement breaches, lost regression protection and proven correctness or security failures on authoritative paths, including data loss or corruption.
+  - A change that silently ignores a supported setting or override is at least `P2` and `must-fix`.
+  - Use `consider` for maintainability, weak new tests, optional consistency and breaks confined to behavior the project never supported.
 
 ## Status and return
 
 Choose the first status that applies.
 
 1. `Changes Requested` if any `must-fix` remains open.
-2. `Incomplete` if a file is unreviewed or required
-   verification remains `outstanding`.
-3. `Needs Information` if an open question could change
-   the verdict.
+2. `Incomplete` if a file is unreviewed or required verification remains `outstanding`.
+3. `Needs Information` if an open question could change the verdict.
 4. `Approved` otherwise.
 
 ### Finalize
 
-The finalizer builds the review from the recorded text. Pass
-JSON in a quoted heredoc without a serializer. If the caller
-wants copies of any artifact, add `--export-dir <dir>` here
-instead of copying afterwards.
+The finalizer builds the review from the recorded text. Pass JSON in a quoted heredoc without a serializer. Add `--export-dir <dir>` if the caller wants copies.
 
 ```sh
 python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-dir> <<'JSON'
@@ -129,11 +129,12 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
   "run": {"issues": [], "specs": []},
   "summary": {"status": "Changes Requested|Incomplete|Needs Information|Approved", "intent": "...", "issue_fit": "...", "coverage": "...", "check_details": []},
   "decisions": {
-    "A1": {"keep": "P1 must-fix bug", "seen": ["path:line", "path:start-end"], "trace": "How the caller reaches these lines and what fails."},
-    "A2": {"keep": "P3 consider maintainability", "result": "Replacement text without the unproven detail."},
+    "A1": {"keep": "P1 must-fix bug normal", "seen": ["path:line", "path:start-end"], "trace": "How the caller reaches these lines and what fails."},
+    "A2": {"keep": "P3 consider maintainability rare", "result": "Replacement text without the unproven detail."},
     "A3": {"question": "One question?", "evidence": "What you saw.", "settled_by": "Who or what can settle it."},
     "B1": {"same_as": "A1"},
-    "B2": {"drop": "path:line or probe result that disproves this trigger and result."}
+    "B2": {"left_out": "Contrived. Only a hand-edited cache hides the label."},
+    "B3": {"drop": "path:line or probe result that disproves this trigger and result."}
   },
   "prior_items": [],
   "record": {"requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": [], "outstanding": []}}
@@ -141,55 +142,21 @@ python3 <skill-dir>/scripts/render_review.py --store <store> --stdin <private-di
 JSON
 ```
 
-- `keep` takes a priority, an action and one kind: `bug`,
-  `compatibility`, `concurrency`, `invariant`, `security`,
-  `performance`, `maintainability` or `requirement`. Every
-  `must-fix`, security and compatibility finding needs `seen`
-  and `trace`.
-- Use `trigger`, `result`, `fix`, `title` or `at` only to
-  narrow, correct or move a candidate. Add no other text. Set
-  `holds` on a flagged finding or question to the counterexample
-  you looked for and where, with a `path:line`.
-- Use `same_as` only when trigger and result match. Keep the
-  narrower correct candidate. Never merge a proven failure into
-  a question.
-- Drop a candidate only if it is out of scope, or a line or
-  probe disproves that same trigger and result. A probe of
-  another input proves nothing. Otherwise keep the narrower
-  failure you can prove, or ask a question.
-- A `--base` store supplies the metadata, and the repository
-  when available.
-- Leave `requirements` empty without a formal requirement.
-  Each row has `source`, `class` (`acceptance`,
-  `supporting` or `artifact`), `disposition` (`met`,
-  `partial` or `not-verifiable`) and `evidence`.
-- Write each entry in `issues` as `owner/repo#number`.
-- Use `"files":"all-reviewed"` only on a first full review
-  after reading every diff chunk. Otherwise list each file's
-  `path`, `state` (`reviewed`, `ignored` or `unreviewed`)
-  and `reason`.
-- In `record.check_evidence`, use only
-  `{"ran_at_head":"command","result":"exit and observation"}`
-  for a check you ran at the reviewed head. For other checks
-  with a known revision, supply `check`, `head`, `outcome`
-  and `reason`. Set `head` to a commit SHA, `head` or
-  `merge-base`. Keep checks with unknown revisions in prose.
-- Put `holds` premises in `verification.tasks`. For each
-  unfinished required check, add
-  `{"id":"...","claim":"...","settled_by":"what would settle the claim"}`
-  to `verification.outstanding`.
+- `keep` takes a priority, an action, a private likelihood and one kind: `bug`, `compatibility`, `concurrency`, `invariant`, `security`, `performance`, `maintainability` or `requirement`. Add private `harm` or `requirement_source` when a rule needs it. Every `must-fix`, security and compatibility finding needs `seen` and `trace`.
+- Use `trigger`, `result`, `fix`, `title` or `at` only to narrow, correct or move a candidate. Add no other text. Set `holds` on a flagged finding or question to the counterexample you looked for and where, with a `path:line`.
+- Use `same_as` only when trigger and result match. Keep the narrower correct candidate. Never merge a proven failure into a question.
+- `left_out` names the harm and the rule. Omit a true candidate only if harmless, inadmissible as `contrived`, out of scope or a rarer variant of a settled finding under `prior-state.md`.
+- Use `drop` only if a line or probe disproves that same trigger and result. A probe of another input proves nothing. Otherwise keep the narrower failure you can prove, or ask a question.
+- A `--base` store supplies metadata and repository when available. Private fields and reasons are never published.
+- Use `"files":"all-reviewed"` only on a first full review after reading all diff chunks. Otherwise list each file's `path`, `state` of `reviewed`, `ignored` or `unreviewed` and `reason`.
+- In `record.check_evidence`, use `{"ran_at_head":"cmd","result":"exit and note"}` for checks you ran at head. For other known revisions, give `check`, `head` as SHA, `head` or `merge-base`, `outcome` and `reason`. Keep unknown revisions in prose.
+- Put `holds` premises in `verification.tasks` and unfinished required checks as `{"id":"...","claim":"...","settled_by":"..."}` in `verification.outstanding`.
 
-If validation rejects the input, fix every listed problem in
-`decisions.json` and rerun without `--stdin` or the heredoc.
-After exit 0, do not reread `report.md` or render again unless
-correcting a factual error.
+On validation failure, fix every listed problem in `decisions.json`, keep verified findings and rerun without `--stdin`. After exit 0, do not reread `report.md` or rerun except for factual errors.
 
 ### Return
 
-- In `one-shot`, return only the finalizer's status lines,
-  paths and any unresolved questions.
-- In `session`, present the status, findings, questions,
-  coverage and `report.md` path.
+- In `one-shot`, return only the finalizer status lines, paths and unresolved questions.
+- In `session`, present the status, findings, questions, coverage and `report.md` path.
 
-Do not change the code. Leave publication to
-`review-code-publish`.
+Leave publication to `review-code-publish`.

@@ -1,6 +1,6 @@
 # Range or working-tree target
 
-Read when inferring a branch base, reviewing a working tree, or resolving local issues. Local targets have no forge packet or posting identity and are always first reviews unless `prior_record` is supplied.
+Local targets have no forge packet or posting identity and are always first reviews unless `prior_record` is supplied.
 
 ## Resolve and pin
 

@@ -703,10 +703,10 @@ class Derive(unittest.TestCase):
         return value
 
     def record_candidates(self, kind):
-        """Record the six candidates the example answers."""
+        """Record the seven candidates the example answers."""
         line = "src/{}:{} | A client retries. | The charge is sent twice. | Reuse one key."
         for letter, lines in (("A", (("payments.ts", 42), ("queue.ts", 1), ("retry-policy.ts", 18))),
-                              ("B", (("payments.ts", 41), ("queue.ts", 1), ("payments.ts", 40)))):
+                              ("B", (("payments.ts", 41), ("queue.ts", 1), ("payments.ts", 40), ("queue.ts", 2)))):
             text = "\n".join(line.format(*place) for place in lines)
             result = run([SCRIPTS / "review_context.py", "--from", self.store(kind), "--record", letter, "--reader"], cwd=self.repo, stdin=text)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -731,6 +731,41 @@ class Derive(unittest.TestCase):
         self.assertIn(f"{stage} failed with exit 1; later stages did not run:", result.stdout)
         self.assertIn(needle, result.stdout)
         self.assertEqual(sorted(n for n in (*OUTPUTS, "report.md") if (private / n).exists()), [])
+
+    def test_packet_supplies_missing_repository(self):
+        kind = "pull-request"
+        private = self.directory()
+        extra = self.args(private, kind)
+        value = self.authored(private, kind)
+        del value["record"]["repository"]
+
+        def check(expected):
+            result = self.finalize(private, kind, *extra, composition=value)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            record = json.loads((private / "record.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["record"]["repository"], expected)
+
+        self.assertNotIn("repository", self.context(kind))
+        check("acme/payments")
+        self.git("remote", "add", "origin", "https://github.com/fork/payments.git")
+        self.stores.clear()
+        check("fork/payments")
+        value["record"]["repository"] = "explicit/payments"
+        check("explicit/payments")
+
+    def test_packet_without_a_safe_repository_name_still_requires_one(self):
+        kind = "pull-request"
+        private = self.directory()
+        path = self.forge_packet(private)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        value = self.authored(private, kind)
+        del value["record"]["repository"]
+        for url in ("https://example.org/payments", "https://example.org/acme/payments%3Ftoken"):
+            with self.subTest(url=url):
+                saved["repository_url"] = url
+                path.write_text(json.dumps(saved), encoding="utf-8")
+                result = self.finalize(private, kind, "--packet", path, composition=value)
+                self.refused(result, "accounting", "`repository` is required", private)
 
     def test_targets_derive_identity_paths_and_packet_identity(self):
         for kind in ("pull-request", "range", "worktree"):
@@ -959,6 +994,7 @@ class PriorRecord(unittest.TestCase):
     def must_fix(self, **overrides):
         value = {"id": FINDING_ID, "title": "Refuse transfers into frozen accounts", "priority": "P1", "action": "must-fix",
                  "kind": "requirement", "trigger": "A transfer targets a frozen account.",
+                 "likelihood": "normal", "requirement_source": "spec", "source": "Transfer spec, frozen accounts.",
                  "impact": "Money reaches an account the specification freezes.",
                  "change": "Check the destination's `frozen` flag in `transfer`.",
                  "anchor": {"type": "line", "path": "src/ledger.py", "start_line": 1, "end_line": 1, "side": "RIGHT"}}
@@ -967,7 +1003,7 @@ class PriorRecord(unittest.TestCase):
 
     def consider(self):
         return {"id": CONSIDER_ID, "title": "Document the frozen error", "priority": "P3", "action": "consider",
-                "kind": "maintainability", "trigger": "A caller reads `post`'s docstring.",
+                "kind": "maintainability", "likelihood": "normal", "trigger": "A caller reads `post`'s docstring.",
                 "impact": "The new error is undocumented.", "change": "Name the frozen error in the docstring.",
                 "anchor": {"type": "line", "path": "src/ledger.py", "start_line": 2, "end_line": 2, "side": "RIGHT"}}
 
@@ -1034,6 +1070,19 @@ class PriorRecord(unittest.TestCase):
         self.assertEqual([p["classification"] for p in record["prior_items"]], ["fixed"])
         checked = run([RENDER, "--check", "--head", self.heads[2], "--lineage", r1, "--lineage", r2, "--lineage", r3, r3.parent])
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_partial_fix_settles_blocker_with_minor_remainder(self):
+        blocker = self.must_fix(priority="P2", title="Limit duplicate alerts", trigger="A frozen transfer is rejected.",
+                                impact="Each rejection sends hundreds of alerts.", change="Send one alert per rejection.",
+                                proof="One rejected transfer sent 200 alerts.")
+        first = self.accepted(self.directory(), 0, self.composition(findings=[blocker]))
+        note = "Replaying the rejection now sends two alerts. The flood is gone and one duplicate is minor."
+        settled = dict(self.open_items("accepted")[0], note=note)
+        second = self.accepted(self.directory(), 1, self.composition(status="Approved", prior_items=[settled]), first)
+        record = json.loads(second.read_text(encoding="utf-8"))
+        self.assertEqual(record["items"], [])
+        self.assertEqual(record["prior_items"][0]["note"], note)
+        self.assertEqual(record["prior_items"][0]["action"], "must-fix")
 
     def test_missing_repository_reuses_the_prior_value(self):
         literal = str(self.root / "a\tb")
@@ -1400,7 +1449,7 @@ class CompactAuthoringTests(unittest.TestCase):
             "findings": [{
                 "id": "a/wrong-return",
                 "title": "Return 1 instead of 2",
-                "priority": "P1", "action": "must-fix", "kind": "bug",
+                "priority": "P1", "action": "must-fix", "kind": "bug", "likelihood": "normal",
                 "trigger": "Any caller invokes f().",
                 "impact": "Callers receive 2 instead of 1.",
                 "change": "Restore return 1.",
@@ -1425,6 +1474,60 @@ class CompactAuthoringTests(unittest.TestCase):
         (private / "composition.json").write_text(json.dumps(value), encoding="utf-8")
         return run([RENDER, "--store", store, *extra, private], cwd=self.repo)
 
+    def test_finding_admission(self):
+        private = self.root / "admission"
+        private.mkdir()
+        store = self.build_store(private)
+        obj = self.base_compact()
+        example = obj["findings"][0]
+
+        def finalize(finding):
+            obj["findings"] = [finding]
+            return self.finalize_composition(private, store, obj)
+
+        missing = example.copy()
+        del missing["likelihood"]
+        requirement = dict(example, kind="requirement", source="Issue #123", requirement_source="issue")
+        for finding, diagnostic in (
+            (missing, "likelihood"),
+            (dict(example, likelihood="possible"), "likelihood"),
+            (dict(requirement, priority="P3"), "priority-action"),
+            (dict(example, priority="P3", likelihood="rare"), "priority-action"),
+            (dict(example, priority="P3", action="consider", likelihood="contrived"), "admission"),
+            (dict(example, priority="P2", likelihood="contrived"), "admission"),
+            (dict(requirement, likelihood="contrived"), "admission"),
+            (dict(example, likelihood="contrived", priority="P2", kind="security"), "admission"),
+            (dict(example, likelihood="contrived", harm="formatting"), "harm"),
+            (dict(requirement, requirement_source="pr"), "requirement_source"),
+            (dict(example, kind="requirement", source="PR description"), "requirement_source"),
+            (dict(requirement, source="  "), "source"),
+        ):
+            with self.subTest(finding=finding):
+                result = finalize(finding)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(diagnostic, result.stdout)
+                self.assertFalse((private / "record.json").exists())
+
+        for finding in (dict(example, likelihood="rare", priority="P2"),
+                        dict(example, likelihood="contrived", kind="security"),
+                        dict(example, likelihood="contrived", harm="data-loss"),
+                        dict(example, likelihood="contrived", harm="corruption"),
+                        requirement):
+            with self.subTest(finding=finding):
+                result = finalize(finding)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads((private / "composition.json").read_bytes())["findings"], [finding])
+                for name in ("payload.json", "batch.json"):
+                    self.assertNotRegex((private / name).read_text(encoding="utf-8"), r'"(likelihood|harm|requirement_source)"')
+
+        obj["summary"]["status"] = "Approved"
+        optional = dict(requirement, priority="P3", action="consider", likelihood="rare")
+        del optional["proof"]
+        result = finalize(optional)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        payload = json.loads((private / "payload.json").read_bytes())
+        self.assertIs(payload["items"][0]["blocking"], False)
+
     def test_standalone_install(self):
         installed = self.root / "installed" / "review-code"
         shutil.copytree(SKILL, installed, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -1444,7 +1547,7 @@ class CompactAuthoringTests(unittest.TestCase):
         invoke("review_context.py", "--from", store, "--record", "B", stdin="none | the callers of f()")
         answers = self.base_compact()
         del answers["findings"], answers["questions"]
-        answers["decisions"] = {"A1": {"keep": "P1 must-fix bug", "seen": ["a.py:2"], "trace": "f() returns 2."}}
+        answers["decisions"] = {"A1": {"keep": "P1 must-fix bug normal", "seen": ["a.py:2"], "trace": "f() returns 2."}}
         invoke("render_review.py", "--store", store, "--stdin", private, stdin=json.dumps(answers))
         invoke("render_review.py", "--check", private)
         record = json.loads((private / "record.json").read_text(encoding="utf-8"))

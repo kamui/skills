@@ -345,7 +345,7 @@ class Candidates(unittest.TestCase):
         shown = self.step("--candidates")
         self.assertIn("\nA1 docs/guide.md:3 | ", shown)
         self.assertIn("Needed for: A1, A2.", shown)
-        keep = {"keep": "P3 consider bug"}
+        keep = {"keep": "P3 consider bug normal"}
         out = self.finalize({"A1": keep, "A2": keep, "A3": keep}, code=1)
         for name in ("A1", "A2"):
             self.assertIn(f"decisions.{name}: `", out)
@@ -362,7 +362,7 @@ class Candidates(unittest.TestCase):
                    line("cart.py:b900"), line("open.txt:3"), line("open.txt:2"), line("..notes:1")))
         self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [False] * 8 + [True] * 2)
         drop = {f"A{n}": {"drop": "x"} for n in range(2, 11)}
-        out = self.finalize({"A1": {"keep": "P3 consider bug", "at": "open.txt:3"}, **drop}, code=1)
+        out = self.finalize({"A1": {"keep": "P3 consider bug normal", "at": "open.txt:3"}, **drop}, code=1)
         self.assertIn("`open.txt:3` is no line range of the file, which has 2 lines", out)
 
     def test_removed_line_is_anchored_in_the_old_version(self):
@@ -377,7 +377,7 @@ class Candidates(unittest.TestCase):
         shown = self.record("B", "none | the callers")
         self.assertIn("\nA1 cart.py:b47 | ", shown)
         self.assertIn("\nA3 old.py:1 | ", shown)
-        keep = {"keep": "P2 consider bug"}
+        keep = {"keep": "P2 consider bug normal"}
         self.finalize({"A1": {**keep, "seen": ["cart.py:b47"], "holds": "x.py:b3"}, "A2": {**keep, "at": "cart.py:b7-b7"}, "A3": keep})
         self.assertEqual([(i["anchor"]["start_line"], i["anchor"]["end_line"], i["anchor"]["side"]) for i in self.payload()],
                          [(47, 47, "LEFT"), (7, 7, "LEFT"), (1, 1, "LEFT")])
@@ -396,7 +396,7 @@ class Candidates(unittest.TestCase):
                    line("cart.py:b48-b49", fix="Five."), line("cart.py:b49", fix="Six."), line("link.py:b1")))
         self.assertEqual([(item["start"], item["end"]) if item["placed"] else None for item in self.lists()["A"]["items"]],
                          [(2, 3), None, None, (47, 48), None, None, (1, 1)])
-        keep, drop = {"keep": "P3 consider bug"}, {f"A{n}": {"drop": "x"} for n in range(2, 8)}
+        keep, drop = {"keep": "P3 consider bug normal"}, {f"A{n}": {"drop": "x"} for n in range(2, 8)}
         self.assertIn("`cart.py:b49` holds a line that the diff does not delete", self.finalize({"A1": {**keep, "at": "cart.py:b49"}, **drop}, code=1))
         self.finalize({"A1": {**keep, "at": f"{quoted}:b2-b3"}, **drop})
         self.assertEqual(self.payload()[0]["anchor"], {"type": "line", "path": quoted, "start_line": 2, "end_line": 3, "side": "LEFT"})
@@ -459,7 +459,7 @@ class Candidates(unittest.TestCase):
         self.assertEqual({place: (item["path"], item["start"]) if item["placed"] else None for place, item in zip(wanted, items)}, wanted)
         self.assertEqual([item["path"] for item in items if not item["placed"]], [place for place, found in wanted.items() if not found])
         # The answer reads a location as the list did, and no message offers another spelling.
-        keep = {"keep": "P3 consider bug"}
+        keep = {"keep": "P3 consider bug normal"}
         out = self.finalize({f"A{n}": {**keep, "at": place} for n, place in enumerate(wanted, 1)}, code=1)
         self.assertEqual(re.findall(r"decisions\.A(\d+): `", out), [str(n) for n, found in enumerate(wanted.values(), 1) if not found])
         self.assertEqual(out.count("add `at` with the changed lines that cause the failure, as `path:start-end`\n"), list(wanted.values()).count(None))
@@ -498,7 +498,7 @@ class Candidates(unittest.TestCase):
         self.step(*section, "--record", "B", "--reader", stdin="none | the callers\n")
         self.assertEqual([(item["path"], item["placed"]) for item in self.lists()["A"]["items"]],
                          [*((place, False) for place in places[:3]), ("cart.py", True)])
-        keep, run = {"keep": "P3 consider bug"}, {"issues": [], "specs": [], "prior_head": old}
+        keep, run = {"keep": "P3 consider bug normal"}, {"issues": [], "specs": [], "prior_head": old}
         for answers in ({f"A{n}": keep for n in range(1, 5)}, {f"A{n}": {**keep, "at": place} for n, place in enumerate(places, 1)}):
             out = self.finalize(answers, code=1, run=run)
             self.assertEqual(re.findall(r"decisions\.(A\d): `(.*?)` is not a changed file", out), [("A1", "none"), ("A2", "a/cart.py"), ("A3", "a/cart.py")])
@@ -511,7 +511,7 @@ class Candidates(unittest.TestCase):
         self.both((line(result="It prints `a  b`  and   stops.", fix="Print `x  y`."), line(fix="Two."), line(fix="Three.")))
         self.assertEqual(self.lists()["A"]["items"][0]["result"], "It prints `a  b` and stops.")
         block = "```suggestion\n    if x:\n        return  c\n```"
-        keep = {"keep": "P2 consider bug"}
+        keep = {"keep": "P2 consider bug normal"}
         self.finalize({"A1": keep, "A2": {**keep, "fix": f"Return   `c`\n\n{block}\nThen test\nit"},
                        "A3": {**keep, "fix": f"Return `c`.\n~~~diff\n-  never\n~~~", "result": "It fails:\n```\nnever  ends\n```", "fix_at": "lib/x.py:3"}})
         batch = json.loads((self.private / "batch.json").read_text(encoding="utf-8"))
@@ -523,7 +523,7 @@ class Candidates(unittest.TestCase):
     def test_only_code_that_is_clearly_code_is_skipped(self):
         """A claim after a block is checked. A mark that leaves open where code begins has the whole text checked."""
         self.both((line(), line(fix="Two."), line(fix="Three."), line(fix="Four.")))
-        keep = {"keep": "P2 consider bug"}
+        keep = {"keep": "P2 consider bug normal"}
         block = "```\n```~\n    keep  me\n```"
         answers = {"A1": {**keep, "result": "It fails:\r\n```\r\nx\r\n```\r\nIt always fails."}, "A2": {**keep, "fix": f"Return `c`.\n{block}"},
                    "A3": {**keep, "fix": "Print `a  b`\n  now."}, "A4": {**keep, "trigger": "A stray ` mark.", "result": "It never ends, unlike `x."}}
@@ -595,7 +595,7 @@ class Candidates(unittest.TestCase):
         self.assertIn("shorten. Too long: A4.", shown)
         self.assertIsNone(re.search(r"\{[a-z_]+\}", shown))
         holds = {"holds": "No other branch, cart.py:7."}
-        self.finalize({f"A{n}": {"keep": "P2 consider bug", **(holds if n < 4 else {})} for n in range(1, 5)})
+        self.finalize({f"A{n}": {"keep": "P2 consider bug normal", **(holds if n < 4 else {})} for n in range(1, 5)})
         published = " ".join(item["markdown"] for item in self.payload())
         for text in texts:
             self.assertIn(text, published)
@@ -608,13 +608,13 @@ class Candidates(unittest.TestCase):
         shown = self.record("B", "none | the callers")
         for number in range(1, len(texts) + 1):
             self.assertIn(f"\nA{number} cart.py:7 | ", shown)
-        self.finalize({f"A{n}": {"keep": "P2 consider bug"} for n in range(1, len(texts) + 1)})
+        self.finalize({f"A{n}": {"keep": "P2 consider bug normal"} for n in range(1, len(texts) + 1)})
 
     def test_flagged_final_text_needs_holds(self):
         self.both((line(result="It never returns."), line(fix="Always return `c`, for any input."), line(trigger="A caller passes 2.", fix="Two."),
                    line(result="It stays wrong forever.", fix="Three.")))
-        proven = {"keep": "P1 must-fix bug", "seen": ["cart.py:7"], "trace": "main() calls it."}
-        keep = {"keep": "P2 consider bug"}
+        proven = {"keep": "P1 must-fix bug normal", "seen": ["cart.py:7"], "trace": "main() calls it."}
+        keep = {"keep": "P2 consider bug normal"}
         ask = {"question": "Is it always so?", "evidence": "All callers pass 2, in every case.", "settled_by": "Ask any author."}
         # `seen` and `trace` prove a must-fix finding. They do not answer for its wording.
         out = self.finalize({"A1": proven, "A2": {**keep, "result": "It skips the only check permanently."}, "A3": {**ask, "seen": ["cart.py:7"]}, "A4": {"keep": "P9 bug"}}, code=1)
@@ -638,7 +638,7 @@ class Candidates(unittest.TestCase):
             self.assertNotIn("Looked for a caller", text)
             self.assertNotIn('"holds"', text)
         # A proven finding still needs its own lines.
-        self.assertIn("needs `seen`", self.finalize({"A1": {"keep": "P1 must-fix bug", **holds}, "A3": {**ask, **holds}, **rest}, code=1))
+        self.assertIn("needs `seen`", self.finalize({"A1": {"keep": "P1 must-fix bug normal", **holds}, "A3": {**ask, **holds}, **rest}, code=1))
 
     def test_reader_gets_the_diff_in_one_call_when_it_fits(self):
         self.build("--chunk-bytes", "9000")
@@ -670,10 +670,10 @@ class Candidates(unittest.TestCase):
         self.both((line(), line("notes.md", "A reader opens the notes.", "They are wrong.", "Restore the notes. Then link them."), line()[:-1] + " now."),
                   (line("old.py:1", fix="Keep `gone`."), line("cart.py:47", fix="Add 5."), line("cart.py:46", fix="Add 6.")))
         out = self.finalize({
-            "A1": {"keep": "P1 must-fix bug", "seen": ["cart.py:7", "lib/x.py:3-9"], "trace": "main() calls `f0`"},
-            "A2": {"keep": "P3 maintainability consider", "result": "They are stale.", "at": "notes.md:1", "source": "README."},
+            "A1": {"keep": "P1 must-fix bug normal", "seen": ["cart.py:7", "lib/x.py:3-9"], "trace": "main() calls `f0`"},
+            "A2": {"keep": "P3 maintainability consider normal", "result": "They are stale.", "at": "notes.md:1", "source": "README."},
             "A3": {"same_as": "A1"},
-            "B1": {"keep": "P2 consider compatibility", "seen": "old.py:1", "trace": "A plugin imports it."},
+            "B1": {"keep": "P2 consider compatibility normal", "seen": "old.py:1", "trace": "A plugin imports it."},
             "B2": {"question": "Is 5 subtracted on purpose?", "evidence": "The commit does not say.", "settled_by": "The author."},
             "B3": {"drop": "cart.py:46 is unchanged"}}, status="Changes Requested")
         self.assertIn("status Changes Requested", out)
@@ -694,11 +694,11 @@ class Candidates(unittest.TestCase):
     def test_outputs_match_a_composition_written_by_hand(self):
         """Only the input changed: the generated composition alone gives the same record, payload and batch."""
         self.both()
-        self.finalize({"A1": {"keep": "P1 must-fix bug", "seen": ["cart.py:7"], "trace": "main() calls it."}}, status="Changes Requested")
+        self.finalize({"A1": {"keep": "P1 must-fix bug normal", "seen": ["cart.py:7"], "trace": "main() calls it."}}, status="Changes Requested")
         names = ("record.json", "payload.json", "batch.json", "report.md")
         built = {name: (self.private / name).read_bytes() for name in names}
         composition = json.loads((self.private / "composition.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(composition["findings"][0]), {"id", "title", "priority", "action", "kind", "trigger", "impact", "change", "anchor", "proof"})
+        self.assertEqual(set(composition["findings"][0]), {"id", "title", "priority", "action", "kind", "likelihood", "trigger", "impact", "change", "anchor", "proof"})
         self.assertNotIn("decisions", composition)
         (self.private / "decisions.json").unlink()
         self.assertIn("recorded candidates; answer them", self.script(RENDER, "--store", self.store, self.private, code=1))
@@ -712,7 +712,7 @@ class Candidates(unittest.TestCase):
     def test_every_problem_arrives_in_one_reply(self):
         self.both((line(), line(fix="Two."), line(fix="Three."), line(fix="Four."), line(fix="Five."), line(fix="Six."), line(fix="Seven.")))
         out = self.finalize({
-            "A1": {"keep": "P1 must-fix bug"}, "A2": {"keep": "P2 consider security", "trace": "No lines."}, "A3": {"keep": "P9 bug"},
+            "A1": {"keep": "P1 must-fix bug normal"}, "A2": {"keep": "P2 consider security normal", "trace": "No lines."}, "A3": {"keep": "P9 bug"},
             "A4": {"same_as": "A4"}, "A5": {"prior": "gone/id"}, "A6": {"drop": " "}, "C1": {"drop": "x"}},
             code=1, record={"repository": "acme/cart", "requirements": [], "files": "all-reviewed", "check_evidence": [], "verification": {"tasks": []}})
         self.assertIn("decisions failed with exit 1; later stages did not run:", out)
@@ -724,7 +724,7 @@ class Candidates(unittest.TestCase):
         self.assertNotIn("candidate task", out)
         self.assertFalse((self.private / "report.md").exists())
         for status, wanted in (("Approve", 1), ("Approved", 0)):  # a contradiction may only repeat the missing proof
-            out = self.finalize({f"A{n}": {"keep": "P1 must-fix bug"} for n in range(1, 8)}, code=1, status=status)
+            out = self.finalize({f"A{n}": {"keep": "P1 must-fix bug normal"} for n in range(1, 8)}, code=1, status=status)
             self.assertEqual(out.count("status-consistency"), wanted)
         # The repair is made in place.
         fixed = json.loads((self.private / "decisions.json").read_text(encoding="utf-8"))
@@ -733,9 +733,46 @@ class Candidates(unittest.TestCase):
         (self.private / "decisions.json").write_text(json.dumps(fixed), encoding="utf-8")
         self.finalize({}, again=True)
 
+    def test_admission_follows_the_answer(self):
+        """The rating rules reach a recorded candidate, and every private reason stays out of what is published."""
+        self.both((line(), line(fix="Two."), line(fix="Three."), line(fix="Four.")))
+        proof = {"seen": ["cart.py:7"], "trace": "main() calls it."}
+        rest = {f"A{n}": {"drop": "cart.py:7 guards it."} for n in range(2, 5)}
+        for answer, wanted in (
+            ({"keep": "P2 consider bug"}, "`keep` is a priority, an action, a kind and a likelihood"),
+            ({"keep": "P3 must-fix bug rare", **proof}, "priority-action"),
+            ({"keep": "P2 consider bug contrived"}, "a `contrived` finding must have priority"),
+            ({"keep": "P1 must-fix bug contrived", **proof}, "requires `kind` set to `security` or `harm`"),
+            ({"keep": "P1 must-fix bug contrived", "harm": "formatting", **proof}, "`harm` must be one of"),
+            ({"keep": "P2 must-fix requirement normal", "source": "Issue #1.", **proof}, "must set `requirement_source`"),
+            ({"question": "Is it?", "evidence": "x", "settled_by": "y", "harm": "corruption"}, "`question` takes no harm"),
+            ({"left_out": " "}, "write text in left_out"),
+            ({"left_out": "Harmless.", "drop": "x"}, "give exactly one of"),
+        ):
+            with self.subTest(answer=answer):
+                out = self.finalize({"A1": answer, **rest}, code=1, status="Changes Requested")
+                self.assertIn("decisions.A1: ", out)
+                self.assertIn(wanted, out)
+        reason = "Contrived. Only a hand-edited cache reaches it."
+        self.finalize({"A1": {"keep": "P1 must-fix bug contrived", "harm": "corruption", **proof}, "A2": {"left_out": reason},
+                       "A3": {"keep": "P2 must-fix requirement rare", "source": "Issue #1.", "requirement_source": "issue", **proof},
+                       "A4": {"keep": "P3 consider bug rare"}}, status="Changes Requested")
+        self.assertEqual([item["priority"] for item in self.payload()], ["P1", "P2", "P3"])
+        self.assertIn(reason, (self.private / "decisions.json").read_text(encoding="utf-8"))
+        for name in ("payload.json", "batch.json", "record.json", "report.md"):
+            self.assertNotRegex((self.private / name).read_text(encoding="utf-8"), r'hand-edited cache|"(likelihood|harm|requirement_source)"')
+
+    def test_skill_example_answers_are_accepted(self):
+        """The input SKILL.md shows is one the finalizer takes, once its placeholders name real lines."""
+        example = json.loads((RENDER.parent.parent / "SKILL.md").read_text(encoding="utf-8").split("<<'JSON'\n", 1)[1].split("\nJSON", 1)[0])
+        answers = json.loads(json.dumps(example["decisions"]).replace("path:start-end", "cart.py:7-8").replace("path:line", "cart.py:7"))
+        self.both((line(), line(fix="Two."), line(fix="Three.")), (line(), line(fix="Five."), line(fix="Six.")))
+        self.finalize(answers, status="Changes Requested")
+        self.assertEqual([(item["priority"], item["action"]) for item in self.payload() if item["type"] == "finding"], [("P1", "must-fix"), ("P3", "consider")])
+
     def test_unusable_repair_site_is_named(self):
         self.both((line(), line(fix="Two."), line(fix="Three.")))
-        keep = {"keep": "P2 consider bug"}
+        keep = {"keep": "P2 consider bug normal"}
         out = self.finalize({"A1": {**keep, "fix_at": "cart.py:7\nlib/x.py:3"}, "A2": {**keep, "fix_at": "cart.py:b7"}, "A3": {"keep": "P9 bug"}}, code=1)
         for name in ("A1", "A2"):
             self.assertIn(f"decisions.{name}: `fix_at` is one place at the head", out)
@@ -743,14 +780,14 @@ class Candidates(unittest.TestCase):
 
     def test_stage_problems_name_the_candidate(self):
         self.both()
-        out = self.finalize({"A1": {"keep": "P2 consider typo"}}, code=1)
+        out = self.finalize({"A1": {"keep": "P2 consider typo normal"}}, code=1)
         self.assertIn("decisions.A1: priority-action: `kind` must be one of", out)
         out = self.finalize({"A1": {"drop": "x"}}, code=1, findings=[{"id": "a/b"}])
         self.assertIn("findings: these come from the recorded candidates", out)
 
     def test_seen_without_a_line_is_named(self):
         self.both()
-        answer = {"keep": "P1 must-fix bug", "trace": "main() calls it."}
+        answer = {"keep": "P1 must-fix bug normal", "trace": "main() calls it."}
         out = self.finalize({"A1": {**answer, "seen": ["cart.py:7", "cart.py", "lib/x.py", "notes.md:"]}}, code=1, status="Changes Requested")
         self.assertIn("decisions.A1: `seen` needs a line for `cart.py`, `lib/x.py`, `notes.md:`; write each entry as `path:line`", out)
         self.assertNotIn("candidate task", out)
@@ -860,7 +897,7 @@ class Candidates(unittest.TestCase):
 
     def test_prior_item_keeps_its_id(self):
         self.both()
-        self.finalize({"A1": {"keep": "P1 must-fix bug", "seen": ["cart.py:7"], "trace": "main() calls it."}}, status="Changes Requested")
+        self.finalize({"A1": {"keep": "P1 must-fix bug normal", "seen": ["cart.py:7"], "trace": "main() calls it."}}, status="Changes Requested")
         prior, old = self.private / "record.json", self.git("rev-parse", "HEAD")
         self.commit({"notes.md": "more notes\n"}, "Follow up")
         self.build("--prior-head", old, "--base-ref", "main")
@@ -878,10 +915,10 @@ class Candidates(unittest.TestCase):
         proof = {"seen": ["cart.py:7"], "trace": "main() still calls it."}
         out = self.finalize({"A1": {"prior": "cart/return-c"}, "B1": {"drop": "x"}}, "--prior-record", prior, code=1, **changes)
         self.assertIn("renders it again under its id", out)
-        self.finalize({"A1": {"keep": "P1 must-fix bug", "id": "cart/return-c", **proof}, "B1": {"keep": "P2 consider bug"}},
+        self.finalize({"A1": {"keep": "P1 must-fix bug normal", "id": "cart/return-c", **proof}, "B1": {"keep": "P2 consider bug normal"}},
                       "--prior-record", prior, **changes)
         self.assertEqual([item["id"] for item in self.payload()], ["cart/return-c", "cart/return-c-2"])
-        self.finalize({"A1": {"keep": "P1 must-fix bug", "id": "cart/return-c", **proof}, "B1": {"drop": "outside re-review scope"}},
+        self.finalize({"A1": {"keep": "P1 must-fix bug normal", "id": "cart/return-c", **proof}, "B1": {"left_out": "Old wording. Outside re-review scope."}},
                       "--prior-record", prior, **changes)
         self.assertEqual([item["id"] for item in self.payload()], ["cart/return-c"])
         changes["run"]["prior_head"] = self.git("rev-parse", "main")
@@ -929,7 +966,7 @@ class Candidates(unittest.TestCase):
         self.step(*section, "--record", "B", "--reader", stdin="none | the callers\n")
         self.assertEqual([item["placed"] for item in self.lists()["A"]["items"]], [False, False, False, True, True])
         run = {"issues": [], "specs": [], "prior_head": old}
-        keep, places = {"keep": "P3 consider bug"}, ("cart.py:b11", "old.py:b2", "old.py:2", "old.py", "cart.py:11")
+        keep, places = {"keep": "P3 consider bug normal"}, ("cart.py:b11", "old.py:b2", "old.py:2", "old.py", "cart.py:11")
         for answers in ({f"A{n}": keep for n in range(1, 6)}, {f"A{n}": {**keep, "at": place} for n, place in enumerate(places, 1)}):
             out = self.finalize(answers, code=1, run=run)
             for number, place in enumerate(places[:3], 1):

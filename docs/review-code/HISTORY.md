@@ -1740,3 +1740,42 @@ What the scripts did before:
 - The function diff took its context from `diff.context`.
 
 The first fixes for locations, list rows and code tried to recognize every reading and refuse two that differed: git's `a/` and `b/`, `./`, absolute paths, renamed files under their old names, file names that look like a line or a list marker, list numbers, and Markdown blocks that end a code span. The manifest kept files that could be confused with a changed one, and a range of deleted lines was cut to those in one hunk. Each review then found another pair that was missed. The last round removed these readings instead. A location is the exact path, with an optional line. Four or five fields are always a candidate. A deleted range holds only deleted lines. Only a fenced block or a one-line span is skipped as code. Anything else goes back to the reviewer, which costs a correction for spellings that the benchmarked build accepted.
+
+## Findings worth raising (`v5b-48`)
+
+Reviews began to report far more and to block on trivia. Before [#472](https://github.com/kamui/skills/pull/472), a finding needed a "meaningful consequence" and "speculative harm" did not qualify. #472 dropped the first condition and said that a rare trigger or small consequence "lowers priority and action; it never drops the finding". [#476](https://github.com/kamui/skills/pull/476) shortened that to "however rare or minor". It lost the clause that lowered the rating and, with the old rubric, the "speculative harm" exclusion. An older rule made every proven correctness failure on an authoritative path `must-fix` at any priority, so a rare `P3` blocked the merge.
+
+These figures cover published reviews on two repositories, read on 2026-12-26:
+
+| Measure | `v5b-36` | `v5b-45` |
+| --- | --- | --- |
+| Findings per first review | 0.35 (20 reviews) | 9.0 (3 reviews) |
+| `P3` `must-fix` among all findings, follow-ups included | 0 of 9 | 31 of 80 |
+
+One rater judged the trigger of each of the 65 `must-fix` findings on [#487](https://github.com/kamui/skills/pull/487) and one pull request in the other repository. 43 needed a contrived trigger, 15 a rare one and 7 a realistic one. 20 of the 43 were `P2`, so a rule for `P3` alone would have missed them. Of the 21 with kind `requirement`, 19 had a rare or contrived trigger. That is why the exception for requirements covers a rare case only when the requirement names it. 47 of the 58 rare or contrived findings came from follow-ups, most of them variants of an earlier finding. The limit from `v5b-44` covers only new `consider` findings, so it let them through.
+
+The sample is small: three first reviews on `v5b-45`, two pull requests with trigger labels and a single rater. The reviewing model varied between reviews and isn't recorded in the data. The `v5b-36` reviews all come from the other repository, and the pull requests differ in size. The figures show the pattern, not how much of it each rule change caused.
+
+**What changed.** The reviewer weighs how likely someone is to hit a defect against how bad the result is, and leaves out rare defects with minor impact and nearly all contrived ones. A rare or contrived trigger, or a small consequence, lowers both ratings of what remains, and `P3` is `consider` by default. Each cause gets one example, the one with the most serious proven result. A rarer variant of a settled finding neither blocks a follow-up nor needs reporting if its result is no worse. An earlier draft of this version only lowered the ratings and still reported everything. A `must-fix` carried from an earlier review keeps its action until it is settled.
+
+**What it gives up.** Some small, true findings are lost on purpose. The benchmark counts every such finding as a find, because it scores totals and doesn't penalize trivial ones. The total can therefore fall without the review getting worse. Serious finds, realistic smaller finds and noise have to be read separately.
+
+**Leads.** The second readers still search as broadly as before, because they also find serious problems. A true lead that isn't raised is now answered `left_out` with the reason. `refuted` would have been false. Follow-ups used `refuted: outside re-review scope` for true leads outside their scope, and they now use `left_out` too. These answers stay in `composition.json`.
+
+**Budget.** No limit rises. The runtime text had one byte free, so the new sentences replace text that `SKILL.md` repeated or that the references repeated from it.
+
+## Enforcing the reporting rules (`v5b-49`)
+
+Four first reviews of [#487](https://github.com/kamui/skills/pull/487) ran before the replay reached its budget. The two `v5b-45` runs produced 44 findings, including 12 blocking `P3`s. The two `v5b-48` runs produced 33, including 10 blocking `P3`s. All ten used `kind=requirement`. The reviewer treated the change's own description and design notes as obligations. These counts cover one pull request and no blind assessment of impact.
+
+`v5b-49` makes every `P3` optional. The reviewer must cite an independent source for a requirement and classify each trigger. The finalizer rejects combinations outside the reporting rules. It cannot tell whether the reviewer chose the right labels. The new rules need a fresh replay to check for missed defects and inflated ratings.
+
+## Partial fixes and secondary leads (`v5b-50`)
+
+`v5b-50` lets a blocker reduced by a partial fix to `P3` on the original input settle as `accepted` with verified `note` evidence of why it no longer blocks and what remains. Unchanged blockers stay open. Lesser examples of the same cause now use private `left_out`.
+
+## One admission rule for recorded candidates (`v5b-57`)
+
+`v5b-57` joins the two searches and recorded candidates of `v5b-46` with the admission rules of `v5b-56`. Each `keep` answer states a private likelihood. A new `left_out` answer names the harm and the rule when a true candidate isn't worth raising, and `drop` now means disproved. Each candidate is one failure, so the rules for grouping cases under one finding are gone. So are the numbered `leads`.
+
+The two parts were measured separately. The combination hasn't been.

@@ -17,7 +17,7 @@ and reruns without --stdin. A directory without decisions.json finalizes the
 composition it holds, unless the store holds candidates that nobody answered.
 
 A composition is the judgments and prose the reviewer authored with the private
-`record` accounting: `repository`, `requirements`, `files`, `check_evidence`
+`record` accounting: `requirements`, `files`, `check_evidence`
 and `verification` (`tasks`, `outstanding`, and optionally
 `carried_premises`), each written, empty lists included. Nothing judged is
 defaulted. Mechanical fields an input owns may be omitted and are filled first;
@@ -42,6 +42,22 @@ establishes is named:
     a local target     run.merged (false); it has no packet_context
     this run           record.paths private_dir, store, composition, skill_root
     RECORD             record.lineage: the prior's lineage plus the prior
+
+When the reviewer omits `record.repository`, the finalizer first uses the
+context store's inferred `origin` name. If the store has no repository name and
+a pull request packet supplies a usable base repository URL, the finalizer
+derives `owner/name` with the same safe parser. Otherwise the reviewer must
+supply `record.repository`.
+
+Every finding in composition.json declares a private `likelihood` of
+`normal`, `rare` or `contrived`. `normal` and `rare` admit any priority.
+`contrived` requires `P0` or `P1` with either `kind` set to `security`
+or private `harm` set to `data-loss` or `corruption`.
+`P3` findings must use `consider`. Findings with `kind` set to
+`requirement` also require a nonempty `source` citation and private
+`requirement_source` set to `issue`, `spec`, `user` or `base`. The
+private `likelihood`, `harm` and `requirement_source` fields stay in
+composition.json and are never published.
 
 A local target writes `run.target_kind` (`range` or `worktree`), `target`
 for a range, `base_ref`, `base_sha`, `issues`, `specs` and
@@ -157,7 +173,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-46"
+WORKFLOW = "v5b-57"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -677,6 +693,13 @@ def check_finding_prose(report: Report, location: str, markdown: str) -> None:
         report.add(location, "finding-prose", "a finding needs explanatory prose after its title, beyond code or permission text")
 
 
+def check_priority_action(report: Report, location: str, priority: Any, action: Any) -> None:
+    if priority == "P0" and action != "must-fix":
+        report.add(location, "priority-action", "P0 is inherently `must-fix`")
+    if priority == "P3" and action == "must-fix":
+        report.add(location, "priority-action", "`P3` is always `consider` and cannot use `must-fix`")
+
+
 def check_finding(report: Report, location: str, item: dict[str, Any]) -> None:
     markdown = item.get("markdown")
     if not isinstance(markdown, str) or not markdown.strip():
@@ -696,8 +719,7 @@ def check_finding(report: Report, location: str, item: dict[str, Any]) -> None:
     if kind not in KINDS:
         report.add(location, "trailer-agreement", f"kind `{kind!r}` must be one of {list(KINDS)}")
 
-    if priority == "P0" and action != "must-fix":
-        report.add(location, "priority-action", "P0 is inherently `must-fix`")
+    check_priority_action(report, location, priority, action)
     if action == "must-fix" and blocking is not True:
         report.add(location, "priority-action", "`must-fix` requires `blocking=true`")
     if action == "consider" and blocking is not False:
@@ -956,6 +978,9 @@ def emit_batch(payload: ReviewPayload, event: ReviewEvent = "COMMENT") -> Review
 
 STATUSES = ("Changes Requested", "Incomplete", "Needs Information", "Approved")
 ADVISORY_STATUSES = ("Changes Requested", "Approved")
+LIKELIHOODS = ("normal", "rare", "contrived")
+REQUIREMENT_SOURCES = ("issue", "spec", "user", "base")
+DATA_HARMS = ("data-loss", "corruption")
 CLASSIFICATIONS = ("fixed", "accepted", "obsolete", "still-open", "not-verifiable", "disputed")
 OPEN_CLASSIFICATIONS = ("still-open", "not-verifiable", "disputed")
 PRIOR_ACTIONS = ("must-fix", "consider", "question")
@@ -1131,6 +1156,22 @@ def after_title(change: str, title: str) -> str | None:
     return rest[1:].strip() or None
 
 
+def check_admission(report: Report, location: str, finding: dict[str, Any]) -> None:
+    likelihood, harm = finding.get("likelihood"), finding.get("harm")
+    kind, priority = finding.get("kind"), finding.get("priority")
+    if kind == "requirement" and finding.get("requirement_source") not in REQUIREMENT_SOURCES:
+        report.add(location, "admission", "a `requirement` finding must set `requirement_source` to `issue`, `spec`, `user` or `base`")
+    if harm is not None and harm not in DATA_HARMS:
+        report.add(location, "admission", f"`harm` must be one of {list(DATA_HARMS)} when present, not `{harm!r}`")
+    if likelihood not in LIKELIHOODS:
+        report.add(location, "admission", f"`likelihood` must be one of {list(LIKELIHOODS)}, not `{likelihood!r}`")
+    elif likelihood == "contrived":
+        if priority not in ("P0", "P1"):
+            report.add(location, "admission", f"a `contrived` finding must have priority `P0` or `P1`, not `{priority}`")
+        if kind != "security" and harm not in DATA_HARMS:
+            report.add(location, "admission", "a `contrived` finding requires `kind` set to `security` or `harm` set to `data-loss` or `corruption`")
+
+
 def compose_finding(report: Report, location: str, finding: Any, head: str) -> dict[str, Any] | None:
     if not isinstance(finding, dict):
         report.add(location, "schema", "a finding must be an object")
@@ -1144,8 +1185,8 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
         report.add(location, "priority-action", f"`action` must be one of {list(ACTIONS)}, not `{action!r}`")
     if kind not in KINDS:
         report.add(location, "priority-action", f"`kind` must be one of {list(KINDS)}, not `{kind!r}`")
-    if priority == "P0" and action == "consider":
-        report.add(location, "priority-action", "P0 is inherently `must-fix`; a P0 `consider` is contradictory")
+    check_priority_action(report, location, priority, action)
+    check_admission(report, location, finding)
     blocking = finding.get("blocking")
     derived = action == "must-fix"
     if blocking is None:
@@ -1161,7 +1202,7 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
     prose: dict[str, str | None] = {}
     for key in ("trigger", "impact", "change"):
         prose[key] = read_text(report, location, finding, key)
-    prose["source"] = read_text(report, location, finding, "source", required=False)
+    prose["source"] = read_text(report, location, finding, "source", required=kind == "requirement")
     for key, text in prose.items():
         if text is not None:
             check_prose_labels(report, location, key, text)
@@ -2247,7 +2288,8 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
 
 def allowed_values() -> str:
     """Each vocabulary a composition draws on, printed after ``--example`` so no reviewer reads it from this source."""
-    rows = {"finding kind": KINDS, "requirement class": REQUIREMENT_CLASSES, "requirement disposition": REQUIREMENT_DISPOSITIONS,
+    rows = {"finding kind": KINDS, "likelihood": LIKELIHOODS, "harm": DATA_HARMS, "requirement_source": REQUIREMENT_SOURCES,
+            "requirement class": REQUIREMENT_CLASSES, "requirement disposition": REQUIREMENT_DISPOSITIONS,
             "file state": FILE_STATES, "check outcome": EVIDENCE_OUTCOMES, "candidate trigger": TRIGGERS,
             "candidate ruling": CANDIDATE_RULINGS, "premise area": PREMISE_AREAS, "premise ruling": PREMISE_RULINGS}
     return "Allowed values:\n" + "\n".join(f"- {name}: {', '.join(values)}" for name, values in rows.items())
@@ -2268,14 +2310,15 @@ def example_decisions(target: str = "pull-request") -> dict[str, Any]:
                     "coverage": "Full diff and payment callers reviewed; focused retry-policy test passed.",
                     "check_details": ["Reviewer ran the focused retry-policy test at the reviewed head: pass."]},
         "decisions": {
-            "A1": {"keep": "P1 must-fix requirement", "seen": ["src/payments.ts:42", "src/retry-policy.ts:18"],
+            "A1": {"keep": "P1 must-fix requirement normal", "seen": ["src/payments.ts:42", "src/retry-policy.ts:18"],
                    "trace": "`submitCharge()` creates a key inside the retry loop, so a timed-out charge is sent again under a new key.",
-                   "source": "Issue #123, acceptance criterion 2.", "fix_at": "src/retry-policy.ts:18"},
+                   "source": "Issue #123, acceptance criterion 2.", "requirement_source": "issue", "fix_at": "src/retry-policy.ts:18"},
             "A2": {"question": "Must retries preserve request order?",
                    "evidence": "The new queue retries at the tail, while existing callers consume it as FIFO.",
                    "settled_by": "The maintainer confirms whether retry order is part of the contract."},
-            "A3": {"keep": "P3 consider maintainability", "result": "Shorter text without the detail that nothing showed."},
-            "B1": {"same_as": "A1"}, "B2": {"prior": "queue/drop-on-full"}, "B3": {"drop": "src/queue.ts:9 returns before this line"}},
+            "A3": {"keep": "P3 consider maintainability normal", "result": "Shorter text without the detail that nothing showed."},
+            "B1": {"same_as": "A1"}, "B2": {"prior": "queue/drop-on-full"}, "B3": {"drop": "src/queue.ts:9 returns before this line"},
+            "B4": {"left_out": "Contrived. Only a hand-edited queue file repeats an entry."}},
     }
     answers["prior_items"] = [{"id": "queue/drop-on-full", "classification": "fixed", "action": "must-fix",
                                "note": "The queue now blocks when full.", "reply": "Fixed: a full queue now blocks instead of dropping the charge.",
@@ -2510,15 +2553,19 @@ def derive_coverage(run: dict[str, Any], record: dict[str, Any]) -> None:
         run.setdefault("coverage", "complete" if run["files"] == run["verification"] == "complete" else "incomplete")
 
 
-def expand_compact(report: Report, composition: dict[str, Any], store: Any, prior: PriorState | None) -> None:
+def expand_compact(report: Report, composition: dict[str, Any], store: Any, packet: Any, prior: PriorState | None) -> None:
     """Expand compact authoring shortcuts into canonical composition fields before accounting and compose."""
     context = object_or_empty(store.get("context")) if isinstance(store, dict) else {}
     run = object_or_empty(composition.get("run"))
     record = composition.get("record")
     if not isinstance(record, dict):
         return
-    if "repository" not in record and text_or_none(context.get("repository")) is not None:
-        record["repository"] = text_or_none(context.get("repository"))
+    if "repository" not in record:
+        repository = text_or_none(context.get("repository"))
+        if repository is None and isinstance(packet, dict):
+            repository = rc.repository_name(text_or_none(packet.get("repository_url")) or "")
+        if repository is not None:
+            record["repository"] = repository
     # Explicit `"files": "all-reviewed"` opt-in, gated to first full reviews with complete diff delivery.
     if record.get("files") == "all-reviewed":
         # A full follow-up omits run.prior_head even when the store was built with --prior-head.
@@ -2616,7 +2663,7 @@ def derive(args: argparse.Namespace, private: Path, composition: Any, packet: An
     if isinstance(composition.get("run"), dict):
         normalize_issues(report, composition["run"], *known_repository(composition.get("record"), packet, store))
         derive_run(report, composition["run"], packet, store)
-    expand_compact(report, composition, store, prior)
+    expand_compact(report, composition, store, packet, prior)
     record = composition.get("record")
     if not isinstance(record, dict):
         return composition, report.lines
