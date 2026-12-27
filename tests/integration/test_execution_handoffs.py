@@ -62,6 +62,7 @@ class ExecutionHandoffs(unittest.TestCase):
                   "List required checks that still lack evidence separately from optional gaps")
         rules = {(IMPLEMENT, "inspection-only.md"): ("Missing optional checks never block publication", "`Incomplete`. Stop at the gate", "Don't push"),
                  (ADDRESSER, "addressing-protocol.md"): ("missing optional checks without blocking publication",
+                                                         "which checks the user or caller requires", "every result you reuse",
                                                          "block publication if a required check", "stop before pushing, replying or resolving threads")}
         for (skill, name), own in rules.items():
             text = (SKILLS / skill / "references" / name).read_text(encoding="utf-8")

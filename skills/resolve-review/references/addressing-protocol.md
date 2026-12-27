@@ -128,7 +128,7 @@ Trace the code. Use results the user supplied, earlier checks or CI only when th
 
 `none` makes no check required. A check is required only if the user, the caller, an issue or spec, or an existing base-branch rule calls for it. Continue without asking. Report missing optional checks without blocking publication.
 
-- As addresser, write the regression test where feasible and say you haven't run it. Start the independent review even with gaps. Give each reviewer the location of supplied results along with the spec.
+- As addresser, write the regression test where feasible and say you haven't run it. Start the independent review even with gaps. Tell each reviewer which checks the user or caller requires and where to find the spec and every result you reuse.
 - As reviewer, block publication if a required check for this change lacks usable evidence. Name each such check.
 - As addresser, finish all other work first. If only required evidence is missing, stop before pushing, replying or resolving threads. Don't repeat the review for the same missing evidence.
 
