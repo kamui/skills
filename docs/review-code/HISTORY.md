@@ -1779,3 +1779,7 @@ Four first reviews of [#487](https://github.com/kamui/skills/pull/487) ran befor
 `v5b-57` joins the two searches and recorded candidates of `v5b-46` with the admission rules of `v5b-56`. Each `keep` answer states a private likelihood. A new `left_out` answer names the harm and the rule when a true candidate isn't worth raising, and `drop` now means disproved. Each candidate is one failure, so the rules for grouping cases under one finding are gone. So are the numbered `leads`.
 
 The two parts were measured separately. The combination hasn't been.
+
+## Candidate code spans (`v5b-59`)
+
+`v5b-57` used the conservative claim check’s one-line span matcher to split fields and format text. That could shift the remaining fields after an escaped backslash or collapse literal spaces in a multiline fix. `v5b-59` corrects those two cases. The claim check keeps its earlier boundaries.

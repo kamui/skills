@@ -492,6 +492,20 @@ class Candidates(unittest.TestCase):
         out = self.finalize({"A1": keep, "A2": keep}, code=1)
         self.assertEqual(out.count("add `at`"), 2)
 
+    def test_backslash_pairs_before_code_leave_the_pipe_in_its_field(self):
+        self.build()
+        expected = []
+        rows = []
+        for count in range(5):
+            prefix = "It calls " + "\\" * count
+            rows.append(line(trigger=prefix + "`a | b` first.", result="Wrong.", fix="Fix it."))
+            if count % 2:
+                expected.append((prefix + "`a.", "b` first.", "Wrong.", "Fix it."))
+            else:
+                expected.append((prefix + "`a | b` first.", "Wrong.", "Fix it.", ""))
+        self.record("A", *rows)
+        self.assertEqual([(i["trigger"], i["result"], i["fix"], i["doubt"]) for i in self.lists()["A"]["items"]], expected)
+
     def test_a_row_with_the_fields_of_a_candidate_is_one(self):
         """The file a row names may look like list syntax, and may be changed or not. The row reads the same."""
         rows = [row for name in ("none", "A1") for row in (line(name), line(name, "Again.", "Wrong.", "Fix it.", "Is it?"))]
@@ -537,12 +551,12 @@ class Candidates(unittest.TestCase):
         self.assertEqual(self.lists()["A"]["items"][0]["result"], "It prints `a  b` and stops.")
         block = "```suggestion\n    if x:\n        return  c\n```"
         keep = {"keep": "P2 consider bug normal"}
-        self.finalize({"A1": keep, "A2": {**keep, "fix": f"Return   `c`\n\n{block}\nThen test\nit"},
+        self.finalize({"A1": keep, "A2": {**keep, "fix": f"Return   `a  b\r\nc`\n\n{block}\nThen test\nit"},
                        "A3": {**keep, "fix": f"Return `c`.\n~~~diff\n-  never\n~~~", "result": "It fails:\n```\nnever  ends\n```", "fix_at": "lib/x.py:3"}})
         batch = json.loads((self.private / "batch.json").read_text(encoding="utf-8"))
         first, second, third = (comment["body"] for comment in batch["comments"])
         self.assertIn("**[P2] [consider] Print `x  y`**\n\nA caller passes 1. It prints `a  b` and stops.", first)
-        self.assertIn(f"**[P2] [consider] Return `c`**\n\nA caller passes 1. `f0` returns the wrong value. Then test it.\n\n{block}\n", second)
+        self.assertIn(f"**[P2] [consider] Return `a  b c`**\n\nA caller passes 1. `f0` returns the wrong value. Then test it.\n\n{block}\n", second)
         self.assertIn("**[P2] [consider] Return `c`**\n\nA caller passes 1. It fails: In `lib/x.py`:\n\n```\nnever  ends\n```\n\n~~~diff\n-  never\n~~~\n", third)
 
     def test_only_code_that_is_clearly_code_is_skipped(self):
@@ -561,6 +575,7 @@ class Candidates(unittest.TestCase):
         inside = ("`it always` fails.", "``it ` always`` fails.", "It fails:\n```\nalways\n```\nand `never` here.", "It fails:\n~~~~\n~~~\nalways\n~~~~")
         claims = ("It fails `x`always.", "It always`x` fails.", "One ` mark.\n***\nIt always fails ` here.", "One ` mark.\n---\nIt always fails ` here.", "One ` mark.\n\nIt always fails ` here.",
                   "> A `span\n> always` here.", "A span `with\n2. always` here.", "One ` mark\n`always` c", "\\`It always fails\\`.",
+                  r"It calls \\`always` here.",
                   "- ```\n  x\n  ```\nIt always fails.\n- ```\n  y\n  ```", "- One\n  ```\n  x\nIt always fails.\n```", "- ~~~\n  x\n  ~~~\nIt always fails.")
         for evidence, words in (*((text, []) for text in inside), *((text, ["`always`"]) for text in claims)):
             with self.subTest(evidence=evidence):
