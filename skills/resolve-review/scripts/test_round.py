@@ -586,13 +586,17 @@ class Round(unittest.TestCase):
         self.assertEqual(default.replace(str(private), "DIR"),
                          explicit.replace(explicit.splitlines()[-1].removeprefix("inventory "), "DIR"))
         self.assertIn("round.py check --before", default)
-        self.assertNotIn("Inspection only", default + self.run_cli("brief", private))
+        self.assertNotRegex(default + self.run_cli("brief", private), "Inspection only|execution=none")
         output, directory = self.inspect()
-        self.assertTrue(output.startswith("## Inspection only\n"), output[:80])
+        self.assertRegex(output, r"\AThis round uses execution=none\..+\n\n## Inspection only\n")
         self.assertIn("\n## Reused and CI evidence\n", output)
         self.assertNotIn("round.py check", output)
-        for rules in ("\n## Inspection only\n", "## Reused and CI evidence\n", "\n## Independent review\n"):
-            self.assertIn(rules, "\n" + self.run_cli("brief", directory))
+        brief = self.run_cli("brief", directory)
+        for rules in ("\n## Inspection only\n", "\n## Reused and CI evidence\n", "\n## Independent review\n"):
+            self.assertIn(rules, brief)
+        notice = brief.splitlines()[0]
+        self.assertTrue(notice.startswith("This round uses execution=none."), notice)
+        self.assertEqual(brief.splitlines()[-2], notice)
 
     def test_none_refuses_every_check_in_the_round(self):
         self.data["head"] = self.commit(source="value = 1\n")

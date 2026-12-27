@@ -38,6 +38,7 @@ REVIEWER_SECTIONS = ("Independent review", "Reading a finding", "Rating a findin
 RECOVERY_SECTIONS = ("Independent review", "Reused and CI evidence", "GitHub verbs", "Collecting review activity",
                      "Reading check runs", "Manual steps", "Thread write loop")
 INSPECTION_SECTIONS = ("Inspection only", "Reused and CI evidence")
+INSPECTING = "This round uses execution=none. Run no project code for verification. Skip tests, probes and imports of project modules, even in a temporary copy. The Inspection only rules override instructions here to run checks or probes."
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/agents/issue-tracker.md")
 # Without these, a repository's or user's Git setup can empty, reorder, recolor or drop what a diff shows.
 RAW_DIFF = ("-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=none")
@@ -195,6 +196,7 @@ def print_code(directory):
 def inventory(args):
     inspecting = args.execution == "none"
     if inspecting:
+        print(INSPECTING + "\n")
         print_sections(INSPECTION_SECTIONS)
     directory = collect(args.owner, args.repo, args.number, args.execution)
     target = [args.owner, args.repo, args.number]
@@ -270,8 +272,10 @@ def brief(args):
     directory, state = args.directory, inputs()
     if not state["clean"]:
         raise ValueError("commit or remove local changes before review")
-    first = read(directory / "pr.json")["headRefOid"]
-    print_sections(REVIEWER_SECTIONS + (INSPECTION_SECTIONS if inspection_only(directory) else ()))
+    first, inspecting = read(directory / "pr.json")["headRefOid"], inspection_only(directory)
+    if inspecting:
+        print(INSPECTING + "\n")
+    print_sections(REVIEWER_SECTIONS + (INSPECTION_SECTIONS if inspecting else ()))
     print_feedback(directory)
     for entry in records(directory / "checks.jsonl"):
         if entry["exit"] is not None:
@@ -279,6 +283,8 @@ def brief(args):
     print_code(directory)
     print_change(first)
     emit({"original_head": first, "final_head": state["head"]})
+    if inspecting:
+        print(INSPECTING)
     print(f"Submit the assessment with: python3 {Path(__file__).resolve()} drafts --assess {directory.resolve()} <<'EOF'")
 
 

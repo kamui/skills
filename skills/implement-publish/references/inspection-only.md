@@ -1,6 +1,6 @@
 # Inspection only
 
-With `execution=none`, run no project code for verification. This overrides instructions to run checks in `SKILL.md` and any skill the user names. Skip tests, probes, builds, linters, acceptance exercises, installs and setup, both before review and after fixes. Never run them by another route or through a subagent.
+With `execution=none`, run no project code for verification. This overrides instructions to run checks in `SKILL.md` and any skill the user names. Skip tests, probes, builds, linters, acceptance exercises, installs and setup, both before review and after fixes. Don't import the project's modules. The same limits apply to a copy in a temporary directory. Never run checks by another route or through a subagent.
 
 Use Git and trusted review scripts and read CI results as usual. Harness restrictions and publication rules still apply. Never bypass a Git hook, even if it runs project code.
 

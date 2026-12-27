@@ -120,7 +120,7 @@ Run commands as `check [--before PATH ...] DIR COMMAND [ARG ...]`, which records
 
 ### Inspection only
 
-With `execution=none`, the addresser and independent reviewer run no project code for verification. These rules override conflicting instructions in this protocol and `SKILL.md`. Skip tests, probes, builds, linters, installs and setup. Don't run `check` with or without `--before`. Don't retry checks after corrections or run them by another route, including through a subagent.
+With `execution=none`, the addresser and independent reviewer run no project code for verification. These rules override conflicting instructions in this protocol and `SKILL.md`, including the probes in Independent review. Skip tests, probes, builds, linters, installs and setup. Don't import the project's modules. The same limits apply to a copy in a temporary directory. Don't run `check` with or without `--before`. Don't retry checks after corrections or run them by another route, including through a subagent.
 
 Use Git and `round.py` and read CI results as usual. Harness restrictions and publication rules still apply. Never bypass a Git hook, even if it runs project code.
 
