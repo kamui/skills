@@ -158,6 +158,18 @@ class TrustedValidator(unittest.TestCase):
                 # A directory reported to a review child never reaches the caller, so the caller loads the skill.
                 self.assertIn("without starting a review", rule)
 
+    def test_both_callers_run_the_review_from_the_installed_copy(self):
+        # A review run from another listed copy follows that copy's instructions, and gating refuses its workflow version.
+        for path in (chains.IMPLEMENT, PUBLISHER):
+            starts = [line for line in re.split(r"(?<=\.)\s", path.read_text(encoding="utf-8")) if "`mode: one-shot`" in line]
+            with self.subTest(skill=path.parent.name):
+                self.assertEqual(len(starts), 1, starts)
+                self.assertIn(INSTALLED, starts[0])
+        # A review child sees its own harness's list, so the publisher hands it the directory.
+        handoff = [line for line in PUBLISHER.read_text(encoding="utf-8").splitlines() if "Give the review child" in line]
+        self.assertEqual(len(handoff), 1, handoff)
+        self.assertIn(INSTALLED, handoff[0])
+
     def test_every_validator_and_reloaded_instruction_uses_the_installed_root(self):
         for path in CALLERS:
             text = path.read_text(encoding="utf-8")
