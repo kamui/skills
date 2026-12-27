@@ -45,6 +45,7 @@ COLLECTIONS = ("inline-comments", "reviews", "general-comments", "threads")
 PENDING = "minor findings without a disposition"
 MINOR_DISPOSITIONS = ("implemented", "already-addressed", "declined", "needs-info", "blocked")
 CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[`~]*\s*$", re.DOTALL | re.MULTILINE)
+SUMMARY_ANCHOR = re.compile(r"^anchor \[?`([^`\n]+):(\d+)(?:-\d+)?`", re.MULTILINE)
 FIELDS = ("id", "commit_id", "state", "path", "line", "original_line", "in_reply_to_id",
           "pull_request_review_id", "html_url", "body", "firstCommentId", "isResolved", "isOutdated")
 
@@ -123,15 +124,20 @@ def trailers(row, kind):
         yield dict(token.partition("=")[::2] for token in fields.split())
 
 
-def pending_minor(directory):
-    """The P3 ids each reviewer's latest summary carries that no later general comment gives a disposition."""
+def latest_reviews(directory):
+    """Each reviewer's latest review with a run trailer."""
     latest = {}
     for review in sorted(read(directory / "reviews.json"), key=lambda row: row.get("submitted_at") or ""):
         if review.get("submitted_at") and any(trailers(review, "review-run")):
             latest[(review.get("user") or {}).get("login")] = review
+    return list(latest.values())
+
+
+def pending_minor(directory):
+    """The P3 ids each reviewer's latest summary carries that no later general comment gives a disposition."""
     comments = [(max(row.get("created_at") or "", row.get("updated_at") or ""), fields["to"])
                 for row in read(directory / "general-comments.json") for fields in trailers(row, "reply") if "to" in fields]
-    return [fields["id"] for review in latest.values() for fields in trailers(review, "finding")
+    return [fields["id"] for review in latest_reviews(directory) for fields in trailers(review, "finding")
             if fields.get("priority") == "P3"
             and not any(to == fields["id"] and stamp > review["submitted_at"] for stamp, to in comments)]
 
@@ -150,6 +156,11 @@ def print_code(directory):
     for path in changed.stdout.split("\0"):
         if path:
             spots.setdefault(path, [])
+    # A minor finding has no comment, only its summary entry's anchor, which is free text and may name any path.
+    for review in latest_reviews(directory):
+        for path, line in SUMMARY_ANCHOR.findall(review["body"]):
+            if path in spots:
+                spots[path].append(int(line))
     left, hidden = CODE_BUDGET, []
     for path, lines in spots.items():
         file = root / path

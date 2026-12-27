@@ -218,6 +218,12 @@ class Round(unittest.TestCase):
         self.assertIn("1\tchanged = 1", output)
         self.assertIn("500\tline500 = 500", output)
         self.assertNotIn("line600 = 600", output)
+        self.data["reviews"] = [self.minor_review("big/a", body="anchor [`big.py:700-702`](url)\n<!-- review-run head=a -->")]
+        self.assertIn("700\tline700 = 700", self.run_cli("inventory", "demo", "repo", "17"))
+        self.data["reviews"][0]["body"] = self.data["reviews"][0]["body"].replace("big.py", "../outside.txt")
+        (self.root / "outside.txt").write_text("private\n", encoding="utf-8")
+        self.assertNotIn("private", self.run_cli("inventory", "demo", "repo", "17"))
+        self.data["reviews"] = []
         self.assertIn('{"repository instructions":["README.md"]}', output)
         self.assertIn('{"not shown":["huge.py"]}', output)
         (self.repo / "small.py").write_text("dirty = 1\n", encoding="utf-8")

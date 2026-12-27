@@ -492,6 +492,11 @@ def is_minor(item: dict[str, Any]) -> bool:
     return item.get("type") == "finding" and item.get("priority") == MINOR
 
 
+def minor_prose(item: dict[str, Any]) -> str:
+    """The title and prose of a minor finding as its summary entry shows them, after the entry's number."""
+    return str(item.get("markdown")).removeprefix(f"**[{MINOR}] [consider] ")
+
+
 def referenced_items(items: Any) -> list[tuple[int, dict[str, Any]]]:
     if not isinstance(items, list):
         return []
@@ -531,8 +536,15 @@ def check_summary_references(report: Report, body: str, summary: dict[str, Any],
     when ``repository_url`` is present, every blob link in the body outside
     those generated fragments points at the run head — the fragments are the
     only place a merge-base link (a ``LEFT`` file anchor, or a minor finding's
-    ``LEFT`` line) may appear.
+    ``LEFT`` line) may appear. A minor finding's own prose is free text, as it
+    would be in a comment, so none of these rules read it.
     """
+    for index, item in referenced_items(items):
+        if is_minor(item):
+            if mask_code(body).count(str(item.get("trailer"))) != 1:
+                report.add(f"summary.body[items[{index}]]", SUMMARY_REFERENCE,
+                           f"a `{MINOR}` finding has no comment, so the summary carries its trailer once, outside code")
+            body = body.replace(minor_prose(item), "", 1)
     run = run_identity(summary, run_fields)
     if run is None:
         return  # the trailer rules already reported the unusable head
@@ -561,8 +573,6 @@ def check_summary_references(report: Report, body: str, summary: dict[str, Any],
             report.add(location, SUMMARY_REFERENCE, "the summary renders a fix but the item has none")
         if item.get("fix") is not None:
             expected_fixes += 1
-        if is_minor(item) and mask_code(body).count(str(item.get("trailer"))) != 1:
-            report.add(location, SUMMARY_REFERENCE, f"a `{MINOR}` finding has no comment, so the summary carries its trailer once, outside code")
     anchors = len(SUMMARY_ANCHOR_ENTRY_RE.findall(body))
     if anchors != len(referenced):
         report.add(
@@ -1670,8 +1680,7 @@ def body_carried(item: dict[str, Any], fragment: str) -> str:
 
 def minor_entry(number: int, item: dict[str, Any], fragment: str) -> str:
     """One numbered entry; the hidden trailer keeps the priority, action and stable id."""
-    prose = item["markdown"].removeprefix(f"**[{item['priority']}] [{item['action']}] ")
-    return f"**{number}. {prose}\n\n{fragment}\n\n{item['trailer']}"
+    return f"**{number}. {minor_prose(item)}\n\n{fragment}\n\n{item['trailer']}"
 
 
 def compose_body(

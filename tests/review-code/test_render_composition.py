@@ -643,6 +643,9 @@ def minor_findings() -> None:
         broken = copy.deepcopy(payload)
         broken["summary"]["body"] = broken["summary"]["body"].replace(*change)
         assert any("carries its trailer once" in line for line in vr.validate(broken)), (name, vr.validate(broken))
+    quoting = consider(title="Fix the anchor `#setup`", trigger="A reader follows the anchor `#setup`; fix `parse` first.",
+                       impact="https://github.com/other/lib/blob/v1/a.py shows the same bug.", change="Fix the anchor `#setup`. Test it.")
+    composed(review(quoting, consider(**MINOR_FILE)), "prose that reads like a coordinate or links elsewhere")
     refused(review(consider(change="Do it.\n```\nunclosed"), consider(**MINOR_FILE)), vr.SUMMARY_REFERENCE, "an open fence would swallow later entries")
     print("ok minor findings: one numbered section, no comments, expanded only when nothing else needs attention")
 
