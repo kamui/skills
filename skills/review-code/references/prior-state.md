@@ -12,7 +12,7 @@ Return `duplicate-review` (existing URL; rerun with shortcut `off` only on reque
 
 Inspect the `delta-*` sections of the `--prior-head` store. Review `delta-diff` (`--section delta-diff`) and set `run.prior_head` to the full 40-character `--prior-head` SHA when all hold: `ancestor: yes`, `merge-base-unchanged: yes`, prior trailer has `files=complete` (or `coverage=complete` if no `files` key), and `delta-overlap` shows bounded interactions. Otherwise review the full diff, omit `run.prior_head`, and record the failed condition. Widen a delta to the full enclosing range at head when a hunk overlaps an open prior finding. Choose the scope before you start the search, because you cannot pass `--brief` when building a `--prior-head` store.
 
-At an unchanged head, always review the full diff and omit `run.prior_head` if this run's setting differs from `execution` in the pull request trailer or `run.execution` in a local `prior_record`, counting a missing field as `auto`.
+At an unchanged head, review the full diff and omit `run.prior_head` if the setting differs from the pull request trailer's `execution` or a local `prior_record`'s `run.execution`, counting a missing field as `auto`. This full re-review lifts the `consider` limit below.
 
 When `ancestor: yes`, even on a full diff, report a new `consider` finding only if changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a prior question or `Unfinished verification` item. For candidates omitted under this limit, name the harm and cite `outside re-review scope` in `left_out`. A requested full re-review lifts the limit.
 
