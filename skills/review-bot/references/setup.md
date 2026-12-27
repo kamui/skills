@@ -58,6 +58,8 @@ Paste into `docs/agents/issue-tracker.md`:
 - **Client id**: <Client ID>
 ```
 
+When migrating from **Review-token command**, remove the field and declare the app and client id above. Install its key on each publishing machine, then run the installed helper's `whoami --tracker` from the checkout against the base repository. A checkout with only the old field uses the authenticated user and records why gating was withheld.
+
 ## GitHub Enterprise
 
 Pass `--api https://<host>/api/v3` (or set `REVIEW_BOT_API`); the GraphQL endpoint `https://<host>/api/graphql` is derived from it. On a python.org macOS build without root certificates, run `Install Certificates.command` from the Python application folder or point `SSL_CERT_FILE` at a CA bundle; the script names both on a TLS verification failure.

@@ -137,7 +137,7 @@ It requires `implement-publish`, `review-code-publish`, `resolve-review`, and `r
 
 ### `review-bot`
 
-Optional. Mints a GitHub App's installation token and resolves the identity a repository declares as its reviewing app, so a review can publish as the app rather than as the pull request's author. Its script, `scripts/review_token.py`, has two subcommands: `token` prints a short-lived token scoped to one named repository, and `whoami` reports the app, both login forms, the installation, and the exact review-token command a publisher runs. A dependent calls its Resolve entry point with the client id and the pull request's base repository, and on any failure (not installed, no key, key unreadable, app not installed on the repository, forge refusal, network failure) falls back to the authenticated user and withholds gating. A person invokes it as `$review-bot` to create and install the app and place the key; see [Reviewing as a GitHub App](#reviewing-as-a-github-app).
+Optional. Mints a GitHub App's installation token and resolves the identity a repository declares as its reviewing app, so a review can publish as the app rather than as the pull request's author. Its script, `scripts/review_token.py`, has two subcommands: `token` prints a short-lived token scoped to one named repository, and `whoami` reports the app, both login forms, the installation, and the exact review-token command a publisher runs. A dependent calls its Resolve entry point with the pull request's base repository and the helper reads the client id from the tracker doc, and on any failure (not installed, no key, key unreadable, app not installed on the repository, forge refusal, network failure) falls back to the authenticated user and withholds gating. A person invokes it as `$review-bot` to create and install the app and place the key; see [Reviewing as a GitHub App](#reviewing-as-a-github-app).
 
 ```text
 $review-bot
@@ -184,7 +184,7 @@ A repository that wants its reviews published under a GitHub App declares the ap
 - **Client id**: <client id>
 ```
 
-An optional third field, **Review-token command**, gives a literal shell command for a repository whose token comes from somewhere else; when present it is used as-is. Creating the app, choosing its permissions, installing it on every reviewed repository, and placing its private key at `~/.config/review-bot/<client id>.pem` are walked through in [`skills/review-bot/references/setup.md`](skills/review-bot/references/setup.md). The key is the only per-machine item and never lives in a repository or under the synced skills directory.
+Remove any legacy **Review-token command** field. Reviewers use the installed `review-bot` helper and the two fields above. Install the app on the base repository and place its private key at `~/.config/review-bot/<client id>.pem` on the publishing machine. An unavailable app provider falls back to the authenticated user with gating withheld. See the [setup and migration guide](skills/review-bot/references/setup.md).
 
 ## The review handoff
 

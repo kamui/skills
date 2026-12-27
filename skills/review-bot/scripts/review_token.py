@@ -2,7 +2,7 @@
 """Mint a GitHub App installation token and report the app's identity.
 
 Usage: python3 scripts/review_token.py token --client-id ID OWNER/REPO
-       python3 scripts/review_token.py whoami --client-id ID OWNER/REPO
+       python3 scripts/review_token.py whoami (--client-id ID | --tracker) OWNER/REPO
 
 Inputs: the app's client id, the repository the token is scoped to (always
 named; never inferred from a remote), and the app's private key, resolved as
@@ -12,7 +12,8 @@ named; never inferred from a remote), and the app's private key, resolved as
 Enterprise). REVIEW_BOT_CACHE_DIR replaces ~/.cache/review-bot, where minted
 tokens live under <client id>/<owner>/<repo>.json (directories 700, files
 600) and are reused while more than five minutes remain; REVIEW_BOT_NO_CACHE=1
-always mints. No config file is read.
+always mints. --tracker reads the Reviewing identity block in the checkout's
+docs/agents/issue-tracker.md.
 
 `token` prints the installation token, and nothing else, on stdout. `whoami`
 prints the app's name and slug, its REST login (<slug>[bot]), its GraphQL
@@ -36,6 +37,7 @@ import base64
 import datetime as dt
 import json
 import os
+import re
 import shlex
 import ssl
 import stat
@@ -67,9 +69,41 @@ def b64url(data: bytes) -> str:
 
 def split_repo(value: str) -> tuple[str, str]:
     owner, sep, name = value.partition("/")
-    if not sep or not owner or not name or "/" in name or ".." in (owner, name):
+    if (not sep or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", owner)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", "..")):
         raise argparse.ArgumentTypeError("repository must be OWNER/REPO")
     return owner, name
+
+
+def client_id(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value):
+        raise argparse.ArgumentTypeError("invalid reviewing app client id")
+    return value
+
+
+def tracker_client_id() -> str:
+    try:
+        lines = Path("docs/agents/issue-tracker.md").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise Unavailable(f"could not read reviewing identity: {error}") from error
+    section = False
+    fields = {}
+    for line in lines:
+        if re.match(r"^#{1,2}\s", line):
+            section = line.strip() == "## Reviewing identity"
+        if section:
+            field = re.fullmatch(r"- \*\*(Reviewing app|Client id)\*\*:[ \t]*(.*)", line.strip())
+            if field:
+                name, value = field.groups()
+                if name in fields:
+                    raise Unavailable(f"duplicate {name} in reviewing identity")
+                fields[name] = value
+    if not fields.get("Reviewing app") or not fields.get("Client id"):
+        raise Unavailable("missing reviewing app or client id in tracker doc")
+    try:
+        return client_id(fields["Client id"])
+    except argparse.ArgumentTypeError as error:
+        raise Unavailable(str(error)) from error
 
 
 def graphql_url(api: str) -> str:
@@ -287,7 +321,6 @@ def cmd_whoami(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Mint a GitHub App installation token or report the app's identity.")
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--client-id", required=True, help="the app's client id, the JWT issuer")
     common.add_argument("--key", help="private key path; else REVIEW_BOT_KEY, then ~/.config/review-bot")
     common.add_argument(
         "--api",
@@ -296,13 +329,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     common.add_argument("repo", type=split_repo, metavar="OWNER/REPO", help="the repository the token is scoped to")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("token", parents=[common], help="print an installation token on stdout").set_defaults(run=cmd_token)
-    subparsers.add_parser("whoami", parents=[common], help="report the app, its logins, and the installation").set_defaults(
-        run=cmd_whoami
-    )
+    token = subparsers.add_parser("token", parents=[common], help="print an installation token on stdout")
+    token.add_argument("--client-id", type=client_id, required=True)
+    token.set_defaults(run=cmd_token)
+    whoami = subparsers.add_parser("whoami", parents=[common], help="report the app, its logins, and the installation")
+    identity = whoami.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--client-id", type=client_id)
+    identity.add_argument("--tracker", action="store_true", help="read the checkout's reviewing identity block")
+    whoami.set_defaults(run=cmd_whoami)
     args = parser.parse_args(argv)
     args.api = args.api.rstrip("/")
     try:
+        if args.client_id is None:
+            args.client_id = tracker_client_id()
         return args.run(args)
     except Refused as error:
         print(f"review_token: {error}", file=sys.stderr)

@@ -35,14 +35,13 @@ Reviewing and replying on a pull request needs verbs this file does not carry (b
 - **Reviewing app**: NitpikBot
 - **Client id**: Iv23liUX65fu007Gg3DF
 
-Resolve the app through the optional `review-bot` skill using this client id and the pull request's base repository. It returns the reviewer login and review-token command. The key belongs at `~/.config/review-bot/Iv23liUX65fu007Gg3DF.pem`, or the path in `REVIEW_BOT_KEY`, and never in a repository or the synced skills directory.
+Resolve the app with the installed `review-bot` helper's `whoami --tracker` against the pull request's base repository. It returns the reviewer login and review-token command. The key belongs at `~/.config/review-bot/Iv23liUX65fu007Gg3DF.pem`, or the path in `REVIEW_BOT_KEY`.
 
-- **Literal override**: a repository may add a **Review-token command** field for another token source. Use it as-is without consulting `review-bot`.
-- **Ad-hoc calls**: `GH_TOKEN=$(python3 <path> token --client-id Iv23liUX65fu007Gg3DF kamui/skills) gh …`, using the script path returned by `review-bot` and preserving its shell quoting. Keep the token in the environment rather than in a command line.
+- Remove any legacy **Review-token command** field. Install the reviewing app and configure its private key on each publishing machine as described in the [setup guide](../../skills/review-bot/references/setup.md).
 - **Everything else stays the human's**: commits, pushes, opening pull requests, replies to review comments, and addressing summaries. An addressing round has to come from the pull-request author.
 - **The suffix differs by API**: REST calls this identity `nitpikbot[bot]` and GraphQL calls it `nitpikbot`. Compare logins with a trailing `[bot]` ignored on both sides.
 - **No re-review request**: GitHub routes review requests to users and teams only, and `@nitpikbot[bot]` notifies nobody. An addressing round asks this reviewer for nothing; whatever runs the app starts the next review.
-- **Fallback**: if `review-bot` is absent or returns any `unavailable` result, publish as the authenticated user, record the reason in the report, and withhold gating. A literal command that is absent, fails, or cannot authenticate takes the same fallback. Resolution never stops the run; a token refused at publication still stops the write.
+- **Fallback**: if `review-bot` is absent or returns any `unavailable` result, publish as the authenticated user, record the reason in the report, and withhold gating. Resolution never stops the run; a token refused at publication still stops the write.
 
 ## When a skill says "publish to the issue tracker"
 

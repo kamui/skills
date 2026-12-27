@@ -21,5 +21,5 @@ The GitHub App a repository declares as the identity its reviews publish under.
 _Avoid_: bot, nitpikbot
 
 **Review-token command**:
-The shell command a publisher runs to obtain the reviewing app's short-lived token, produced by `review-bot` or given literally in the tracker doc.
+The shell command a publisher runs to obtain the reviewing app's short-lived token, returned by the installed `review-bot` helper for the base repository.
 _Avoid_: token script, auth command
