@@ -26,11 +26,13 @@ sys.path[:0] = [str(ROOT / "skills/review-code/scripts"), str(ROOT / "skills/res
 import render_review
 import review_fixtures as fixtures
 import round as addressing
+import test_execution
 
 HEAD, FIXED = fixtures.HEAD, "f" * 40
 APP, AUTHOR, PERSON = {"login": "app[bot]", "type": "Bot"}, {"login": "author", "type": "User"}, {"login": "person", "type": "User"}
 REQUIRED = fixtures.pending_work("migration-check", "a run of the migration check")
 SHOWN = ["`migration-check` — Nothing has settled `migration-check`. Settled by: a run of the migration check"]
+GATE = ["status Approved", "coverage complete"]
 OPTIONAL_GAP = "The unit tests were not run; no rule requires them."
 
 
@@ -54,6 +56,26 @@ def published(status, *, missing=(), findings=(), questions=(), priors=(), execu
 
 def at(hour):
     return f"2026-09-01T{hour:02}:00:00Z"
+
+
+class BeforeThePullRequest(unittest.TestCase):
+    def test_a_blocked_gate_opens_only_for_a_supplied_result(self):
+        local = test_execution.Execution()
+        local.setUp()
+        self.addCleanup(local.doCleanups)
+
+        def gate(**outcome):
+            local.build("--execution", "none")
+            local.finalize(record=local.record(**{k: v for k, v in outcome.items() if k != "status"}), status=outcome["status"])
+            record = local.review.private / "record.json"
+            head = local.review.git("rev-parse", "topic")
+            shown = local.review.script(render_review.__file__, "--check", "--head", head, "--lineage", record, local.review.private)
+            return shown.splitlines()[:2]
+
+        self.assertEqual(gate(status="Incomplete", outstanding=[REQUIRED]), ["status Incomplete", "coverage incomplete"])
+        supplied = {"check": "migration check", "head": "head", "outcome": "accepted", "reason": "The user's run at this head passed."}
+        self.assertEqual(gate(status="Approved", checks=[supplied]), GATE)
+        self.assertEqual(gate(status="Approved"), GATE, "a missing optional check does not block")
 
 
 class Delivery(unittest.TestCase):
@@ -133,12 +155,13 @@ class Delivery(unittest.TestCase):
             self.comment("This also breaks the export.", 3, where="inline-comments", in_reply_to_id=102)
             self.assertEqual(self.remaining()[1:], (SHOWN, ["unresolved thread", "unaddressed"]))
 
-    def test_the_reviewers_own_replies_and_status_comments_are_not_feedback(self):
+    def test_the_reviewers_own_replies_are_not_feedback(self):
         self.review(published("Incomplete", missing=[REQUIRED]), 2)
         self.comment("Still open.\n\n<!-- prior-item id=queue/label classification=fixed head=a -->", 3, APP, "inline-comments", in_reply_to_id=1)
-        self.comment("Coverage 91%", 3, {"login": "coverage[bot]", "type": "Bot"})
         self.review("", 3, PERSON)
         self.assertEqual(self.remaining()[1:], (SHOWN, []))
+        self.comment("The export drops the currency column.", 4, {"login": "other-reviewer[bot]", "type": "Bot"})
+        self.assertEqual(self.remaining()[1:], (SHOWN, ["unaddressed"]), "another bot's comment may be a review")
 
     def test_a_round_without_progress_leaves_the_same_verification_missing(self):
         self.review(published("Incomplete", missing=[REQUIRED], findings=[fixtures.consider()]), 1)

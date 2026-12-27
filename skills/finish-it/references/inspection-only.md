@@ -4,7 +4,7 @@
 
 Keep `execution=none`. Run no project code for verification here or through subagents. Never bypass a Git hook, even if it runs project code. Never switch to `auto` or ask on the pull request for permission to run a check.
 
-Quote user-supplied results with their heads as packet evidence for implement and resolve. Include them as review instructions at every review to disable the duplicate-review shortcut.
+Quote user-supplied results with their heads as packet evidence for implement and resolve. Include them as review instructions at every review to disable the duplicate-review shortcut. Tell the reviewer to publish only the check's name, head and outcome. Never publish private commands or local paths.
 
 Ask each step to report skipped checks by head, required and optional separately. Include required checks satisfied under that step's evidence rules. Missing evidence never counts as approval.
 
@@ -27,7 +27,7 @@ Stop when all hold:
 - The review is `Incomplete` at the live head with `execution=none`.
 - `missing verification` is nonempty. Each item requires running project code and lacks usable evidence.
 - No relevant CI check at this head has finished since the review or is still running.
-- `other open items` is empty or contains only `unaddressed` feedback clearly asking for nothing, such as "thanks".
+- `other open items` is empty or contains only `unaddressed` items that ask for nothing, such as "thanks" or a coverage report with no feedback. Treat review feedback from bots as actionable.
 
 **At entry**, if the table says rounds and all conditions hold, run step 5 once, uncounted. This catches changed issue text or base rules. Do the same if only user-supplied results or CI checks at this head that finished since the review prevent the stop. Name those checks in the review instructions to prevent `duplicate-review`. Run `remaining` again and apply all conditions. Disregard a result if a newer review still lists its check as missing.
 
@@ -47,4 +47,6 @@ Report privately on every exit, even before a pull request exists:
 - List required checks that still lack evidence separately from optional gaps. Combine repeats across steps, naming each affected pull request head or local commit.
 - List checks later satisfied separately with the evidence and head it covers. Earlier results count at the final head only under the reuse rules.
 
-The user can supply a result for that head or choose another setting on rerun. Keep commands, local paths, the setting and rerun guidance out of issues created from prose, pull request descriptions, replies and addressing summaries. Preserve the rendered review.
+The user can supply a result or change the setting on rerun. A rerun starts at the pull request's live head. To use a result for an unpushed fix, the user pushes that commit first, then reruns with the result. Before a pull request exists, `implement-publish` continues on the local branch.
+
+Keep commands, local paths, the setting and rerun guidance out of issues created from prose, pull request descriptions, replies and addressing summaries. Preserve the rendered review.

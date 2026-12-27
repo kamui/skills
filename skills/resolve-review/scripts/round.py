@@ -251,14 +251,17 @@ def remaining(args):
     review = max(reviews, key=stamp)
     body, run = review["body"], list(trailers(review, "review-run"))[-1]
     status = re.match(r"\*\*([^*(]+?)(?: \(advisory\))?\*\*", body)
-    addressed = max((stamp(row) for row in rows["general-comments"]
-                     if any(trailers(row, "addressed")) or (row.get("body") or "").startswith("**Addressed** at")), default="")
+    summaries = [row for row in rows["general-comments"]
+                 if any(trailers(row, "addressed")) or (row.get("body") or "").startswith("**Addressed** at")]
+    summarized = max(map(stamp, summaries), default="")
+    # Feedback that arrives during publication is only listed as unaddressed, by an edit that postdates it.
+    addressed = max((row.get("created_at") or "" if "unaddressed" in row["body"].lower() else stamp(row) for row in summaries), default="")
 
     left = []
     if run.get("head") != pr["headRefOid"]:
         left.append({"review covers another head": run.get("head")})
-    if addressed > stamp(review):
-        left.append({"summary newer than the review": addressed})
+    if summarized > stamp(review):
+        left.append({"summary newer than the review": summarized})
     if run.get("files") != "complete":
         left.append({"files not fully reviewed": bullets(body, "Coverage gaps")})
     left += [{kind: fields["id"]} for kind in ("finding", "question") for fields in trailers(review, kind)]
@@ -271,7 +274,7 @@ def remaining(args):
         for row in rows[name]:
             text = row.get("body") or ""
             protocol = login(row.get("user")) in parties and PROTOCOL.search(text)
-            if text.strip() and stamp(row) > addressed and not protocol and not status_comment(name, row):
+            if text.strip() and stamp(row) > addressed and not protocol and row not in summaries:
                 left.append({"unaddressed": compact(row)})
     emit({"head": pr["headRefOid"], "review": {
         "url": review.get("html_url"), "status": status and status[1], "head": run.get("head"),

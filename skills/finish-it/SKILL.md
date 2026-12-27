@@ -58,13 +58,13 @@ Read the forge and pick the first step from the entry table. A bare number is a 
 | current branch with commits, no pull request, no issue | implement, letting `implement-publish` infer the spec from branch and commits |
 | pull request with no review at any head | review, then rounds |
 | pull request whose head moved since the latest review, or with an addressing summary newer than the latest review | review, which finishes the pending round uncounted, then rounds |
-| reviewer identity's latest review covers the current head with a different `execution` setting, even if approved | review, then rounds |
+| reviewer identity's latest review with a `review-run` trailer covers the current head with a different `execution` setting, even if approved | review, then rounds |
 | any other pull request with a review | rounds |
 
 Notes for reading a pull request:
 
 - "Latest" is by forge timestamp, a comment's last edit when it has one, across reviews from any identity and addressing summaries. A human review is a review.
-- Read `execution=` from the review's hidden `<!-- review-run ... -->` trailer. A missing field means `auto`. If the setting changes, `review-code` reviews the full diff.
+- Compare settings using the reviewer identity's latest review with a hidden `<!-- review-run ... -->` trailer. Only a missing `execution=` field inside that trailer means `auto`. If the setting changes, `review-code` reviews the full diff.
 - A pull request with no linked issue is reviewed from its own text; `review-code` handles that.
 - An issue's open pull request is found by `gh pr list --state open --search "<number>"` and confirmed by a closing reference in the body.
 
@@ -92,7 +92,7 @@ Artifact: exactly one open pull request whose head is the branch. Record its URL
 
 Brief the subagent to invoke `review-code-publish` on the pull request with the spec source and the packet's review instructions verbatim. Have it pass the packet's `execution` separately to every reviewer, including in later rounds and on resume.
 
-Artifact: a review by the reviewer identity whose reviewed head is the pull request's current head. Its `execution` must match the packet's. A missing field means `auto`. Compare logins with a trailing `[bot]` ignored on both sides. GitHub's REST records carry the suffix its GraphQL `author.login` omits. Accept `duplicate-review` only after confirming the named review on the forge under these rules. Once that review is confirmed on the forge, a forge refusal of the reviewing app's thread resolution is a failed write to report, not a failed step.
+Artifact: a review by the reviewer identity whose reviewed head is the pull request's current head. Require a `review-run` trailer whose `execution` matches the packet's. A missing field inside the trailer means `auto`. Compare logins with a trailing `[bot]` ignored on both sides. GitHub's REST records carry the suffix its GraphQL `author.login` omits. Accept `duplicate-review` only after confirming the named review on the forge under these rules. Once that review is confirmed on the forge, a forge refusal of the reviewing app's thread resolution is a failed write to report, not a failed step.
 
 After confirming that review on the forge, read the pull request's open review threads and resolve, as the author identity, each thread where this review settled at least one item and every concern on it is settled. A reviewer item is proved settled only by the reviewer identity's own reply on the thread (using the same login comparison) carrying a `<!-- prior-item id=... classification=... head=... -->` trailer with `fixed`, `accepted`, or `obsolete` at the reviewed head; nothing else proves it settled, including a subagent's report.
 
