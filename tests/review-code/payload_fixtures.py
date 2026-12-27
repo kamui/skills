@@ -11,7 +11,7 @@ from review_fixtures import (
 RUN_TRAILER = (
     f"<!-- review-run head={HEAD} base-ref=main base-sha={BASE_SHA} "
     f"merge-base={MERGE_BASE} workflow={WORKFLOW} packet_context={CONTEXT} "
-    "supplied_inputs=no issues=acme/payments#123 files=complete verification=complete coverage=complete -->"
+    "supplied_inputs=no execution=auto issues=acme/payments#123 files=complete verification=complete coverage=complete -->"
 )
 
 

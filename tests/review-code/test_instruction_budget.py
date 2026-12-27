@@ -3,7 +3,8 @@
 
 Usage: python3 tests/review-code/test_instruction_budget.py
 Counts UTF-8 bytes, including expanded help/examples on representative paths: an
-explicit local range review (`SKILL.md`, then the search text its scripts print), a full first review and re-review
+explicit local range review (`SKILL.md`, then the search text its scripts print, with the rules
+`execution=none` adds measured apart), a full first review and re-review
 of each target kind (pull request and local). Evidence and code are excluded.
 The limits keep the skill small; before raising one, look for text to cut. Exit 0
 within all limits, 1 over budget, 2 when an instruction or helper output cannot be read.
@@ -18,14 +19,15 @@ SKILL = Path(__file__).resolve().parents[2] / "skills" / "review-code"
 CORE_AND_REFS = ("SKILL.md", "references/review-evidence.md", "references/output.md")
 TARGETS = {"pull request": ("pull-request.md", "pull-request"), "local": ("local.md", "range")}
 LIMITS = {
-    "runtime total": 34_500,
-    "explicit local range": 11_700,
-    "explicit local range + search text": 17_600,
-    "core + evidence + output": 17_400,
-    "review, pull request": 26_400,
-    "review, local": 27_100,
-    "re-review, pull request": 32_400,
-    "re-review, local": 33_100,
+    "runtime total": 35_900,
+    "explicit local range": 12_100,
+    "explicit local range + search text": 18_000,
+    "explicit local range + search text, none": 18_700,
+    "core + evidence + output": 17_800,
+    "review, pull request": 26_800,
+    "review, local": 27_600,
+    "re-review, pull request": 33_200,
+    "re-review, local": 34_000,
 }
 
 
@@ -38,10 +40,12 @@ def measurements():
     references = {p.name: p.read_bytes() for p in sorted((SKILL / "references").glob("*.md"))}
     skill = (SKILL / "SKILL.md").read_bytes()
     core_refs = b"".join((SKILL / name).read_bytes() for name in CORE_AND_REFS)
+    search, marker, inspection = references["search-briefs.md"].partition(b"\n## Inspection only\n")
     values = {
         "runtime total": skill + b"".join(references.values()),
         "explicit local range": skill,
-        "explicit local range + search text": skill + references["search-briefs.md"],
+        "explicit local range + search text": skill + search,
+        "explicit local range + search text, none": skill + search + marker + inspection,
         "core + evidence + output": core_refs,
     }
     common = core_refs + output("review_context.py", "--help")

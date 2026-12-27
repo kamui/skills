@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Drive `execution=auto|none` through a store build, the finalizer and a follow-up at an unchanged head.
+
+Usage: python3 tests/review-code/test_execution.py
+Inputs: disposable Git repositories and synthetic packets; no forge access.
+Exit 0: checks pass; 1: assertion failure.
+"""
+from __future__ import annotations
+
+import json
+import unittest
+
+import test_candidates as tc
+from test_render_review import packet
+
+RULES = "## Inspection only\n"
+SAID = "This review ran no project code."
+RAN = {"ran_at_head": "python3 -m unittest", "result": "exit 0"}
+REVIEWED = [{"path": path, "state": "reviewed"} for path in ("cart.py", "notes.md", "old.py")]
+
+
+class Execution(unittest.TestCase):
+    def setUp(self):
+        self.review = tc.Candidates()
+        self.review.setUp()
+        self.addCleanup(self.review.tearDown)
+
+    def build(self, *extra):
+        printed = self.review.build(*extra)
+        return printed, json.loads(self.review.store.read_text(encoding="utf-8"))["context"]["execution"]
+
+    def record(self, checks=(), outstanding=(), files="all-reviewed"):
+        return {"repository": "acme/cart", "requirements": [], "files": files, "check_evidence": list(checks),
+                "verification": {"tasks": [], "outstanding": list(outstanding)}}
+
+    def finalize(self, *extra, record=None, **changes):
+        if not self.review.lists():
+            for letter in "AB":
+                self.review.record(letter, "none | the diff and its callers", reader=True)
+        return self.review.finalize({}, *extra, record=record or self.record(), **changes)
+
+    def saved(self):
+        return json.loads((self.review.private / "record.json").read_text(encoding="utf-8"))
+
+    def test_only_none_prints_the_rules(self):
+        plain, default = self.build("--brief", "A")
+        auto, chosen = self.build("--brief", "A", "--execution", "auto")
+        self.assertEqual((default, chosen), ("auto", "auto"))
+        self.assertEqual(plain.replace("private-1", "private-2"), auto)
+        self.assertNotIn(RULES, plain)
+        none, setting = self.build("--brief", "A", "--execution", "none")
+        self.assertEqual(setting, "none")
+        self.assertLess(none.index(RULES), none.index("## Brief A"))
+        rules = tc.rc.inspection_only({"execution": "none"})
+        self.assertEqual(none.replace(rules, "").replace("private-3", "private-1"), plain)
+
+    def test_tightening_repeats_the_rules_only_for_none(self):
+        for setting in ("auto", "none"):
+            with self.subTest(setting):
+                self.build("--execution", setting)
+                self.review.record("A", tc.line(), reader=True)
+                reply = self.review.record("B", "none | the callers", reader=True)
+                self.assertNotIn(RULES, reply)
+                shown = self.review.step("--candidates")
+                self.assertIn("## Tighten\n", shown)
+                self.assertEqual(RULES in shown[shown.index("## Tighten\n"):], setting == "none")
+
+    def test_the_setting_belongs_to_the_store_build(self):
+        self.build("--execution", "none")
+        refused = self.review.step("--candidates", "--execution", "auto", code=2)
+        self.assertIn("Use --execution only with --store", refused)
+        saved = json.loads(self.review.store.read_text(encoding="utf-8"))
+        saved["context"]["execution"] = "sometimes"
+        self.review.store.write_text(json.dumps(saved), encoding="utf-8")
+        self.assertIn("invalid stored execution setting", self.review.step("--next", code=2))
+
+    def test_the_record_and_report_carry_the_setting(self):
+        for setting in ("auto", "none"):
+            with self.subTest(setting):
+                self.build("--execution", setting)
+                self.finalize()
+                record = self.saved()
+                self.assertEqual(record["run"]["execution"], setting)
+                self.assertIn(f" execution={setting} ", record["summary"]["trailer"])
+                for name in ("payload.json", "batch.json", "report.md"):
+                    self.assertEqual(SAID in (self.review.private / name).read_text(encoding="utf-8"), setting == "none", name)
+
+    def test_the_reviewer_cannot_change_the_stored_setting(self):
+        self.build("--execution", "none")
+        refused = self.finalize(run={"issues": [], "specs": [], "execution": "auto"}, code=1)
+        self.assertIn('`execution="auto"` conflicts with "none" from the store', refused)
+
+    def test_a_store_without_the_setting_is_auto(self):
+        self.build()
+        saved = json.loads(self.review.store.read_text(encoding="utf-8"))
+        del saved["context"]["execution"]
+        self.review.store.write_text(json.dumps(saved), encoding="utf-8")
+        self.finalize(record=self.record([RAN]))
+        self.assertEqual(self.saved()["run"]["execution"], "auto")
+
+    def test_none_records_supplied_results_but_no_run_of_its_own(self):
+        self.build("--execution", "none")
+        for check in (RAN, *({"check": "make test", "head": head, "outcome": "reviewer-executed", "reason": "exit 0"}
+                             for head in ("head", "merge-base"))):
+            with self.subTest(check):
+                self.assertIn("record only supplied check results", self.finalize(record=self.record([check]), code=1))
+        supplied = {"check": "make test", "head": "head", "outcome": "accepted", "reason": "The caller's run at this head passed."}
+        self.finalize(record=self.record([supplied]))
+        self.build("--execution", "auto")
+        self.finalize(record=self.record([RAN]))
+
+    def test_only_required_work_without_evidence_is_incomplete(self):
+        required = {"id": "migration-check", "claim": "The issue requires a passing migration check.", "settled_by": "A run of the check."}
+        self.build("--execution", "none")
+        self.assertIn("status Approved\ncoverage complete", self.finalize())
+        self.assertIn("status-consistency", self.finalize(record=self.record(outstanding=[required]), code=1))
+        self.assertIn("status Incomplete\ncoverage incomplete", self.finalize(record=self.record(outstanding=[required]), status="Incomplete"))
+        self.assertIn("`migration-check`", self.saved()["summary"]["body"])
+
+    # --- a follow-up at an unchanged head ---------------------------------------
+
+    def follow_up(self, setting, delta, *extra, code=0):
+        """Review `topic` again after a review of the same head, from its delta or in full."""
+        self.build("--execution", setting, "--prior-head", "topic", "--base-ref", "main")
+        head = self.review.git("rev-parse", "topic")
+        run = {"specs": [], **({} if "--packet" in extra else {"issues": []}), **({"prior_head": head} if delta else {})}
+        return self.finalize(*extra, run=run, record=self.record(files=REVIEWED), code=code)
+
+    def test_a_local_follow_up_under_another_setting_reviews_the_full_diff(self):
+        for before, after in (("auto", "none"), ("none", "auto"), (None, "none")):
+            with self.subTest(before=before, after=after):
+                self.build(*(["--execution", before] if before else []))
+                self.finalize()
+                path = self.review.private / "record.json"
+                if before is None:
+                    record = self.saved()
+                    del record["run"]["execution"]
+                    path.write_text(json.dumps(record), encoding="utf-8")
+                prior = ("--prior-record", path)
+                refused = self.follow_up(after, True, *prior, code=1)
+                self.assertIn(f"used `execution={before or 'auto'}` and this run uses `{after}`, so review the full diff", refused)
+                self.follow_up(after, False, *prior)
+                self.follow_up(before or "auto", True, *prior)
+
+    def test_a_pull_request_follow_up_under_another_setting_reviews_the_full_diff(self):
+        head, base = self.review.git("rev-parse", "topic"), self.review.git("rev-parse", "main")
+
+        def saved(*reviews):
+            value = packet({})
+            value["pr"].update(head_sha=head, base_sha=base)
+            value["reviews"] = [{"id": str(n), "author": author, "submitted_at": f"2026-09-01T0{n}:00:00Z",
+                                 "body": f"<!-- review-run head={at} workflow={tc.rr.WORKFLOW}{setting} -->"}
+                                for n, (author, at, setting) in enumerate(reviews, 1)]
+            path = self.review.root / "packet.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            return "--packet", path
+
+        def refused(setting, *reviews):
+            return "so review the full diff" in self.follow_up(setting, True, *saved(*reviews), code=1)
+
+        none, auto = " execution=none", " execution=auto"
+        self.assertTrue(refused("none", ("bot", head, auto)))
+        self.assertTrue(refused("none", ("bot", head, "")))
+        self.assertTrue(refused("auto", ("bot", head, none)))
+        self.assertTrue(refused("none", ("bot", head, none), ("bot", head, auto)), "the latest review decides")
+        self.follow_up("none", False, *saved(("bot", head, auto)))
+        for reviews in ([("bot", head, none)], [("bot", base, auto)], [("bot", head, none), ("person", head, auto)]):
+            self.follow_up("none", True, *saved(*reviews))
+
+
+if __name__ == "__main__":
+    unittest.main()

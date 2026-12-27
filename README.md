@@ -75,6 +75,8 @@ The shared review core returns a validated record, emitted batch, and complete w
 
 A manual prompt or built-in reviewer can use the same review abilities. Choose `review-code` when the result needs to satisfy a standing contract: check promised outcomes beyond the diff, prove every blocking claim, disclose coverage and uncertainty, and preserve findings in a validated record across fixes. The model chooses the investigation and proof strategy. This is a workflow commitment, not a claim of higher recall or precision.
 
+Add `execution=none` to a `review-code` or `review-code-publish` request to review a change without running project code. The reviewer uses traces and supplied evidence.
+
 ### `review-code-publish`
 
 Invokes `review-code` with `mode: one-shot` to review the complete merge-base diff and publishes one forge-native review containing every proven finding worth raising. One integrated reviewer checks both implementation behavior and issue fit against the stated requirements, lists every way the change can fail before proving any, falsifies each candidate, and records a run or a complete trace behind every `must-fix`, security and compatibility finding. A mechanical validator checks the assembled payload before anything is written. `review-code/scripts/review_context.py` builds the changed-file manifest, function-context diff, and per-hunk ranges in one call.

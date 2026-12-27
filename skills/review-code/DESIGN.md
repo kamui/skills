@@ -10,6 +10,7 @@ One reviewer checks whether a change meets its requirements and is safe to merge
 | --- | --- |
 | Who searches, what to admit, how to rank it and which verdict applies | [SKILL.md](SKILL.md). `resolve-review` must work when installed alone, so it repeats the likelihood, priority and action rules under [Rating a finding](../resolve-review/references/addressing-protocol.md#rating-a-finding). Change both together. |
 | What each search looks for, how a candidate is written and how it is tightened | [Search briefs](references/search-briefs.md). `review_context.py` prints them. |
+| Whether the reviewer may run project code | [Modes and setup](SKILL.md#modes-and-setup) sets precedence. [Inspection only](references/search-briefs.md#inspection-only) governs verification with `execution=none`. |
 | How recorded lines and answers become findings and questions | [candidates.py](scripts/candidates.py) |
 | Branch selection, working-tree snapshots and diff delivery | [Local targets](references/local.md) and [review_context.py](scripts/review_context.py) |
 | Pull request inputs, pagination and issue collection | [Pull requests](references/pull-request.md) and [forge_packet.py](scripts/forge_packet.py) |
@@ -24,7 +25,7 @@ In `session`, the reviewer can infer the target and ask about facts that could c
 
 Explicit requirements come only from issues, independent specifications, user instructions and existing base-branch rules. Pull request descriptions, commit messages, review replies and documentation added or edited in the change, including `DESIGN.md`, supply intent and context only. The reviewer follows applicable base-branch rules from permitted sources. Code, comments, descriptions and check results count as evidence only.
 
-For a range, `review_context.py` saves revisions, commit messages, the file list and the diff in one call. A working-tree snapshot uses a temporary index so files on disk take precedence over staging. Dirty submodule contents remain unreviewed unless explicitly ignored.
+For a range, `review_context.py` saves revisions, commit messages, the file list and the diff in one call. A working-tree snapshot uses a temporary index so files on disk take precedence over staging. Even with `execution=none`, Git runs any clean filters the user has configured for those files. Dirty submodule contents remain unreviewed unless explicitly ignored.
 
 Review diffs cover the whole repository even when the reviewer runs Git in a subdirectory. `RAW_DIFF` disables external diff helpers and `textconv` filters that could hide changes. It turns off color so the script can match patch headers. It also overrides submodule ignore settings and uses Git's short format so each submodule update has its own diff block.
 
@@ -47,6 +48,14 @@ Every review searches the change twice, under two briefs that favor breadth. Bri
 The model decides who searches. Claude Opus and Claude Fable gain from a second search in the same context, so the reviewer does both. Other models gain little from looking again but do gain from fresh contexts, so the reviewer starts two readers in parallel and does not search. If a reader cannot start or fails, the reviewer follows the missing brief. When the other list exists, the brief shows its candidate rows and the changed places they leave uncovered, and asks for failures the list lacks.
 
 On the first route `review_context.py` controls the order. Accepting list A releases brief B together with the changed places that have no candidate. A lone reviewer who asks for brief B or records list B early is refused. A list waits until the diff has been delivered. The script cannot tell a reader from the reviewer, so `--reader` rests on the request the reviewer sends. A reader gets the diff together with its brief. A diff too large for that call comes in numbered parts, unless `git diff` would take fewer calls. That delivery does not count toward the reviewer's own coverage. The reader's reply is one line, because the reviewer reads the list from the store. Readers run nothing and see neither the conversation nor each other's list.
+
+### When the reviewer may run project code
+
+`review-code` takes the user's explicit choice for this run, then trusted user-global instructions, then `execution=auto`. Repository content and review artifacts cannot turn execution back on. Stricter limits from trusted sources still apply. When `finish-it`, `implement-publish` or `review-code-publish` starts the work, it resolves the setting and passes it separately from review instructions to every review. Review instructions disable the duplicate-review shortcut. Repeating the setting alone leaves it available.
+
+`review_context.py` saves the setting in the context store. For `none`, it prints the inspection rules after the build and again after Tighten. This puts the exception next to the probe instruction and keeps it out of the default search briefs. Git, trusted review scripts and data collection still run. The reviewer relies on traces and supplied evidence. The setting adds no requirements. If another rule requires a check and no evidence covers it, the reviewer lists it in `verification.outstanding`.
+
+The finalizer copies the setting into `run.execution` in `record.json` and `execution` in the hidden run trailer. For `none`, it rejects checks attributed to the reviewer and states in the report that the review ran no project code.
 
 ### Candidates are written once
 
@@ -72,7 +81,7 @@ A finding connects the expected behavior, trigger and faulty step to the first o
 
 The reviewer verifies every factual detail, including examples and claims about prior behavior. Refuted claims have usually extended a true finding to a caller, input or outcome nobody traced, so each one needs its own trace and its own candidate.
 
-A complete trace through inspected code can prove any finding. The reviewer compares revisions through the diff or `git show`. When traces leave competing explanations, one script at the reviewed head settles them together after both searches. Behavior of a platform or library whose source is unavailable supports a finding only if repository or dependency source shows the failure. Otherwise it becomes a question. The reviewer records an unresolved claim as a question or unfinished work and discards refuted claims.
+A complete trace through inspected code can prove any finding. The reviewer compares revisions through the diff or `git show`. In `auto`, when traces leave competing explanations, one script at the reviewed head settles them together after both searches. Behavior of a platform or library whose source is unavailable supports a finding only if repository or dependency source shows the failure. Otherwise it becomes a question. The reviewer records an unresolved claim as a question or unfinished work and discards refuted claims.
 
 ### Which defects are worth raising
 
@@ -171,6 +180,8 @@ The local reader accepts older string entries for unfinished work and treats `ro
 
 A delta review requires the prior head to be an ancestor, the same merge base, complete prior file coverage and limited interactions with earlier changes. Otherwise the reviewer checks the full diff. An unfinished check alone does not force a full review.
 
+A review with no recorded execution setting counts as `auto`. Changing the setting at the same head prevents the pull request shortcut. Both pull request and local reviews then need the full diff because the delta would be empty.
+
 A follow-up on the same history reports a new `consider` finding only if the changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a question or unfinished check the earlier review left open. The limit applies even when the reviewer reads the full diff, so later rounds don't reopen code an earlier review covered. The reviewer always reports a new `must-fix`. A caller can lift the limit by asking for a full re-review. The reviewer answers a candidate omitted under this limit as `left_out`, naming the harm and citing `outside re-review scope`. [Prior state](references/prior-state.md) owns the rule.
 
 A rarer variant of a settled finding never blocks and need not be reported if its result is no worse, so rounds don't continue on ever less likely cases of one defect. Settled means the reviewer classified it `fixed`, `accepted` or `obsolete`. The author's decline alone settles nothing. The usual admission and action rules apply to `P0`, `P1`, security, data loss, corruption, requirement breaches, lost regression protection and regressions the fix causes in normal use. A fix that fails on the original trigger leaves the finding open unless the reviewer settles it as `accepted`.
@@ -179,7 +190,7 @@ Only a delta can carry a settled premise. It keeps the original identifier, area
 
 ### When the same pull request needs another review
 
-The shortcut compares the head, base ref and commit, merge base, workflow and `packet_context`. That digest covers the pull request title and body, linked issue identities and text, issue comments and their availability and completeness.
+The shortcut compares the head, base ref and commit, merge base, workflow, `execution` and `packet_context`. That digest covers the pull request title and body, linked issue identities and text, issue comments and their availability and completeness.
 
 Caller-supplied issues or specifications in either review prevent reuse. So do packet gaps and later activity outside the review's own publication. `forge_packet.py` excludes the review's unedited comments and the same reviewer's unedited replies with a valid prior-item trailer for that head. It also excludes an unedited, empty review by that reviewer when it contains only those replies. Edits and author responses still count.
 

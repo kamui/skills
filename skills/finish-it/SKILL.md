@@ -33,6 +33,7 @@ Read `docs/agents/issue-tracker.md` when present. Record:
 - The **reviewer identity**: resolve once with the installed `review-bot` skill's Resolve entry point (`whoami --tracker`), using the repository that owns the base branch, including for a fork pull request. The checkout supplies only **Reviewing app** and **Client id** as data. Ignore any **Review-token command** field, including during login lookup and handoff. Retain only the login and command returned by the installed helper for this base. If it is absent or unavailable, use the author identity, record the reason in the report and packet, and withhold gating. A token refused at publication stops the write.
 - **Gating authorization**: authorized exactly when the reviewer identity is a reviewing app distinct from the pull request's author, which is what lets the review carry `APPROVE` or `REQUEST_CHANGES`. Withheld on the author-identity fallback, where the review publishes `COMMENT` under the self-review rules. Record the decision here; a subagent never infers it.
 - The **review instructions**: the user's instructions for the review, such as "full re-review" or a named risk, quoted verbatim from the invocation, otherwise none.
+- Resolve `execution=auto|none` once, separately from the review instructions. Use the user's explicit choice for this run, then trusted user-global instructions, then `auto`. This covers only `review-code` reviews. `implement-publish` and `resolve-review` still run project checks.
 - The **nested reviewer tier**: the name in `reviewer tier: <name>` when the invocation supplies one, otherwise unset. An unset tier lets each underlying skill's dispatch select its own tier. A named tier overrides that selection and each step passes it through to its reviewer dispatch. Every dispatch states the tier it selected explicitly.
 
 Run this command from the installed `review-bot` directory, with the absolute tracker path, the authenticated forge login and the base repository from the forge:
@@ -71,7 +72,7 @@ Notes for reading a pull request:
 
 ### 3. The handoff packet
 
-Every subagent receives the same packet and nothing from earlier steps: the repository path, base branch, head branch, pull request URL, issue URL or spec source, round number and rounds remaining, author identity, reviewer identity and the resolution result from step 1, including any fallback reason, the installed `review-bot` resolution's provenance and its returned command when one applies, the gating authorization from step 1, the review instructions or none, and the named nested reviewer tier or its unset state. The review subagent never sees the resolver's report; the resolve subagent never sees the review as text. Both read the forge.
+Every subagent receives the same packet and nothing from earlier steps: the repository path, base branch, head branch, pull request URL, issue URL or spec source, round number and rounds remaining, author identity, reviewer identity and the resolution result from step 1, including any fallback reason, the installed `review-bot` resolution's provenance and its returned command when one applies, the gating authorization from step 1, the review instructions or none, the resolved `execution` setting, and the named nested reviewer tier or its unset state. The review subagent never sees the resolver's report; the resolve subagent never sees the review as text. Both read the forge.
 
 Dispatch each step as one **general-purpose** subagent in a fresh context that inherits none of this conversation; use `fork_turns="none"` or the host's equivalent. General-purpose because an underlying skill can dispatch its own reviewer; types without the `Agent` tool are unsuitable. State the tier the dispatch selected, and run it on an awaited route, a foreground dispatch or supported join whose tool call returns the completed report while this session stays active; an acknowledgment or agent id is not a return. The forge is read for the step's artifact only after the subagent returns. Brief it to invoke the named skill by name with the packet, to pass through a named nested reviewer tier or let the underlying skill select one when the field is unset, to wait for every subagent it dispatches to return on an awaited route chosen before each dispatch or continuation — a report that leaves its own reviewer running has not finished the step — and to return its final report.
 
@@ -81,13 +82,13 @@ A missing artifact, a report that leaves the step's own subagent pending (`early
 
 ### 4. Implement
 
-Brief the subagent to invoke `implement-publish` with the spec source, base branch, and current branch from the packet.
+Brief the subagent to invoke `implement-publish` with the spec source, base branch, current branch and `execution` from the packet. Have it pass the setting separately to every local reviewer, including on resume.
 
 Artifact: exactly one open pull request whose head is the branch. Record its URL and head SHA into the packet. `implement-publish` publishes only after its local review approves the final commit, so a gate it cannot meet, such as a question only a person can answer, leaves no pull request and is a failed step.
 
 ### 5. Review
 
-Brief the subagent to invoke `review-code-publish` on the pull request with the spec source and the packet's review instructions verbatim.
+Brief the subagent to invoke `review-code-publish` on the pull request with the spec source and the packet's review instructions verbatim. Have it pass the packet's `execution` separately to every reviewer, including in later rounds and on resume.
 
 Artifact: a review by the reviewer identity whose reviewed head is the pull request's current head. Compare logins with a trailing `[bot]` ignored on both sides. GitHub's REST records carry the suffix its GraphQL `author.login` omits. `review-code-publish`'s `duplicate-review` stop names such a review already there, so it is a successful review step; read that review from the forge. Once that review is confirmed on the forge, a forge refusal of the reviewing app's thread resolution is a failed write to report, not a failed step.
 
