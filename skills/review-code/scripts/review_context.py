@@ -77,12 +77,13 @@ The manifest and patches use `-M` regardless of `diff.renames`. All review
 diffs use `git -c diff.relative=false diff --no-ext-diff --no-textconv
 --no-color --submodule=short --ignore-submodules=none`.
 
-When Git reports a binary change, the script treats a blob as binary if
-it contains a NUL byte anywhere. It restores the patch and line counts for
-text and keeps Git's marker for binary data. If one side is text and the
-other binary, or the recovered patch with three context lines exceeds
-`--chunk-bytes` in a stored build, a `note: no patch` line gives the command
-to read the omitted text.
+When Git reports a binary change, the script recognizes UTF-16 text by its
+byte order mark. Without that mark, any NUL byte means binary. The script
+keeps Git's marker if either side is binary or UTF-16. Otherwise it restores
+the patch and line counts unless the patch with three context lines exceeds
+`--chunk-bytes` in a stored build. A `note: no patch` line gives a command
+to read omitted text. For UTF-16, the command uses `iconv` to decode the
+text. If both sides are text, it compares them with `diff` in bash or zsh.
 
 Selection and bounded recovery (large diffs):
 
@@ -178,6 +179,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import codecs
 import fcntl
 import functools
 import json
@@ -188,7 +190,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable, Iterable, Literal, Mapping, Optional, TextIO, TypedDict, cast
+from typing import Any, Callable, Iterable, Iterator, Literal, Mapping, Optional, TextIO, TypedDict, cast
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's directory out
@@ -208,6 +210,7 @@ RAW_DIFF = ("-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv
 BINARY_LINE = re.compile(r"^Binary files .* differ$", re.MULTILINE)
 INDEX_LINE = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+)", re.MULTILINE)
 NOTE_LINE = re.compile(r"^note: no function context for (?P<path>.*); read enclosing ranges by hand$")
+PATHSPEC_BYTES = 60000  # path arguments in one Git call, half of the smallest limit Linux sets on a whole command
 HIDDEN_NOTE = re.compile(r"^note: no patch for (?P<path>.*?); read ")
 STORE_FORMAT = "review-context-store/1"
 DEFAULT_CHUNK_BYTES = 28000
@@ -218,6 +221,7 @@ NO_REPOSITORY_NOTE = ("\nnote: no repository was found; set `record.repository` 
 NUMBERS_NOTE = "note: each line starts with its number at the head. `b` marks a deleted line, numbered in the old version"
 OUTPUT_LIMIT = 30000  # characters of command output Claude Code shows in full
 DiffSection = Literal["diff", "delta-diff"]
+BlobKind = Literal["text", "utf-16", "binary"]
 SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
 
@@ -608,12 +612,21 @@ def notes_for(notes: list[str], paths: set[str]) -> list[str]:
     return [note for note in notes if note == PLAIN_CONTEXT_NOTE or note_path(note) in paths]
 
 
-def is_binary(blob: str, cwd: Optional[str]) -> Optional[bool]:
-    """Whether a blob holds a NUL byte, or None when that side is absent, empty or not a file."""
+def blob_kind(blob: str, cwd: Optional[str]) -> Optional[BlobKind]:
+    """What a blob holds, or None when that side is absent, empty or not a file."""
     completed = subprocess.run(["git", "cat-file", "blob", blob], cwd=cwd, capture_output=True)
     if completed.returncode != 0 or not completed.stdout:
         return None
-    return b"\0" in completed.stdout
+    if completed.stdout.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    return "binary" if b"\0" in completed.stdout else "text"
+
+
+def read_command(kinds: dict[str, Optional[BlobKind]]) -> str:
+    """A bash or zsh command that prints a change's text as UTF-8, compared when both sides are text."""
+    sides = [f"git cat-file blob {blob}" + (" | iconv -f UTF-16 -t UTF-8" if kind == "utf-16" else "")
+             for blob, kind in kinds.items() if kind in ("text", "utf-16")]
+    return sides[0] if len(sides) == 1 else f"diff -u <({sides[0]}) <({sides[1]})"
 
 
 def binary_header(text: str) -> Optional[str]:
@@ -630,7 +643,8 @@ def find_hidden_text(blocks: list[DiffBlock], cwd: Optional[str]) -> tuple[dict[
     """Find text that Git reports as binary: blocks with a readable patch by header, and a note for each without one.
 
     An attribute such as `-diff`, a driver's `binary` setting or `core.bigFileThreshold`
-    hides text this way. A file whose content is binary keeps Git's line.
+    hides text this way, and so does the NUL byte in most UTF-16 text. A file whose content
+    is binary keeps Git's line.
     """
     readable: dict[str, DiffBlock] = {}
     notes: list[str] = []
@@ -639,13 +653,28 @@ def find_hidden_text(blocks: list[DiffBlock], cwd: Optional[str]) -> tuple[dict[
         index = INDEX_LINE.search(header) if header else None
         if header is None or index is None:
             continue
-        kinds = {blob: is_binary(blob, cwd) for blob in index.groups()}
-        text_blobs = [blob for blob, binary in kinds.items() if binary is False]
-        if text_blobs and True in kinds.values():
-            notes.append(hidden_note(block["path"], f"git cat-file blob {text_blobs[0]}"))
-        elif text_blobs:
+        kinds = {blob: blob_kind(blob, cwd) for blob in index.groups()}
+        present = {kind for kind in kinds.values() if kind}
+        if present == {"text"}:
             readable[header] = block
+        elif present - {"binary"}:
+            notes.append(hidden_note(block["path"], read_command(kinds)))
     return readable, notes
+
+
+def pathspec_batches(hidden: dict[str, DiffBlock]) -> Iterator[dict[str, DiffBlock]]:
+    """Split hidden files into groups whose names fit one command. Both names of a rename share a block, so they stay together."""
+    batch: dict[str, DiffBlock] = {}
+    size = 0
+    for header, block in hidden.items():
+        length = sum(len(literal_pathspec(name).encode("utf-8")) + 1 for name in (block["old_path"], block["path"]) if name)
+        if batch and size + length > PATHSPEC_BYTES:
+            yield batch
+            batch, size = {}, 0
+        batch[header] = block
+        size += length
+    if batch:
+        yield batch
 
 
 def text_command(blocks: Iterable[DiffBlock], options: tuple[str, ...], revisions: str) -> list[str]:
@@ -679,10 +708,11 @@ def read_diff(revisions: str, bound: Optional[int], cwd: Optional[str]) -> tuple
 
     def patches(options: tuple[str, ...]) -> dict[str, str]:
         """The hidden patches by header. A pathspec also matches files below a directory of that name."""
-        if not hidden:
-            return {}
-        found = split_blocks(run_git(text_command(hidden.values(), options, revisions), cwd))
-        return {header: block["text"] for header in hidden for block in found if block["text"].startswith(header)}
+        found: dict[str, str] = {}
+        for batch in pathspec_batches(hidden):
+            texts = [block["text"] for block in split_blocks(run_git(text_command(batch.values(), options, revisions), cwd))]
+            found.update((header, text) for header in batch for text in texts if text.startswith(header))
+        return found
 
     def join(blocks: list[DiffBlock], shown: dict[str, str]) -> str:
         return "".join(shown.get(binary_header(block["text"]) or "", block["text"]) for block in blocks)

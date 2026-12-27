@@ -16,12 +16,12 @@ also passes without the change, 2 on input or execution errors.
 from __future__ import annotations
 
 import argparse
+import codecs
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -215,10 +215,21 @@ def change(*options):
     return [part for part in re.split(r"^(?=diff --git )", shown.decode("utf-8", "replace"), flags=re.MULTILINE) if part]
 
 
-def is_binary(blob):
-    """Whether a blob holds a NUL byte, or None when that side is absent, empty or not a file."""
+def blob_kind(blob):
+    """What a blob holds, or None when that side is absent, empty or not a file."""
     data = subprocess.run(["git", "cat-file", "blob", blob], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
-    return b"\0" in data if data else None
+    if not data:
+        return None
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    return "binary" if b"\0" in data else "text"
+
+
+def read_command(kinds):
+    """A bash or zsh command that prints a change's text as UTF-8, compared when both sides are text."""
+    sides = [f"git cat-file blob {blob}" + (" | iconv -f UTF-16 -t UTF-8" if kind == "utf-16" else "")
+             for blob, kind in kinds.items() if kind in ("text", "utf-16")]
+    return sides[0] if len(sides) == 1 else f"diff -u <({sides[0]}) <({sides[1]})"
 
 
 def print_change(first):
@@ -226,16 +237,17 @@ def print_change(first):
     blocks, patches, unshown = change(first, "HEAD"), None, []
     for position, block in enumerate(blocks):
         marker = HIDDEN_PATCH.search(block)
-        kinds = {blob: is_binary(blob) for blob in marker.groups()} if marker else {}
-        if False not in kinds.values():
+        kinds = {blob: blob_kind(blob) for blob in marker.groups()} if marker else {}
+        present = {kind for kind in kinds.values() if kind}
+        if not present - {"binary"}:
             continue
-        patches = change("--text", first, "HEAD") if patches is None else patches
-        patch = next((text for text in patches if text.startswith(block[:marker.end()])), "")
-        if True in kinds.values() or not 0 < len(patch) <= CODE_BUDGET:
-            texts = [blob for blob, binary in kinds.items() if binary is False]
-            unshown.append(shlex.join(["git", *((*RAW_DIFF, "--text") if len(texts) > 1 else ("cat-file", "blob")), *texts]))
-        else:
-            blocks[position] = patch
+        if present == {"text"}:
+            patches = change("--text", first, "HEAD") if patches is None else patches
+            patch = next((text for text in patches if text.startswith(block[:marker.end()])), "")
+            if 0 < len(patch) <= CODE_BUDGET:
+                blocks[position] = patch
+                continue
+        unshown.append(read_command(kinds))
     print("".join(blocks).strip() or "No code changed.")
     if unshown:
         emit({"Read the omitted text with these commands before assessing the change": unshown})

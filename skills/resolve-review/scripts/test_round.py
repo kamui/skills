@@ -280,12 +280,25 @@ class Round(unittest.TestCase):
                          "Binary files a/big.lock and b/big.lock differ"):
             self.assertIn(expected, output)
         [command] = json.loads(next(line for line in output.splitlines() if "omitted text" in line)).popitem()[1]
-        shown = subprocess.run(command, shell=True, cwd=self.repo, capture_output=True, text=True, encoding="utf-8")
+        shown = subprocess.run(["bash", "-c", command], cwd=self.repo, capture_output=True, text=True, encoding="utf-8")
         self.assertIn("\n-old\n", shown.stdout)
         self.assertIn("\n+new\n", shown.stdout)
         self.assertEqual(output.count("Binary files"), 2)
         self.assertNotIn("No code changed", output)
         self.assertFalse(ran.exists())
+
+    def test_brief_lists_commands_that_decode_utf_16_text(self):
+        (self.repo / "both.sql").write_bytes("select 1;\n".encode("utf-16"))
+        self.data["head"] = self.commit(source="old = 1\n")
+        directory = self.inventory()
+        (self.repo / "both.sql").write_bytes("select 2;\n".encode("utf-16"))
+        (self.repo / "added.sql").write_bytes("select 3;\n".encode("utf-16"))
+        self.commit(source="old = 1\n")
+        output = self.run_cli("brief", directory)
+        commands = json.loads(next(line for line in output.splitlines() if "omitted text" in line)).popitem()[1]
+        shown = [subprocess.run(["bash", "-c", command], cwd=self.repo, capture_output=True).stdout.decode("utf-8") for command in commands]
+        self.assertEqual(shown[0], "select 3;\n")
+        self.assertTrue(shown[1].endswith("\n-select 1;\n+select 2;\n"), shown[1])
 
     def test_brief_lists_an_ignored_submodule(self):
         (self.repo / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n', encoding="utf-8")

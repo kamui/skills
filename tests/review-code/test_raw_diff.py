@@ -7,6 +7,7 @@ Exit 0: checks pass; 1: assertion failure; 2: a subprocess cannot run.
 """
 from __future__ import annotations
 
+import codecs
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,7 @@ class RawDiff(unittest.TestCase):
         self.store = Path(temp.name) / "store.json"
         self.ran = Path(temp.name) / "helper-ran"
         self.env = dict(os.environ)
+        self.prefix = []
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.invalid")
@@ -63,7 +65,7 @@ class RawDiff(unittest.TestCase):
         return shlex.quote(str(script))
 
     def run_script(self, *args):
-        result = subprocess.run([sys.executable, str(SCRIPTS / "review_context.py"), *args], cwd=self.root, env=self.env,
+        result = subprocess.run([*self.prefix, sys.executable, str(SCRIPTS / "review_context.py"), *args], cwd=self.root, env=self.env,
                                 capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(self.ran.exists(), "a display helper ran")
@@ -177,6 +179,48 @@ class RawDiff(unittest.TestCase):
         delivered = self.run_script("--from", str(self.store), "--next")
         self.assertIn(notes["mixed"], delivered + self.run_script("--from", str(self.store), "--next"))
         self.assertIn("+new 3999\n", self.context(base, head)["diff"], "an unbounded build has room for every patch")
+
+    def test_utf_16_text_leaves_a_note_with_a_command_that_decodes_it(self):
+        old, new = "select 'caf\xe9';\nselect 1;\n", "select 'caf\xe9';\nselect 2;\n"
+        big_endian = codecs.BOM_UTF16_BE + "added\n".encode("utf-16-be")
+        base = self.commit(both__sql=old.encode("utf-16"), converted__sql=old.encode("utf-16"), logo__png=BINARY)
+        head = self.commit(both__sql=new.encode("utf-16"), converted__sql=new, added__sql=big_endian, logo__png=BINARY + b"\3")
+        output, store = self.stored(base, head)
+        self.assertNotIn("\0", output)
+        for shown in (store["context"], self.context(base, head, "--prior-head", base)["delta"]):
+            notes = {rc.note_path(note): note for note in shown["notes"] if rc.HIDDEN_NOTE.match(note)}
+            self.assertEqual(set(notes), {"both.sql", "converted.sql", "added.sql"})
+            for path, expected in {"both.sql": "\n select 'caf\xe9';\n-select 1;\n+select 2;\n",
+                                   "converted.sql": "\n select 'caf\xe9';\n-select 1;\n+select 2;\n", "added.sql": "added\n"}.items():
+                command = re.search(r"`(.*?)`", notes[path])[1]
+                text = subprocess.run(["bash", "-c", command], cwd=self.root, env=self.env, capture_output=True).stdout.decode("utf-8")
+                self.assertTrue(text.endswith(expected), text)
+        report, files = self.all_reviewed(store)
+        self.assertEqual(files, "all-reviewed")
+        self.assertIn("both.sql", "".join(report.lines))
+
+    def test_hidden_paths_longer_than_one_command_are_all_shown(self):
+        """Uses tree entries without working files, because no file system accepts names this long everywhere."""
+        (self.root / ".gitattributes").write_text("* -diff\n", encoding="utf-8")
+        folder = "/".join(["d" * 200] * 14)
+        body = "".join(f"line {n}\n" for n in range(20))
+        blobs = []
+        for text in (body, body + "changed\n"):
+            (self.root / "blob").write_text(text, encoding="utf-8")
+            blobs.append(self.git("hash-object", "-w", "blob"))
+        commits = []
+        for blob, moved in zip(blobs, ("old", "new")):
+            names = [f"{folder}/{n:02}" for n in range(60)] + [f"{moved}/{folder}"]
+            index = "".join(f"100644 {blob}\t{name}\n" for name in names)
+            self.git("read-tree", "--empty")
+            subprocess.run(["git", "update-index", "--index-info"], cwd=self.root, env=self.env, input=index, text=True, check=True)
+            commits.append(self.git("commit-tree", "-m", "change", *(["-p", commits[0]] if commits else []), self.git("write-tree")))
+        # A small stack makes Linux accept only 128 KiB of arguments. macOS always accepts 1 MiB.
+        self.prefix = ["sh", "-c", 'ulimit -s 512 && exec "$@"', "sh"]
+        context = json.loads(self.run_script("--merge-base", commits[0], "--head", commits[1], "--json"))
+        self.assertEqual(set(self.counts(context).values()), {("1", "0")})
+        self.assertEqual(context["diff"].count("\n+changed\n"), 61)
+        self.assertIn(f"rename from old/{folder}\nrename to new/{folder}\n", context["diff"])
 
     def test_ignored_submodule_is_listed(self):
         modules = '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n'
