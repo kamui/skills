@@ -1830,3 +1830,7 @@ Git can also label source as binary. `review_context.py` and `round.py brief` no
 ## Reviewing without running project code (`v5b-63`)
 
 Users can ask for `execution=none` to review a change before they trust it enough to run it. The reviewer uses traces and supplied evidence. Changing the setting requires the full diff because a delta relies on the prior review for the rest of the change. [Issue #505](https://github.com/kamui/skills/issues/505)
+
+## Inspection during implementation and review fixes
+
+`execution=none` used to cover only reviews. `implement-publish` still ran project checks before review and `resolve-review` ran them on fixes. The setting now covers both skills' own checks. `finish-it` still limits it to `review-code` reviews. [Issue #506](https://github.com/kamui/skills/issues/506)

@@ -574,6 +574,56 @@ class Round(unittest.TestCase):
         self.run_cli("check", "--before", "source.py", directory, sys.executable, "-c",
                      "import source; assert source.value == 2")
 
+    def inspect(self, status=0):
+        output = self.run_cli("inventory", "--execution", "none", "demo", "repo", "17", status=status)
+        return output, Path(output.splitlines()[-1].partition(" ")[2])
+
+    def test_only_none_prints_the_inspection_rules_and_drops_the_check_command(self):
+        self.data["head"] = self.commit(source="value = 1\n")
+        default = self.run_cli("inventory", "demo", "repo", "17")
+        explicit = self.run_cli("inventory", "--execution", "auto", "demo", "repo", "17")
+        private = Path(default.splitlines()[-1].removeprefix("inventory "))
+        self.assertEqual(default.replace(str(private), "DIR"),
+                         explicit.replace(explicit.splitlines()[-1].removeprefix("inventory "), "DIR"))
+        self.assertIn("round.py check --before", default)
+        self.assertNotIn("Inspection only", default + self.run_cli("brief", private))
+        output, directory = self.inspect()
+        self.assertTrue(output.startswith("## Inspection only\n"), output[:80])
+        self.assertIn("\n## Reused and CI evidence\n", output)
+        self.assertNotIn("round.py check", output)
+        for rules in ("\n## Inspection only\n", "## Reused and CI evidence\n", "\n## Independent review\n"):
+            self.assertIn(rules, "\n" + self.run_cli("brief", directory))
+
+    def test_none_refuses_every_check_in_the_round(self):
+        self.data["head"] = self.commit(source="value = 1\n")
+        _, directory = self.inspect()
+        ran = self.root / "ran"
+        cmd = [sys.executable, "-c", f"open({str(ran)!r}, 'w').close()"]
+        for value in (2, 3):  # the fix, then a correction after review
+            head = self.commit(source=f"value = {value}\n")
+            self.run_cli("check", directory, *cmd, status=2)
+            self.run_cli("check", "--before", "source.py", directory, *cmd, status=2)
+            self.assertEqual((self.git("status", "--porcelain"), self.git("rev-parse", "HEAD")), ("", head))
+            self.assertNotIn('{"check":', self.run_cli("brief", directory))
+        self.assertFalse(ran.exists())
+        self.assertFalse((directory / "checks.jsonl").exists())
+
+    def test_none_survives_an_incomplete_inventory(self):
+        self.data["fail"] = "reviews"
+        output, directory = self.inspect(status=1)
+        self.assertIn("## Inspection only\n", output)
+        self.run_cli("check", directory, sys.executable, "-c", "pass", status=2)
+
+    def test_none_reuses_an_earlier_check_only_at_its_head_and_inputs(self):
+        self.data["head"] = self.commit(source="value = 1\n")
+        earlier = self.inventory()
+        self.run_cli("check", earlier, sys.executable, "-c", "pass")
+        _, directory = self.inspect()
+        self.assertEqual(self.run_cli("evidence", directory), "")
+        self.assertIn('"candidate"', self.run_cli("evidence", earlier))
+        self.commit(source="value = 2\n")
+        self.assertEqual(self.run_cli("evidence", earlier), "")
+
     def test_check_history_excludes_changed_inputs_failures_and_old_heads(self):
         cmd = [sys.executable, "-c", "import os, sys; sys.exit(int(os.environ['CHECK_RC']))"]
         self.env["CHECK_RC"] = "0"

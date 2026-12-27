@@ -118,6 +118,24 @@ Run commands as `check [--before PATH ...] DIR COMMAND [ARG ...]`, which records
 
 **Reporting.** In replies and summary give each check's result, head and input state, deciding failures and gaps.
 
+### Inspection only
+
+With `execution=none`, the addresser and independent reviewer run no project code for verification. These rules override conflicting instructions in this protocol and `SKILL.md`. Skip tests, probes, builds, linters, installs and setup. Don't run `check` with or without `--before`. Don't retry checks after corrections or run them by another route, including through a subagent.
+
+Use Git and `round.py` and read CI results as usual. Harness restrictions and publication rules still apply. Never bypass a Git hook, even if it runs project code.
+
+Trace the code. Use results the user supplied, earlier checks or CI only when they meet the rules under Reused and CI evidence.
+
+`none` makes no check required. A check is required only if the user, the caller, an issue or spec, or an existing base-branch rule calls for it. Continue without asking. Report missing optional checks without blocking publication.
+
+- As addresser, write the regression test where feasible and say you haven't run it. Start the independent review even with gaps. Give each reviewer the location of supplied results along with the spec.
+- As reviewer, block publication if a required check for this change lacks usable evidence. Name each such check.
+- As addresser, finish all other work first. If only required evidence is missing, stop before pushing, replying or resolving threads. Don't repeat the review for the same missing evidence.
+
+In replies, the summary and pull request text, state only the relevant gap, such as "The regression test hasn't run at this head." Never claim an unrun check passed. Keep private commands, local paths and the setting out of public text.
+
+In the private report, even on an early stop, say verification ran no project code. List required checks that still lack evidence separately from optional gaps. If a hook ran project code, say so.
+
 ### Reused and CI evidence
 
 **Reusing.** Reuse success only for that same check, required coverage, exact head and unchanged inputs including uncommitted source, fixtures, generated files, dependencies and configuration. A dirty run covers only a commit of exactly that tree with matching inputs.
