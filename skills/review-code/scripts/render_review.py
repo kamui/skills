@@ -511,7 +511,8 @@ def run_identity(summary: dict[str, Any], run_fields: dict[str, str]) -> LinkTar
     """The head, merge-base, and repository URL fragments render against, or None when links cannot be built.
 
     ``merge_base`` is ``None`` when the trailer lacks a full 40-hex merge-base;
-    only a ``LEFT`` file anchor needs it, and the trailer rules report the gap.
+    only a ``LEFT`` file anchor or a minor finding's ``LEFT`` line needs it, and
+    the trailer rules report the gap.
     """
     repository_url = summary.get("repository_url")
     head = run_fields.get("head")
