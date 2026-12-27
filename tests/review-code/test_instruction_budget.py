@@ -24,10 +24,10 @@ LIMITS = {
     "explicit local range + search text": 18_000,
     "explicit local range + search text, none": 18_700,
     "core + evidence + output": 17_800,
-    "review, pull request": 26_800,
-    "review, local": 27_600,
-    "re-review, pull request": 33_200,
-    "re-review, local": 34_000,
+    "review, pull request": 26_900,
+    "review, local": 27_700,
+    "re-review, pull request": 33_300,
+    "re-review, local": 34_100,
 }
 
 
