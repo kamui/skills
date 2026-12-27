@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive `execution=auto|none` through a store build, the finalizer and a follow-up at an unchanged head.
+"""Drive `execution=auto|none` through a store build, the finalizer and a follow-up at the same or a later head.
 
 Usage: python3 tests/review-code/test_execution.py
 Inputs: disposable Git repositories and synthetic packets; no forge access.
@@ -117,13 +117,13 @@ class Execution(unittest.TestCase):
         self.assertIn("status Incomplete\ncoverage incomplete", self.finalize(record=self.record(outstanding=[required]), status="Incomplete"))
         self.assertIn("`migration-check`", self.saved()["summary"]["body"])
 
-    # --- a follow-up at an unchanged head ---------------------------------------
+    # --- a follow-up at the same or a later head ---------------------------------
 
-    def follow_up(self, setting, delta, *extra, code=0):
-        """Review `topic` again after a review of the same head, from its delta or in full."""
-        self.build("--execution", setting, "--prior-head", "topic", "--base-ref", "main")
-        head = self.review.git("rev-parse", "topic")
-        run = {"specs": [], **({} if "--packet" in extra else {"issues": []}), **({"prior_head": head} if delta else {})}
+    def follow_up(self, setting, delta, *extra, prior="topic", code=0):
+        """Review `topic` again after a review of `prior`, from its delta or in full."""
+        prior = self.review.git("rev-parse", prior)
+        self.build("--execution", setting, "--prior-head", prior, "--base-ref", "main")
+        run = {"specs": [], **({} if "--packet" in extra else {"issues": []}), **({"prior_head": prior} if delta else {})}
         return self.finalize(*extra, run=run, record=self.record(files=REVIEWED), code=code)
 
     def test_a_local_follow_up_under_another_setting_reviews_the_full_diff(self):
@@ -141,6 +141,16 @@ class Execution(unittest.TestCase):
                 self.assertIn(f"used `execution={before or 'auto'}` and this run uses `{after}`, so review the full diff", refused)
                 self.follow_up(after, False, *prior)
                 self.follow_up(before or "auto", True, *prior)
+
+    def test_a_local_follow_up_after_fixes_needs_the_same_setting_for_a_delta(self):
+        self.build("--execution", "none")
+        self.finalize()
+        prior = ("--prior-record", self.review.private / "record.json")
+        reviewed = self.review.git("rev-parse", "topic")
+        self.review.commit({"notes.md": "fixed notes\n"}, "Fix")
+        self.assertIn("so review the full diff", self.follow_up("auto", True, *prior, prior=reviewed, code=1))
+        self.follow_up("auto", False, *prior, prior=reviewed)
+        self.follow_up("none", True, *prior, prior=reviewed)
 
     def test_a_pull_request_follow_up_under_another_setting_reviews_the_full_diff(self):
         head, base = self.review.git("rev-parse", "topic"), self.review.git("rev-parse", "main")
@@ -166,6 +176,14 @@ class Execution(unittest.TestCase):
         self.follow_up("none", False, *saved(("bot", head, auto)))
         for reviews in ([("bot", head, none)], [("bot", base, auto)], [("bot", head, none), ("person", head, auto)]):
             self.follow_up("none", True, *saved(*reviews))
+
+        reviewed, base = head, self.review.git("rev-parse", "main")
+        self.review.commit({"notes.md": "fixed notes\n"}, "Fix")
+        head = self.review.git("rev-parse", "topic")
+        after = saved(("bot", reviewed, none))
+        self.assertIn("so review the full diff", self.follow_up("auto", True, *after, prior=reviewed, code=1))
+        self.follow_up("auto", False, *after, prior=reviewed)
+        self.follow_up("none", True, *after, prior=reviewed)
 
 
 if __name__ == "__main__":

@@ -1829,4 +1829,4 @@ Git can also label source as binary. `review_context.py` and `round.py brief` no
 
 ## Reviewing without running project code (`v5b-63`)
 
-Users can ask for `execution=none` to review a change before they trust it enough to run it. The reviewer uses traces and supplied evidence. Changing the setting at the same head requires the full diff because a delta would show nothing. [Issue #505](https://github.com/kamui/skills/issues/505)
+Users can ask for `execution=none` to review a change before they trust it enough to run it. The reviewer uses traces and supplied evidence. Changing the setting requires the full diff because a delta relies on the prior review for the rest of the change. [Issue #505](https://github.com/kamui/skills/issues/505)

@@ -75,7 +75,7 @@ The shared review core returns a validated record, emitted batch, and complete w
 
 A manual prompt or built-in reviewer can use the same review abilities. Choose `review-code` when the result needs to satisfy a standing contract: check promised outcomes beyond the diff, prove every blocking claim, disclose coverage and uncertainty, and preserve findings in a validated record across fixes. The model chooses the investigation and proof strategy. This is a workflow commitment, not a claim of higher recall or precision.
 
-Add `execution=none` to a `review-code` or `review-code-publish` request to review a change without running project code. The reviewer uses traces and supplied evidence.
+Add `execution=none` to a `review-code` or `review-code-publish` request to review a change without running project code. The reviewer uses traces and supplied evidence. `finish-it` and `implement-publish` also accept `execution=none`, but it applies only to their `review-code` reviews. Implementation and `resolve-review` still run project code and checks.
 
 ### `review-code-publish`
 

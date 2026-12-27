@@ -2091,9 +2091,9 @@ def check_prior(report: Report, prior: PriorState, run: dict[str, Any], record: 
 
 
 def check_execution(report: Report, run: dict[str, Any], earlier: list[str]) -> None:
-    """A delta at an unchanged head is empty, so a review under another execution setting would inspect nothing."""
-    if earlier and run["prior_head"] == run["head"] and run["execution"] not in earlier:
-        report.add("run.prior_head", "run-identity", f"the prior review of this head used `execution={earlier[0]}` and this run uses "
+    """A delta relies on the prior review for the rest of the change, so both must use one execution setting."""
+    if earlier and run["prior_head"] is not None and run["execution"] not in earlier:
+        report.add("run.prior_head", "run-identity", f"the prior review used `execution={earlier[0]}` and this run uses "
                    f"`{run['execution']}`, so review the full diff and omit `run.prior_head`")
 
 
@@ -2348,7 +2348,7 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     minor_priors = prior["minor"] if prior is not None else check_minor_priors(report, packet, store, priors)
     if prior is None and run is not None and isinstance(packet, dict):
         trailers = [object_or_empty(fp.run_trailer(review["body"])) for review in fp.latest_reviews(packet)]
-        check_execution(report, run, [fp.execution_of(fields) for fields in trailers if fields.get("head") == run["head"]])
+        check_execution(report, run, [fp.execution_of(fields) for fields in trailers if fields.get("head") == run["prior_head"]])
     check_identities(report, [(l, f) for l, f, _t in findings], [(l, q) for l, q, _t in questions], priors,
                      carried=prior is not None, minor_priors=minor_priors)
     if store is None:

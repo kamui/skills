@@ -1355,8 +1355,8 @@ def shortcut(packet: dict[str, Any], review_id: str, merge_base: str, supplied_i
     if supplied_inputs != "no":
         identity.append("identity supplied_inputs: this run has caller-supplied issues or specs")
     if execution_of(fields) != execution:
-        full = "; review the full diff, not a delta" if fields.get("head") == pr.get("head_sha") else ""
-        identity.append(f"identity execution: review {review_id} used {execution_of(fields)}, this run uses {execution}{full}")
+        identity.append(f"identity execution: review {review_id} used {execution_of(fields)} and this run uses {execution}, "
+                        "so review the full diff and omit `run.prior_head`")
     return identity + lines
 
 

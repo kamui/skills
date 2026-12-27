@@ -886,9 +886,6 @@ def case_shortcut(directory: Path) -> None:
         again = shortcut(trailer(prior, execution=recorded), execution=setting)
         if again.returncode != 0 or again.stdout:
             fail(case, f"{recorded} then {setting} must qualify, got {again.returncode}: {again.stdout!r}")
-    moved = shortcut(trailer(prior, execution="none", head="e" * 40)).stdout
-    if "identity execution:" not in moved or "full diff" in moved:
-        fail(case, f"a moved head must name the setting without ruling out a delta: {moved!r}")
     expectations = [
         ("deleted older issue comment", shortcut(trailer(prior), comments=[42]), "identity packet_context:"),
         ("added older linked issue", shortcut(trailer(prior), extra_issues=(124,)), "identity packet_context:"),
@@ -904,6 +901,7 @@ def case_shortcut(directory: Path) -> None:
         ("none after an unrecorded setting", shortcut(trailer(prior), execution="none"), "review the full diff"),
         ("none after auto", shortcut(trailer(prior, execution="auto"), execution="none"), "review the full diff"),
         ("auto after none", shortcut(trailer(prior, execution="none")), "review the full diff"),
+        ("auto after none at another head", shortcut(trailer(prior, execution="none", head="e" * 40)), "review the full diff"),
         ("other head", shortcut(trailer(prior, head="e" * 40)), "identity head:"),
     ]
     for name, result, needle in expectations:
