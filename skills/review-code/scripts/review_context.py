@@ -74,13 +74,15 @@ ranges by hand` for each modified path whose every hunk header carries an empty
 section. Files added or deleted in full need no enclosing context.
 
 The manifest and patches use `-M` regardless of `diff.renames`. All review
-diffs use `--no-ext-diff --no-textconv --ignore-submodules=none` to bypass
-display helpers and include submodule updates. When Git reports a binary
-change, the script checks each blob for a NUL byte in the first 8,000 bytes.
-It restores the patch and line counts for text and keeps Git's marker for
-binary data. If one side is text and the other binary, or the recovered
-patch with three context lines exceeds `--chunk-bytes` in a stored build,
-a `note: no patch` line gives the command to read the omitted text.
+diffs use `git -c diff.relative=false diff --no-ext-diff --no-textconv
+--no-color --submodule=short --ignore-submodules=none`.
+
+When Git reports a binary change, the script treats a blob as binary if
+it contains a NUL byte anywhere. It restores the patch and line counts for
+text and keeps Git's marker for binary data. If one side is text and the
+other binary, or the recovered patch with three context lines exceeds
+`--chunk-bytes` in a stored build, a `note: no patch` line gives the command
+to read the omitted text.
 
 Selection and bounded recovery (large diffs):
 
@@ -201,11 +203,10 @@ REMOTE_ADDRESS = re.compile(
     r"(?P<path>.+)"
 )
 URL_PUNCTUATION = re.compile(r"[][@:?#%/]")
-# Without these, a repository's or user's Git setup can empty, reorder or drop what a diff shows.
-RAW_DIFF = ("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
+# Without these, a repository's or user's Git setup can empty, reorder, recolor or drop what a diff shows.
+RAW_DIFF = ("-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=none")
 BINARY_LINE = re.compile(r"^Binary files .* differ$", re.MULTILINE)
 INDEX_LINE = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+)", re.MULTILINE)
-SNIFFED_BYTES = 8000  # how much of a file Git itself checks for a NUL byte
 NOTE_LINE = re.compile(r"^note: no function context for (?P<path>.*); read enclosing ranges by hand$")
 HIDDEN_NOTE = re.compile(r"^note: no patch for (?P<path>.*?); read ")
 STORE_FORMAT = "review-context-store/1"
@@ -608,11 +609,11 @@ def notes_for(notes: list[str], paths: set[str]) -> list[str]:
 
 
 def is_binary(blob: str, cwd: Optional[str]) -> Optional[bool]:
-    """Git's own content test for a blob, or None when that side is absent, empty or not a file."""
+    """Whether a blob holds a NUL byte, or None when that side is absent, empty or not a file."""
     completed = subprocess.run(["git", "cat-file", "blob", blob], cwd=cwd, capture_output=True)
     if completed.returncode != 0 or not completed.stdout:
         return None
-    return b"\0" in completed.stdout[:SNIFFED_BYTES]
+    return b"\0" in completed.stdout
 
 
 def binary_header(text: str) -> Optional[str]:

@@ -263,7 +263,12 @@ class Round(unittest.TestCase):
         self.assertTrue(ran.exists(), "the fixture does not use the helper")
         ran.unlink()
         self.git("config", "diff.external", "true")
+        for name, value in {"color.ui": "always", "diff.submodule": "log", "diff.relative": "true"}.items():
+            self.git("config", name, value)
+        top, self.repo = self.repo, self.repo / "elsewhere"
+        self.repo.mkdir()
         output = self.run_cli("brief", directory)
+        self.repo = top
         self.assertIn("-compile\n test\n+compile\n", output)
         self.assertNotIn("No code changed", output)
         (self.repo / "logo.png").write_bytes(b"PNG\0\1")
@@ -272,8 +277,12 @@ class Round(unittest.TestCase):
         self.commit(source="new = 1\n")
         output = self.run_cli("brief", directory)
         for expected in ("-old = 1\n+new = 1\n", "+name = 'th\ufffd'\n", "Binary files a/logo.png and b/logo.png differ",
-                         "Binary files a/big.lock and b/big.lock differ", "git cat-file blob "):
+                         "Binary files a/big.lock and b/big.lock differ"):
             self.assertIn(expected, output)
+        [command] = json.loads(next(line for line in output.splitlines() if "omitted text" in line)).popitem()[1]
+        shown = subprocess.run(command, shell=True, cwd=self.repo, capture_output=True, text=True, encoding="utf-8")
+        self.assertIn("\n-old\n", shown.stdout)
+        self.assertIn("\n+new\n", shown.stdout)
         self.assertEqual(output.count("Binary files"), 2)
         self.assertNotIn("No code changed", output)
         self.assertFalse(ran.exists())

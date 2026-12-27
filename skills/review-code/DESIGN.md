@@ -26,7 +26,9 @@ Explicit requirements come only from issues, independent specifications, user in
 
 For a range, `review_context.py` saves revisions, commit messages, the file list and the diff in one call. A working-tree snapshot uses a temporary index so files on disk take precedence over staging. Dirty submodule contents remain unreviewed unless explicitly ignored.
 
-Review diffs use `--no-ext-diff --no-textconv --ignore-submodules=none` so Git shows changes without display helpers and includes submodule updates. A `-diff` attribute, a diff driver's `binary` setting or `core.bigFileThreshold` can still hide text behind `Binary files ... differ`. For each such change, `review_context.py` checks for a NUL byte in the first 8,000 bytes of each blob. It keeps Git's marker for binary data and restores the patch and line counts for text.
+Review diffs cover the whole repository even when the reviewer runs Git in a subdirectory. `RAW_DIFF` disables external diff helpers and `textconv` filters that could hide changes. It turns off color so the script can match patch headers. It also overrides submodule ignore settings and uses Git's short format so each submodule update has its own diff block.
+
+A `-diff` attribute, a diff driver's `binary` setting or `core.bigFileThreshold` can still hide text behind `Binary files ... differ`. For each such change, `review_context.py` treats a blob as binary if it contains a NUL byte anywhere. It keeps Git's marker for binary data and restores the patch and line counts for text.
 
 If one side is text and the other binary, a note gives the command to read the text. The store also uses a note when a file's recovered patch with three context lines exceeds the byte limit for one call. This keeps a large generated file or lockfile marked `-diff` from adding many chunks to the review.
 

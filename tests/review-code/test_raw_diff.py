@@ -191,6 +191,29 @@ class RawDiff(unittest.TestCase):
         self.assertEqual(self.counts(context), {"sub": ("1", "1")})
         self.assertIn(f"+Subproject commit {'2' * 40}\n", context["diff"])
 
+    def test_display_settings_change_nothing(self):
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "note").write_text("note\n", encoding="utf-8")
+        self.commit(run__py="a = 1\n", mixed=BINARY, late=b"x" * 9000 + b"\0", __gitattributes="*.py -diff\nlate binary\n")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},sub")
+        self.git("commit", "-qm", "add submodule")
+        base = self.git("rev-parse", "HEAD")
+        for name, content in {"run.py": b"a = 2\n", "mixed": b"text\n", "late": b"y" * 9000 + b"\0"}.items():
+            (self.root / name).write_bytes(content)
+        self.git("add", "run.py", "mixed", "late")
+        self.git("update-index", "--cacheinfo", f"160000,{'2' * 40},sub")
+        self.git("commit", "-qm", "change")
+        head = self.git("rev-parse", "HEAD")
+        expected = self.context(base, head)
+        self.assertEqual([block["path"] for block in rc.split_blocks(expected["diff"])], ["late", "mixed", "run.py", "sub"])
+        self.assertIn("+a = 2\n", expected["diff"])
+        self.assertIn("Binary files a/late and b/late differ", expected["diff"])
+        self.assertTrue(any(rc.note_path(note) == "mixed" and rc.HIDDEN_NOTE.match(note) for note in expected["notes"]))
+        for setting in ("color.ui=always", "diff.submodule=log", "diff.relative=true"):
+            self.git("config", *setting.split("="))
+        self.root /= "docs"
+        self.assertEqual(self.context(base, head), expected)
+
     def test_working_tree_snapshot_keeps_clean_filters(self):
         self.git("config", "filter.lower.clean", "tr A-Z a-z")
         self.git("config", "diff.sorted.textconv", self.helper('sort "$1"'))
@@ -209,7 +232,7 @@ class RawDiff(unittest.TestCase):
         head = self.commit(steps__txt="".join(reversed(rows)))
         self.stored(base, head)
         brief = self.run_script("--from", str(self.store), "--brief", "A", "--reader")
-        command = re.search(r"`(git diff .*?)`", brief)[1]
+        command = re.search(r"`(git .*?)`", brief)[1]
         self.assertTrue(command.endswith(f" {base}...{head}"))
         shown = self.git(*shlex.split(command)[1:])
         self.assertIn("\n+row 00000", shown)

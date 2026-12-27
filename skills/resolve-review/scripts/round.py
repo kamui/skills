@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -36,9 +37,8 @@ REVIEWER_SECTIONS = ("Independent review", "Reading a finding", "Rating a findin
 RECOVERY_SECTIONS = ("Independent review", "Reused and CI evidence", "GitHub verbs", "Collecting review activity",
                      "Reading check runs", "Manual steps", "Thread write loop")
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/agents/issue-tracker.md")
-# Without these, a repository's or user's Git setup can empty, reorder or drop what a diff shows.
-RAW_DIFF = ("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
-SNIFFED_BYTES = 8000  # how much of a file Git itself checks for a NUL byte
+# Without these, a repository's or user's Git setup can empty, reorder, recolor or drop what a diff shows.
+RAW_DIFF = ("-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=none")
 CODE_BUDGET = 24000  # characters of source printed with an inventory or a brief
 NEARBY = 30
 CHECK_TAIL = 40
@@ -216,9 +216,9 @@ def change(*options):
 
 
 def is_binary(blob):
-    """Git's own content test, or None when that side is absent, empty or not a file."""
+    """Whether a blob holds a NUL byte, or None when that side is absent, empty or not a file."""
     data = subprocess.run(["git", "cat-file", "blob", blob], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
-    return b"\0" in data[:SNIFFED_BYTES] if data else None
+    return b"\0" in data if data else None
 
 
 def print_change(first):
@@ -232,7 +232,8 @@ def print_change(first):
         patches = change("--text", first, "HEAD") if patches is None else patches
         patch = next((text for text in patches if text.startswith(block[:marker.end()])), "")
         if True in kinds.values() or not 0 < len(patch) <= CODE_BUDGET:
-            unshown += [f"git cat-file blob {blob}" for blob, binary in kinds.items() if binary is False]
+            texts = [blob for blob, binary in kinds.items() if binary is False]
+            unshown.append(shlex.join(["git", *((*RAW_DIFF, "--text") if len(texts) > 1 else ("cat-file", "blob")), *texts]))
         else:
             blocks[position] = patch
     print("".join(blocks).strip() or "No code changed.")
