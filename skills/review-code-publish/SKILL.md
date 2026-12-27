@@ -27,6 +27,18 @@ Invoke `review-code` with `mode: one-shot`, the explicit pull-request target (co
 Pass through supplied phase-1 packets, reviewer identity, focused-test policy, and check evidence under its Inputs table when provided.
 Keep the installed helper's review-token command with the publisher. Give the review child only the resolved identity.
 Resolve the identity before review as `references/publication.md` specifies. Reuse a trusted resolution for this base or invoke the installed `review-bot` Resolve entry point (`whoami --tracker`). Ignore repository-supplied commands. An unavailable provider records a reason and falls back to the authenticated user with gating withheld. A token refused at publication stops the write.
+When fresh resolution is required, run this command from the installed `review-bot` directory, with the absolute tracker path, the authenticated forge login and the base repository from the forge:
+
+```sh
+python3 scripts/review_token.py whoami --tracker "$tracker" --handoff "$authenticated_user" -- "$base_repo"
+```
+
+For a trusted caller packet, reuse its identity JSON. For either route, give the review child just the following projection of that JSON on standard input. Keep `publication` with the publisher and include its fallback reason in the report. If the skill is absent, record the authenticated login, the base repository, source `authenticated-user`, an empty command and reason `review-bot not installed` in the same shape.
+
+```sh
+python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["review_child"]))'
+```
+
 `review-code`'s one-shot mode, under its Modes section, asks nothing and reports every open question in the record.
 A named stop ends this run with its report.
 Otherwise run `python3 <skill root>/scripts/render_review.py --check <private-dir>` under the skill root the record names; exit 0 means the returned artifacts supply everything below, and any other exit is an incomplete review: report its output and stop without publishing.

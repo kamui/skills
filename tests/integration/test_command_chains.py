@@ -62,7 +62,12 @@ with open(os.environ["GH_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps(args) + "\n")
 if os.environ.get("GH_TOKEN_LOG"):
     with open(os.environ["GH_TOKEN_LOG"], "a", encoding="utf-8") as tokens:
-        tokens.write(json.dumps({"args": args, "token": os.environ.get("GH_TOKEN")}) + "\n")
+        event = None
+        if "POST" in args and "--input" in args:
+            with open(args[args.index("--input") + 1], encoding="utf-8") as payload:
+                event = json.load(payload)["event"]
+        tokens.write(json.dumps({"args": args, "token": os.environ.get("GH_TOKEN"),
+                                 "repo": os.environ.get("GH_REPO"), "event": event}) + "\n")
 if "graphql" in args and any(arg.startswith("after=") for arg in args):  # a continuation query
     sys.stderr.write("gh: HTTP 502: Bad Gateway\n")
     sys.exit(1)
@@ -392,9 +397,9 @@ class Chains(unittest.TestCase):
         return binary
 
     def submission(self, shell, head_mode="match", post_rc=0, batch_head=fixtures.HEAD, tok="", silent_rc=0,
-                   private=None):
+                   private=None, event="COMMENT", base_repo="acme/payments"):
         private = private or Path(tempfile.mkdtemp(dir=self.root))
-        (private / "batch.json").write_text(json.dumps({"commit_id": batch_head, "event": "COMMENT", "body": "b",
+        (private / "batch.json").write_text(json.dumps({"commit_id": batch_head, "event": event, "body": "b",
                                                         "comments": []}), encoding="utf-8")
         binary = self.gh_binary()
         log = private / "gh.log"
@@ -404,7 +409,7 @@ class Chains(unittest.TestCase):
         env.pop("GH_TOKEN", None)  # only the block's own acquisition may supply one
         text = (block(PUBLICATION.read_text(encoding="utf-8"), "preflight failed")
                 .replace("<private-dir>", shlex.quote(str(private)))
-                .replace("<pr>", "7").replace("<reviewed head>", fixtures.HEAD))
+                .replace("<pr>", "7").replace("<reviewed head>", fixtures.HEAD).replace("<base-repo>", shlex.quote(base_repo)))
         if tok:  # the block assigns `tok=` empty; a reviewing app fills it in
             marker = "tok=  #"
             self.assertIn(marker, text)
@@ -474,7 +479,7 @@ class Chains(unittest.TestCase):
                    GH_TOKEN_LOG=str(private / "token.log"))
         env.pop("GH_TOKEN", None)
         text = (block(PUBLICATION.read_text(encoding="utf-8"), "dismissals")
-                .replace("<review-token command>", tok)
+                .replace("<review-token command>", tok).replace("<base-repo>", "acme/payments")
                 .replace("<pr>", "7").replace("<review id>", "2").replace("<why>", why))
         result = self.sh(shell, text.strip(), env=env, cwd=self.root)
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []

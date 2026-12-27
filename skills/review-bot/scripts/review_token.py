@@ -106,8 +106,10 @@ def tracker_client_id(path: Path) -> str:
         if marker and (marker[1][0] == "~" or "`" not in marker[2]):
             fence = marker[1]
             continue
-        if re.match(r"^#{1,2}\s", line):
-            section = line.strip() == "## Reviewing identity"
+        heading = re.fullmatch(r" {0,3}(#{1,2})(?:[ \t]+(.*)|$)", line)
+        if heading:
+            title = re.sub(r"[ \t]+#+[ \t]*$", "", heading[2] or "").strip()
+            section = heading[1] == "##" and title == "Reviewing identity"
         if section:
             field = re.fullmatch(r" {0,3}- \*\*(Reviewing app|Client id)\*\*:[ \t]*(.*)", line.rstrip())
             if field:
@@ -325,20 +327,35 @@ def cmd_whoami(args: argparse.Namespace) -> int:
         login = probe(args.api, token, "minted")
     slug = app.get("slug", "")
     permissions = install.get("permissions") or {}
-    script = shlex.quote(str(Path(__file__).resolve()))
-    print(f"app: {app.get('name', '')} ({slug})")
-    print(f"rest login: {slug}[bot]")
-    print(f"graphql login: {login}")
-    print(f"installation: {install.get('id', '')} on {owner}/{name}")
-    print("permissions: " + (", ".join(f"{k}: {v}" for k, v in sorted(permissions.items())) or "none"))
-    command = f"python3 {script} token --client-id {shlex.quote(args.client_id)} {owner}/{name}"
+    token_args = ["python3", str(Path(__file__).resolve()), "token", "--client-id", args.client_id]
+    if args.key:
+        token_args.extend(["--key", str(key.absolute())])
+    if args.api_override:
+        token_args.extend(["--api", args.api])
+    command = shlex.join([*token_args, f"{owner}/{name}"])
     for setting in ("REVIEW_BOT_CACHE_DIR", "REVIEW_BOT_KEY"):
         value = os.environ.get(setting)
         if value and not Path(value).is_absolute():
             command = f"cd {shlex.quote(str(Path.cwd()))} && {command}"
             break
+    if args.handoff:
+        print_handoff(args.repo, slug, command, None)
+        return 0
+    print(f"app: {app.get('name', '')} ({slug})")
+    print(f"rest login: {slug}[bot]")
+    print(f"graphql login: {login}")
+    print(f"installation: {install.get('id', '')} on {owner}/{name}")
+    print("permissions: " + (", ".join(f"{k}: {v}" for k, v in sorted(permissions.items())) or "none"))
     print(f"review-token command: {command}")
     return 0
+
+
+def print_handoff(repo: tuple[str, str], reviewer: str, command: str, reason: str | None) -> None:
+    print(json.dumps({
+        "review_child": {"reviewer": reviewer},
+        "publication": {"base_repo": "/".join(repo), "source": "authenticated-user" if reason else "installed-review-bot",
+                        "token_command": command, "fallback_reason": reason},
+    }))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -347,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
     common.add_argument("--key", help="private key path; else REVIEW_BOT_KEY, then ~/.config/review-bot")
     common.add_argument(
         "--api",
-        default=os.environ.get("REVIEW_BOT_API") or DEFAULT_API,
+        dest="api_override",
         help="forge REST base; GitHub Enterprise uses https://<host>/api/v3",
     )
     common.add_argument("repo", type=split_repo, metavar="OWNER/REPO", help="the repository the token is scoped to")
@@ -356,22 +373,23 @@ def main(argv: list[str] | None = None) -> int:
     token.add_argument("--client-id", type=client_id, required=True)
     token.set_defaults(run=cmd_token)
     whoami = subparsers.add_parser("whoami", parents=[common], help="report the app, its logins, and the installation")
+    whoami.add_argument("--handoff", metavar="AUTHENTICATED_LOGIN", help="emit the workflow identity packet, including fallback")
     identity = whoami.add_mutually_exclusive_group(required=True)
     identity.add_argument("--client-id", type=client_id)
     identity.add_argument("--tracker", type=Path, metavar="FILE", help="read the checkout's reviewing identity block")
     whoami.set_defaults(run=cmd_whoami)
     args = parser.parse_args(argv)
-    args.api = args.api.rstrip("/")
+    args.api = (args.api_override or os.environ.get("REVIEW_BOT_API") or DEFAULT_API).rstrip("/")
     try:
         if args.client_id is None:
             args.client_id = tracker_client_id(args.tracker)
         return args.run(args)
-    except Refused as error:
+    except (Refused, Unavailable) as error:
+        if args.command == "whoami" and args.handoff:
+            print_handoff(args.repo, args.handoff, "", str(error))
+            return 0
         print(f"review_token: {error}", file=sys.stderr)
-        return 1
-    except Unavailable as error:
-        print(f"review_token: {error}", file=sys.stderr)
-        return 2
+        return 1 if isinstance(error, Refused) else 2
 
 
 if __name__ == "__main__":

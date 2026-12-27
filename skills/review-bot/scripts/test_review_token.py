@@ -344,10 +344,9 @@ class ReviewToken(unittest.TestCase):
         self.assertEqual(lines[2], "graphql login: reviewer")
         self.assertEqual(lines[3], "installation: 42 on acme/widgets")
         self.assertEqual(lines[4], "permissions: issues: write, pull_requests: write")
-        self.assertEqual(
-            lines[5],
-            "review-token command: python3 %s token --client-id %s acme/widgets" % (shlex.quote(str(SCRIPT)), CLIENT_ID),
-        )
+        self.assertEqual(shlex.split(lines[5].split(": ", 1)[1]),
+                         ["python3", str(SCRIPT), "token", "--client-id", CLIENT_ID, "--key", str(shared),
+                          "--api", self.forge.url, INSTALLED])
         with self.forge.lock:
             paths = [path for _, path, _ in self.forge.requests]
         self.assertIn("/graphql", paths)
@@ -356,12 +355,22 @@ class ReviewToken(unittest.TestCase):
         self.assertEqual(result.stderr.count("readable by other users"), 1, "whoami signed more than one JWT")
 
     def test_whoami_derives_the_enterprise_graphql_url(self):
-        result = self.run_script("whoami", INSTALLED, api=self.forge.url + "/api/v3")
+        local_key = self.case / "explicit key.pem"
+        local_key.write_bytes(self.key.read_bytes())
+        local_key.chmod(0o600)
+        result = self.run_script("whoami", INSTALLED, "--key", local_key.name, key=False, api=self.forge.url + "/api/v3")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("graphql login: reviewer\n", result.stdout)
+        command = result.stdout.split("review-token command: ")[1].strip()
+        refreshed = subprocess.run(["sh", "-c", command], cwd=self.root, capture_output=True, text=True,
+                                   encoding="utf-8", env={"PATH": os.environ["PATH"], "HOME": str(self.case),
+                                   "REVIEW_BOT_CACHE_DIR": str(self.cache), "REVIEW_BOT_NO_CACHE": "1"})
+        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+        self.assertEqual(refreshed.stdout, "ghs_test2\n")
         with self.forge.lock:
             paths = [path for _, path, _ in self.forge.requests]
         self.assertIn("/api/graphql", paths)
+        self.assertEqual(paths.count("/api/v3/app/installations/42/access_tokens"), 2)
         self.assertIn("/api/v3/app", paths)
         self.assertNotIn("/graphql", paths)
 
@@ -372,7 +381,7 @@ class ReviewToken(unittest.TestCase):
         legacy = f"- **Review-token command**: touch {shlex.quote(str(marker))}\n"
         fields = f"- **Reviewing app**: Reviewer App\n- **Client id**: {CLIENT_ID}\n"
         example = f"~~~~markdown\n## Reviewing identity\n{fields}```\n~~~~\n"
-        tracker.write_text(f"{example}## Reviewing identity\n{legacy}{fields}\n## Other\n- **Client id**: other\n",
+        tracker.write_text(f"{example} ## Reviewing identity ##\n{legacy}{fields}\n   ## Other\n- **Client id**: other\n",
                            encoding="utf-8")
         subprocess.run(["git", "init", "-q"], cwd=self.case, check=True)
         subprocess.run(["git", "remote", "add", "origin", "https://github.com/fork/widgets.git"],
@@ -382,7 +391,8 @@ class ReviewToken(unittest.TestCase):
         self.assertIn("graphql login: reviewer\n", result.stdout)
         self.assertIn(f"installation: 42 on {INSTALLED}\n", result.stdout)
         command = result.stdout.split("review-token command: ")[1].strip()
-        self.assertEqual(shlex.split(command), ["python3", str(SCRIPT), "token", "--client-id", CLIENT_ID, INSTALLED])
+        self.assertEqual(shlex.split(command), ["python3", str(SCRIPT), "token", "--client-id", CLIENT_ID,
+                                                "--key", str(self.key), "--api", self.forge.url, INSTALLED])
         self.assertFalse(marker.exists())
 
         for declaration in (legacy, fields + "- **Client id**: duplicate\n", fields.replace(CLIENT_ID, "bad id")):

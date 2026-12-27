@@ -35,6 +35,14 @@ Read `docs/agents/issue-tracker.md` when present. Record:
 - The **review instructions**: the user's instructions for the review, such as "full re-review" or a named risk, quoted verbatim from the invocation, otherwise none.
 - The **nested reviewer tier**: the name in `reviewer tier: <name>` when the invocation supplies one, otherwise unset. An unset tier lets each underlying skill's dispatch select its own tier. A named tier overrides that selection and each step passes it through to its reviewer dispatch. Every dispatch states the tier it selected explicitly.
 
+Run this command from the installed `review-bot` directory, with the absolute tracker path, the authenticated forge login and the base repository from the forge:
+
+```sh
+python3 scripts/review_token.py whoami --tracker "$tracker" --handoff "$authenticated_user" -- "$base_repo"
+```
+
+Carry the returned JSON as the identity portion of the handoff packet. On fallback, copy `publication.fallback_reason` into the report and withhold gating. If the skill is absent, use the same packet shape with the authenticated login, the base repo, source `authenticated-user`, empty token command and reason `review-bot not installed`.
+
 A base or spec source the caller left ambiguous is settled here, never inside a subagent, which has no user to ask. If it cannot be settled, stop before any write.
 
 ### 2. Locate the delivery

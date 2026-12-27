@@ -38,7 +38,7 @@ Run from this skill's trusted installed directory outside the checkout. Set `tra
 
 3. On exit 0 return two lines:
    - `reviewer: <slug>`, the parenthesised slug from the `app:` line. That is the GraphQL form, the bare login without `[bot]`, which is what consumers read and what `finish-it` stores in its packet. Do not take it from the `graphql login:` line, which may carry the suffix.
-   - `review-token command: <the whoami "review-token command:" line, verbatim>`. It reads `python3 <absolute path to scripts/review_token.py> token --client-id <id> <owner>/<repo>`, with the path shell-quoted by `shlex.quote` so it survives the `sh -c "$tok"` re-parse consumers give it. A consumer that embeds the command inside a single-quoted `sh -c '…'` quotes any single quote it carries the ordinary way, as its publication reference says, so a script path with a space or other metacharacter is safe in both forms only through that step. With a relative machine-local key or cache setting, the command first changes to the same trusted working directory used for resolution.
+   - `review-token command: <the whoami "review-token command:" line, verbatim>`. It reads `python3 <absolute path to scripts/review_token.py> token --client-id <id> <owner>/<repo>`, with the path shell-quoted by `shlex.quote` so it survives the `sh -c "$tok"` re-parse consumers give it. A consumer that embeds the command inside a single-quoted `sh -c '…'` quotes any single quote it carries the ordinary way, as its publication reference says, so a script path with a space or other metacharacter is safe in both forms only through that step. Explicit `--key` and `--api` options are preserved, with an absolute key path. With a relative machine-local key or cache setting, the command first changes to the same trusted working directory used for resolution.
 4. On a non-zero exit return `review-bot: unavailable (<reason>)`, with the reason from stderr. Possible reasons include:
    - not among the installed skills
    - missing, unreadable or invalid reviewing identity or base repository
@@ -57,6 +57,8 @@ Worked example, for a repository declaring client id `Iv1.example` and a skill i
 reviewer: reviewer
 review-token command: python3 /home/me/.agents/skills/review-bot/scripts/review_token.py token --client-id Iv1.example acme/widgets
 ```
+
+For a workflow handoff, add `--handoff "$authenticated_user"` to `whoami` before `--`. This mode prints one JSON object. Its `review_child` holds only the reviewer login. Its `publication` holds the base repository, source, token command and fallback reason. An unavailable provider returns a successful fallback packet with the authenticated login, an empty command and the failure reason. An invocation error still exits non-zero.
 
 ## Setup and check
 

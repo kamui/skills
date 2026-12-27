@@ -59,7 +59,7 @@ mode = plan.pop(0) if plan else "ok"
 repository = (subprocess.run(["git", "remote", "get-url", "origin"], cwd=os.getcwd(), capture_output=True,
                              text=True).stdout.strip() if os.environ.get("GH_RECORD_CONTEXT") else None)
 state["log"].append({"kind": kind, "target": target, "args": args, "input": request, "mode": mode,
-                     "token": os.environ.get("GH_TOKEN"), "cwd": os.getcwd(), "repository": repository})
+                     "token": os.environ.get("GH_TOKEN"), "cwd": os.getcwd(), "repository": repository, "base_repo": os.environ.get("GH_REPO")})
 out, err, rc = "", "", 0
 if kind == "reply":
     if mode in ("ok", "landed", "short"):
@@ -157,8 +157,9 @@ class Loop(unittest.TestCase):
         return private
 
     def run_loop(self, private, shell="sh", source=PUBLICATION, tok="", silent_rc=0,
-                 launcher=False, launcher_path=LAUNCHER, cwd=None, record_context=False):
+                 launcher=False, launcher_path=LAUNCHER, cwd=None, record_context=False, base_repo="acme/payments"):
         text = loop_block(source).replace("<private-dir>", shlex.quote(str(private))).replace("<pr>", "7")
+        text = text.replace("<base-repo>", shlex.quote(base_repo))
         if tok:  # the block assigns `tok=` empty; a reviewing app fills it in
             marker = "tok=  #"
             self.assertIn(marker, text)

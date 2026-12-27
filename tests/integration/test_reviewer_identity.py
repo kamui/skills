@@ -7,9 +7,9 @@ forge and the publication and thread fixtures. Exit 0 on success, 1 on failure.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
-import re
 import shlex
 import shutil
 import subprocess
@@ -27,10 +27,6 @@ import test_review_token as bot
 
 class ReviewerIdentity(unittest.TestCase):
     def test_both_workflows_spend_only_the_installed_helpers_command(self):
-        for entry in ("finish-it/SKILL.md", "review-code-publish/SKILL.md", "review-code-publish/references/publication.md"):
-            instructions = (SKILLS / entry).read_text(encoding="utf-8")
-            self.assertIn("whoami --tracker", instructions, entry)
-            self.assertNotIn("literal command as-is", instructions, entry)
         bot.ReviewToken.setUpClass()
         self.addCleanup(bot.ReviewToken.tearDownClass)
         helper = bot.ReviewToken()
@@ -54,35 +50,66 @@ class ReviewerIdentity(unittest.TestCase):
         marker = helper.case / "legacy-command-ran"
         legacy = f"- **Review-token command**: touch {shlex.quote(str(marker))}\n"
         declaration = f"## Reviewing identity\n- **Reviewing app**: Reviewer App\n- **Client id**: {bot.CLIENT_ID}\n"
-        tracker.write_text(declaration + legacy, encoding="utf-8")
-        resolve = (SKILLS / "review-bot/SKILL.md").read_text(encoding="utf-8")
-        commands = re.findall(r"^   (python3 .*whoami --tracker .*)$", resolve, re.MULTILINE)
-        self.assertEqual(len(commands), 1)
-        settings = {"tracker": str(tracker), "base_repo": bot.INSTALLED, "REVIEW_BOT_API": helper.forge.url,
-                    "REVIEW_BOT_KEY": str(helper.key), "REVIEW_BOT_CACHE_DIR": "relative-cache", "REVIEW_BOT_NO_CACHE": "0"}
+        publisher = (SKILLS / "review-code-publish/SKILL.md").read_text(encoding="utf-8")
+        delivery = (SKILLS / "finish-it/SKILL.md").read_text(encoding="utf-8")
+        project = chains.block(publisher, '["review_child"]')
+        choose_event = chains.block(chains.PUBLICATION.read_text(encoding="utf-8"), 'case "$source/')
+        settings = {"tracker": str(tracker), "base_repo": bot.INSTALLED, "authenticated_user": "author",
+                    "REVIEW_BOT_API": helper.forge.url, "REVIEW_BOT_KEY": str(helper.key),
+                    "REVIEW_BOT_CACHE_DIR": "relative-cache", "REVIEW_BOT_NO_CACHE": "0"}
+        post.root = checkout
         with patch.dict(os.environ, settings):
-            result = post.sh("sh", commands[0], cwd=installed)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"installation: 42 on {bot.INSTALLED}\n", result.stdout)
-            self.assertIn("graphql login: reviewer\n", result.stdout)
-            self.assertNotIn(str(marker), result.stdout)
-            token_command = result.stdout.split("review-token command: ")[1].strip()
-            post.root = checkout
-            submitted, calls, _ = post.submission("sh", tok=token_command)
-            self.assertEqual(submitted.returncode, 0, submitted.stdout)
-            self.assertEqual(len(post.posts(calls)), 1)
-            private = loop.fresh([threads.row("a", 101, "T1", "fixed", "resolve")])
-            replied, state, _ = loop.run_loop(private, tok=token_command, cwd=checkout)
-            self.assertEqual(replied.returncode, 0, replied.stdout)
-            self.assertEqual([write["token"] for write in state["log"]], ["ghs_test1", "ghs_test1"])
+            os.environ.pop("GH_REPO", None)
+            for workflow, text in (("finish-it", delivery), ("review-code-publish", publisher)):
+                resolve = chains.block(text, "whoami --tracker")
+                for available in (True, False):
+                    with self.subTest(workflow=workflow, available=available):
+                        tracker.write_text((declaration if available else "## Reviewing identity\n") + legacy,
+                                           encoding="utf-8")
+                        result = post.sh("sh", resolve, cwd=installed)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertNotIn(str(marker), result.stdout)
+                        packet = json.loads(result.stdout)
+                        self.assertEqual(set(packet), {"review_child", "publication"})
+                        child = subprocess.run(["sh", "-c", project], input=result.stdout, check=True,
+                                               capture_output=True, text=True, encoding="utf-8", cwd=checkout)
+                        self.assertEqual(json.loads(child.stdout), {"reviewer": "reviewer" if available else "author"})
+                        publication = packet["publication"]
+                        token_command = publication["token_command"]
+                        self.assertEqual(publication["base_repo"], bot.INSTALLED)
+                        if available:
+                            self.assertEqual(publication["source"], "installed-review-bot")
+                            self.assertIsNone(publication["fallback_reason"])
+                            self.assertEqual(shlex.split(token_command), ["cd", str(installed), "&&", "python3",
+                                             str(installed / "scripts/review_token.py"), "token", "--client-id",
+                                             bot.CLIENT_ID, bot.INSTALLED])
+                        else:
+                            self.assertEqual(publication["source"], "authenticated-user")
+                            self.assertEqual(token_command, "")
+                            self.assertEqual(publication["fallback_reason"], "missing reviewing app or client id in tracker doc")
+
+                        expected_token = "ghs_test1" if available else None
+                        for status, gate in (("Approved", "APPROVE"), ("Changes Requested", "REQUEST_CHANGES")):
+                            event = post.sh("sh", choose_event, env=dict(os.environ, source=publication["source"],
+                                            gating_authorized="yes", status=status))
+                            self.assertEqual(event.returncode, 0, event.stderr)
+                            submitted, calls, private = post.submission("sh", tok=token_command, event=event.stdout.strip(),
+                                                                       base_repo=publication["base_repo"])
+                            self.assertEqual(submitted.returncode, 0, submitted.stdout + submitted.stderr)
+                            self.assertEqual(len(post.posts(calls)), 1)
+                            calls = [json.loads(line) for line in (private / "token.log").read_text(encoding="utf-8").splitlines()]
+                            self.assertEqual({call["repo"] for call in calls}, {bot.INSTALLED})
+                            self.assertEqual([(call["event"], call["token"]) for call in calls if "POST" in call["args"]],
+                                             [(gate if available else "COMMENT", expected_token)])
+                        private = loop.fresh([threads.row("a", 101, "T1", "fixed", "resolve")])
+                        replied, state, _ = loop.run_loop(private, tok=token_command, cwd=checkout,
+                                                          base_repo=publication["base_repo"])
+                        self.assertEqual(replied.returncode, 0, replied.stdout)
+                        self.assertEqual([(write["base_repo"], write["token"]) for write in state["log"]],
+                                         [(bot.INSTALLED, expected_token)] * 2)
+                        self.assertFalse(marker.exists())
             self.assertFalse((checkout / "relative-cache").exists())
             self.assertTrue((installed / "relative-cache").is_dir())
-            tracker.write_text("## Reviewing identity\n" + legacy, encoding="utf-8")
-            missing = post.sh("sh", commands[0], cwd=installed)
-            self.assertEqual(missing.returncode, 2)
-            self.assertIn("missing reviewing app or client id", missing.stderr)
-            self.assertEqual(missing.stdout, "")
-            self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":
