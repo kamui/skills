@@ -95,7 +95,7 @@ class Delivery(unittest.TestCase):
         self.forge[where].append(dict(id=hour, user=user, body=body, created_at=at(hour), updated_at=at(hour), **fields))
 
     def summary(self, hour, head=HEAD):
-        self.comment(f"**Addressed** at `{head[:7]}`.\n\n<!-- addressed head={head} -->", hour, AUTHOR)
+        self.comment(f"**Addressed** at `{head[:7]}`.\n\n<!-- addressed head={head} -->", hour, AUTHOR, html_url=f"summary-{hour}")
 
     def thread(self, number, resolved):
         self.forge["threads"].append({"id": f"T{number}", "firstCommentId": number, "isResolved": resolved})
@@ -138,12 +138,12 @@ class Delivery(unittest.TestCase):
                 self.setUp()
                 self.review(incomplete, 2)
                 self.comment("Please rename the flag.", hour)
-                self.assertEqual(self.remaining()[1:], (SHOWN, ["unaddressed"]))
+                self.assertEqual(self.remaining()[1:], (SHOWN, ["feedback"]))
         with self.subTest("a person's review"):
             self.setUp()
             self.review(incomplete, 1)
             self.review("Please rename the flag.", 2, PERSON)
-            self.assertEqual(self.remaining()[1:], (SHOWN, ["unaddressed"]))
+            self.assertEqual(self.remaining()[1:], (SHOWN, ["feedback"]))
         with self.subTest("threads"):
             self.setUp()
             self.review(incomplete, 2)
@@ -153,7 +153,7 @@ class Delivery(unittest.TestCase):
                 self.thread(number, resolved)
             self.assertEqual(self.remaining()[1:], (SHOWN, ["unresolved thread"]))
             self.comment("This also breaks the export.", 3, where="inline-comments", in_reply_to_id=102)
-            self.assertEqual(self.remaining()[1:], (SHOWN, ["unresolved thread", "unaddressed"]))
+            self.assertEqual(self.remaining()[1:], (SHOWN, ["unresolved thread", "feedback"]))
 
     def test_the_reviewers_own_replies_are_not_feedback(self):
         self.review(published("Incomplete", missing=[REQUIRED]), 2)
@@ -161,18 +161,35 @@ class Delivery(unittest.TestCase):
         self.review("", 3, PERSON)
         self.assertEqual(self.remaining()[1:], (SHOWN, []))
         self.comment("The export drops the currency column.", 4, {"login": "other-reviewer[bot]", "type": "Bot"})
-        self.assertEqual(self.remaining()[1:], (SHOWN, ["unaddressed"]), "another bot's comment may be a review")
+        self.assertEqual(self.remaining()[1:], (SHOWN, ["feedback"]), "another bot's comment may be a review")
 
     def test_a_round_without_progress_leaves_the_same_verification_missing(self):
+        self.comment("Please rename the flag.", 0)
         self.review(published("Incomplete", missing=[REQUIRED], findings=[fixtures.consider()]), 1)
-        self.comment("Please rename the flag.", 1)
         self.summary(2)
         self.assertIn("summary newer than the review", self.remaining()[2])
         disputed = {"id": "queue/label", "classification": "disputed", "action": "consider", "note": "Declined and it still fails."}
         self.review(published("Incomplete", missing=[REQUIRED], priors=[disputed]), 3)
         self.assertEqual(self.remaining()[1:], (SHOWN, ["prior finding"]))
-        self.review(published("Incomplete", missing=[REQUIRED]), 4)
+        self.summary(4)
+        self.review(published("Incomplete", missing=[REQUIRED]), 5)
         self.assertEqual(self.remaining()[1:], (SHOWN, []))
+
+    def test_feedback_since_the_review_a_round_addressed_is_listed(self):
+        """A round's summary can't show whether the round had already read a comment that arrived while it ran."""
+        incomplete = published("Incomplete", missing=[REQUIRED])
+        for user in (PERSON, {"login": "other-reviewer[bot]", "type": "Bot"}):
+            with self.subTest(user["login"]):
+                self.setUp()
+                self.comment("Answered by the round.", 1, user)
+                self.review(incomplete, 2)
+                self.comment("The export drops a column.", 3, user)
+                self.summary(4)
+                self.review(incomplete, 5)
+                self.assertEqual(self.remaining()[1:], (SHOWN, ["feedback"]))
+                self.summary(6)
+                self.review(incomplete, 7)
+                self.assertEqual(self.remaining()[1:], (SHOWN, []), "the next round read it")
 
     def test_an_earlier_setting_or_head_is_visible(self):
         self.review(published("Approved", execution="auto"), 1)
@@ -189,7 +206,7 @@ class Delivery(unittest.TestCase):
         self.review(published("Approved"), 1)
         self.review(published("Incomplete", missing=[REQUIRED]), 2, PERSON)
         review, missing, others = self.remaining("App[bot]")
-        self.assertEqual((review["url"], missing, others), ("review-1", [], ["unaddressed"]))
+        self.assertEqual((review["url"], missing, others), ("review-1", [], ["feedback"]))
         with self.assertRaisesRegex(ValueError, "nobody"):
             self.remaining("nobody")
 

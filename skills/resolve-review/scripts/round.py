@@ -253,15 +253,15 @@ def remaining(args):
     status = re.match(r"\*\*([^*(]+?)(?: \(advisory\))?\*\*", body)
     summaries = [row for row in rows["general-comments"]
                  if any(trailers(row, "addressed")) or (row.get("body") or "").startswith("**Addressed** at")]
-    summarized = max(map(stamp, summaries), default="")
-    # Feedback that arrives during publication is only listed as unaddressed, by an edit that postdates it.
-    addressed = max((row.get("created_at") or "" if "unaddressed" in row["body"].lower() else stamp(row) for row in summaries), default="")
+    summary = max(summaries, key=stamp, default={})
+    # Feedback can arrive after the round reads the pull request but before it posts its summary.
+    covered = max((stamp(row) for row in reviews if stamp(row) < stamp(summary)), default="")
 
     left = []
     if run.get("head") != pr["headRefOid"]:
         left.append({"review covers another head": run.get("head")})
-    if summarized > stamp(review):
-        left.append({"summary newer than the review": summarized})
+    if stamp(summary) > stamp(review):
+        left.append({"summary newer than the review": summary.get("html_url")})
     if run.get("files") != "complete":
         left.append({"files not fully reviewed": bullets(body, "Coverage gaps")})
     left += [{kind: fields["id"]} for kind in ("finding", "question") for fields in trailers(review, kind)]
@@ -274,11 +274,11 @@ def remaining(args):
         for row in rows[name]:
             text = row.get("body") or ""
             protocol = login(row.get("user")) in parties and PROTOCOL.search(text)
-            if text.strip() and stamp(row) > addressed and not protocol and row not in summaries:
-                left.append({"unaddressed": compact(row)})
+            if text.strip() and stamp(row) >= covered and not protocol and row not in summaries:
+                left.append({"feedback": compact(row)})
     emit({"head": pr["headRefOid"], "review": {
         "url": review.get("html_url"), "status": status and status[1], "head": run.get("head"),
-        "execution": run.get("execution", "auto"), "submitted_at": review.get("submitted_at")}})
+        "execution": run.get("execution", "auto"), "submitted_at": review.get("submitted_at")}, "latest summary": summary.get("html_url")})
     emit({"missing verification": bullets(body, "Unfinished verification")})
     emit({"other open items": left})
 

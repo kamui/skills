@@ -452,7 +452,8 @@ class Round(unittest.TestCase):
         self.data["reviews"] = [self.minor_review(body=body, html_url="review-9")]
         state, missing, others = self.remaining()
         self.assertEqual(state, {"head": self.data["head"], "review": {
-            "url": "review-9", "status": "Incomplete", "head": self.data["head"], "execution": "none", "submitted_at": "2026-09-02T00:00:00Z"}})
+            "url": "review-9", "status": "Incomplete", "head": self.data["head"], "execution": "none", "submitted_at": "2026-09-02T00:00:00Z"},
+            "latest summary": None})
         self.assertEqual((missing, others), ({"missing verification": ["`migrate` — Not run. Settled by: a run."]}, {"other open items": []}))
         self.data["resolved"] = False
         self.assertEqual([list(item) for item in self.remaining()[2]["other open items"]], [["unresolved thread"]])
@@ -461,22 +462,20 @@ class Round(unittest.TestCase):
         self.data["fail"] = "reviews"
         self.assertIn("incomplete", self.run_cli("remaining", "--reviewer", "reader", "demo", "repo", "17", status=1))
 
-    def test_remaining_keeps_feedback_the_summary_only_lists_as_unaddressed(self):
+    def test_remaining_lists_feedback_that_arrived_while_the_round_published(self):
+        """`publish` replies on threads before it posts the summary, so a comment can predate the summary and still be unread."""
         directory, digest = self.prepare_packet()
-        late = {"id": 40, "html_url": "late", "body": "The export drops a column.", "user": {"login": "human", "type": "User"},
-                "created_at": "2026-09-02T02:00:01Z", "updated_at": "2026-09-02T02:00:01Z"}
-        self.data["arriving"] = {"general": late}
+        self.data["arriving"] = {"general": {"id": 40, "html_url": "late", "body": "The export drops a column.", "user": {"login": "human", "type": "User"},
+                                             "created_at": "2026-09-02T02:00:00Z", "updated_at": "2026-09-02T02:00:00Z"}}
         self.run_cli("publish", directory, digest)
-        summary = next(row for row in self.data["general"] if row["id"] == 88)
-        self.assertIn("**Unaddressed**", summary["body"])
-        summary.update(created_at="2026-09-02T02:00:00Z", updated_at="2026-09-02T02:00:05Z")
-        self.data["reviews"] = [self.minor_review(submitted="2026-09-02T03:00:00Z")]
-
-        def unaddressed():
-            return [item["unaddressed"]["id"] for item in self.remaining()[2]["other open items"] if "unaddressed" in item]
-        self.assertEqual(unaddressed(), [40])
-        next(row for row in self.data["general"] if row["id"] == 88)["body"] = self.packet["summary"]
-        self.assertEqual(unaddressed(), [], "a later round's edit to the same summary covers it")
+        for created in ("2026-09-02T01:59:59Z", "2026-09-02T02:00:00Z", "2026-09-02T02:00:01Z"):
+            with self.subTest(created):
+                next(row for row in self.data["general"] if row["id"] == 88).update(created_at=created, updated_at="2026-09-02T02:00:05Z")
+                self.data["reviews"] = [self.minor_review(submitted="2026-09-02T01:00:00Z"),
+                                        self.minor_review(id=10, submitted="2026-09-02T03:00:00Z")]
+                state, _, others = self.remaining()
+                self.assertEqual(state["latest summary"], "summary")
+                self.assertIn(40, [item["feedback"]["id"] for item in others["other open items"] if "feedback" in item])
 
     def test_the_summary_answers_every_minor_finding_once(self):
         directory, _ = self.prepare_packet()

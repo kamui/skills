@@ -18,20 +18,20 @@ python3 scripts/round.py remaining --reviewer <reviewer login> OWNER REPO NUMBER
 
 On a non-zero exit, report the output and fail the step. Read three JSON lines on success:
 
-1. The live head and the reviewer's latest such review with `url`, `status`, `head`, `execution` and `submitted_at`.
+1. The live head and latest such review with `url`, `status`, `head`, `execution` and `submitted_at`. `latest summary` gives the addressing summary's URL or `null`.
 2. `missing verification` lists only required checks under **Unfinished verification**. Optional gaps allow `Approved` and never block or extend delivery.
-3. `other open items` lists a different head, a newer addressing summary, files not fully reviewed, findings, questions, disputed or open prior findings, unresolved threads and comments or reviews no addressing summary covers.
+3. `other open items` lists head changes, newer summaries, incomplete file coverage, findings, questions, disputed or open prior findings and unresolved threads. `feedback` covers comments and reviews since the review the last round addressed, or all before any round.
 
 Stop when all hold:
 
 - The review is `Incomplete` at the live head with `execution=none`.
 - `missing verification` is nonempty. Each item requires running project code and lacks usable evidence.
 - No relevant CI check at this head has finished since the review or is still running.
-- `other open items` is empty or contains only `unaddressed` items that ask for nothing, such as "thanks" or a coverage report with no feedback. Treat review feedback from bots as actionable.
+- `other open items` is empty or contains only `feedback` asking for nothing, such as "thanks" or a coverage report, or already answered in the latest summary or a thread reply. Listing feedback as **Unaddressed** doesn't answer it. Treat review bots' requests as actionable.
 
-**At entry**, if the table says rounds and all conditions hold, run step 5 once, uncounted. This catches changed issue text or base rules. Do the same if only user-supplied results or CI checks at this head that finished since the review prevent the stop. Name those checks in the review instructions to prevent `duplicate-review`. Run `remaining` again and apply all conditions. Disregard a result if a newer review still lists its check as missing.
+**At entry**, if the table says rounds, run step 5 once, uncounted, when all conditions hold or only user-supplied results or newly finished CI checks at this head prevent stopping. Name those checks in review instructions to prevent `duplicate-review`. This catches changed requirements too. Recheck with `remaining`, excluding results a newer review still finds insufficient.
 
-**After any round without commits**, even the first, also stop if verification remains missing, alone or alongside disputed findings and questions waiting on a person. Count Unfinished verification items and questions only running project code can settle. Continue if a relevant CI check at this head finished since the latest review or anything else is actionable. Don't spend another round polling CI.
+**After any round without commits**, even the first, also stop if verification remains missing, alone or alongside disputes and questions awaiting a person. Count Unfinished verification items and questions only running project code can settle. Apply the same feedback rule. Continue if relevant CI at this head finished since the latest review or anything else is actionable. Don't poll CI.
 
 Keep the published status. Don't wait or post about the stop.
 
