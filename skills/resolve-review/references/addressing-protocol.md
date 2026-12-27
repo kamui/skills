@@ -10,16 +10,18 @@ Key the ledger by the raw HTML trailer's stable `id`, falling back to the commen
 
 Before choosing a disposition, rate each confirmed finding from code and callers. Include optional and unmarked feedback. Ignore the posted priority, action and wording. Skip false claims and questions.
 
-**Likelihood.** Use the likeliest proven path. `normal` covers common mistakes, retries, timeouts and empty input. `rare` means uncommon but realistic. Races, crashes, eviction, expiry and failed calls are `rare`, even together. `contrived` needs hand-edited state or a deliberately odd name or value. Attacker input is never contrived.
+Apply the rules below to each trigger and its own outcome. The worst proven outcome sets the finding's priority. Rate the finding as blocking if any case blocks on its own.
 
-**Impact.** What fails for any supported caller when triggered? `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. Lost required output is at least material. If likelihood is unclear, impact decides. Rarity alone never lowers priority and affects action only under the follow-up rules below. Use the worst proven result across cases.
+**Likelihood.** Use the likeliest proven path to each outcome. `normal` covers common mistakes, retries, timeouts and empty input. `rare` means uncommon but realistic. Races, crashes, eviction, expiry and failed calls are `rare`, even together. `contrived` needs hand-edited state or a deliberately odd name or value. Attacker input is never contrived.
+
+**Impact.** What fails for any supported caller when triggered? `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. Lost required output is at least material. If likelihood is unclear, impact decides. Rarity alone never lowers priority and affects action only under the follow-up rules below.
 
 A contrived case blocks only for `P0` or `P1` harm from security flaws, data loss or corruption someone could cause or suffer in practice. No exceptions apply, even for named requirements or lost tests.
 
 For `normal` and `rare` cases, `P3` never blocks and every `P0` blocks. These also block above `P3`.
 
 - An unaccepted breach of an explicit requirement from an issue, independent spec, user instruction or existing base-branch rule in normal use or the exact case it names.
-- Lost regression protection.
+- Lost regression protection unless the loss was explicitly accepted.
 - Proven correctness or security failures on authoritative paths, including data loss or corruption.
 - Silently ignoring a supported setting or override, at least `P2`.
 

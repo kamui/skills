@@ -199,8 +199,11 @@ class Loop(unittest.TestCase):
         self.assertIn("`action`: `resolve` for `fixed`, `accepted`, and `obsolete`; `none` for `still-open`, "
                       "`not-verifiable`, disputed items", publication)
         self.assertIn("`action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, "
-                      "for declined optional findings", addressing)
-        self.assertIn("use `reopen` if resolved and `none` if open", addressing)
+                      "for declined optional findings, and for outdated or irrelevant threads whose work is complete.",
+                      addressing)
+        self.assertIn("A declined blocker stays open until the reviewer or a person settles it.", addressing)
+        self.assertIn("If the thread must stay open under Thread state, "
+                      "use `reopen` if resolved and `none` if open", addressing)
         self.assertNotIn("rather than batching resolutions at the end", addressing)
         self.assertIn("never as a detached sweep of resolutions after the replies", addressing)
 
