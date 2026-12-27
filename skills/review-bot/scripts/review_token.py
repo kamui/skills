@@ -196,7 +196,7 @@ def request(url: str, bearer: str, body: dict | None = None) -> dict:
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
     try:
         with urllib.request.urlopen(req, timeout=30) as response:
-            payload = response.read().decode("utf-8")
+            payload = response.read()
     except urllib.error.HTTPError as error:
         try:
             message = json.loads(error.read().decode("utf-8", "replace")).get("message", "")
@@ -210,7 +210,7 @@ def request(url: str, bearer: str, body: dict | None = None) -> dict:
     except (OSError, http.client.HTTPException) as error:
         raise Unavailable(f"{req.get_method()} {url}: network failure: {error}") from error
     try:
-        document = json.loads(payload)
+        document = json.loads(payload.decode("utf-8"))
     except ValueError as error:
         raise Unavailable(f"{req.get_method()} {url}: response is not JSON") from error
     if not isinstance(document, dict):

@@ -84,6 +84,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(b"{")
                 return
+            if path == "/invalid-utf8/app":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"slug":"\xff"}')
+                return
             if method == "GET" and path == "/app":
                 self.server.jwts.append(self.bearer())
                 return self.reply(200, {"name": "Reviewer App", "slug": "reviewer"})
@@ -338,14 +343,16 @@ class ReviewToken(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("network failure", result.stderr)
 
-    def test_interrupted_response_returns_handoff_fallback(self):
-        result = self.run_script("whoami", "--handoff", "author", INSTALLED, api=self.forge.url + "/truncated")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        packet = json.loads(result.stdout)
-        self.assertEqual(packet["review_child"], {"reviewer": "author"})
-        self.assertEqual(packet["publication"]["source"], "authenticated-user")
-        self.assertEqual(packet["publication"]["token_command"], "")
-        self.assertIn("network failure", packet["publication"]["fallback_reason"])
+    def test_unreadable_responses_return_handoff_fallback(self):
+        for path, reason in (("/truncated", "network failure"), ("/invalid-utf8", "response is not JSON")):
+            with self.subTest(path=path):
+                result = self.run_script("whoami", "--handoff", "author", INSTALLED, api=self.forge.url + path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                packet = json.loads(result.stdout)
+                self.assertEqual(packet["review_child"], {"reviewer": "author"})
+                self.assertEqual(packet["publication"]["source"], "authenticated-user")
+                self.assertEqual(packet["publication"]["token_command"], "")
+                self.assertIn(reason, packet["publication"]["fallback_reason"])
 
     def test_whoami_prints_both_logins_and_the_installation(self):
         shared = self.case / "shared.pem"
