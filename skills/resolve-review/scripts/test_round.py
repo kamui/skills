@@ -618,6 +618,21 @@ class Round(unittest.TestCase):
         self.assertIn("## Inspection only\n", output)
         self.run_cli("check", directory, sys.executable, "-c", "pass", status=2)
 
+    def test_none_holds_with_a_relative_temporary_directory(self):
+        self.env["TMPDIR"] = "../"
+        self.data["head"] = self.git("rev-parse", "HEAD")
+        _, directory = self.inspect()
+        self.assertFalse(directory.is_absolute())
+        self.run_cli("check", directory, sys.executable, "-c", "pass", status=2)
+        self.assertIn("This round uses execution=none.", self.run_cli("brief", directory))
+
+    def test_none_carries_into_the_reconciled_copy(self):
+        for setting, status in (("none", 2), ("auto", 0)):
+            output = self.run_cli("inventory", "--execution", setting, "demo", "repo", "17")
+            output = self.run_cli("reconcile", output.splitlines()[-1].partition(" ")[2])
+            fresh = output.splitlines()[-1].removeprefix("reconciled ")
+            self.run_cli("check", fresh, sys.executable, "-c", "pass", status=status)
+
     def test_none_reuses_an_earlier_check_only_at_its_head_and_inputs(self):
         self.data["head"] = self.commit(source="value = 1\n")
         earlier = self.inventory()

@@ -58,13 +58,17 @@ class ExecutionHandoffs(unittest.TestCase):
     def test_none_loads_the_rules_each_skill_keeps_out_of_a_default_run(self):
         self.assertEqual(len(lines(IMPLEMENT, "With `none`", "(references/inspection-only.md)")), 1)
         self.assertEqual(len(lines(ADDRESSER, "With `none`", "`--execution none`", "`inventory`")), 1)
-        rules = {IMPLEMENT: SKILLS / IMPLEMENT / "references" / "inspection-only.md",
-                 ADDRESSER: SKILLS / ADDRESSER / "references" / "addressing-protocol.md"}
-        for skill, path in rules.items():
-            with self.subTest(skill):
-                text = path.read_text(encoding="utf-8").partition("# Inspection only\n")[2].partition("\n### ")[0]
-                for subject in ("hook", "optional", "required", "private"):
-                    self.assertIn(subject, text.lower())
+        shared = ("Never bypass a Git hook", "Never claim an unrun check passed", "even on an early stop, say verification ran no project code",
+                  "List required checks that still lack evidence separately from optional gaps")
+        rules = {(IMPLEMENT, "inspection-only.md"): ("Missing optional checks never block publication", "`Incomplete`. Stop at the gate", "Don't push"),
+                 (ADDRESSER, "addressing-protocol.md"): ("missing optional checks without blocking publication",
+                                                         "block publication if a required check", "stop before pushing, replying or resolving threads")}
+        for (skill, name), own in rules.items():
+            text = (SKILLS / skill / "references" / name).read_text(encoding="utf-8")
+            text = text.partition("# Inspection only\n")[2].partition("\n### ")[0]
+            for rule in shared + own:
+                with self.subTest(skill, rule=rule):
+                    self.assertIn(rule, text)
 
     def test_only_review_instructions_turn_the_shortcut_off(self):
         self.assertEqual(len(lines(PUBLISHER, "shortcut on only when the user gave no review instructions")), 1)

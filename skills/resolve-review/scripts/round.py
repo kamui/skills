@@ -87,7 +87,7 @@ def collect(owner, repo, number, execution=None):
     )
     outcome, _, path = result.stdout.rstrip("\n").rpartition("\n")[2].partition(" ")
     directory = Path(path)
-    if execution and outcome in ("complete", "incomplete") and directory.is_absolute():
+    if execution and outcome in ("complete", "incomplete"):
         (directory / "execution.json").write_text(json.dumps(execution), encoding="utf-8")
     if result.returncode != 0:
         print(result.stdout, end="")
@@ -316,7 +316,7 @@ def show(delta):
 def changes(initial, created, expected_head=None):
     if not (initial / "target.json").is_file():
         raise ValueError("reconciliation requires a complete initial inventory")
-    fresh = collect(*read(initial / "target.json"))
+    fresh = collect(*read(initial / "target.json"), "none" if inspection_only(initial) else "auto")
     if expected_head and read(fresh / "pr.json")["headRefOid"] != expected_head:
         raise ValueError("live head moved during publication")
     wrappers = set()
