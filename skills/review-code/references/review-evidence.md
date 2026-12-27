@@ -16,7 +16,7 @@ Record `met` when evidence covers the outcome, `partial` with what fails or is m
 
 A change can satisfy its issue and still break a released caller. Compare the same call against the release contract and the base. Check documented extension points, tests and ordinary use. For a subclass, follow the call that used to dispatch to its override. The method can still exist after callers stop using it.
 
-For a supported break, locate the release decision and the migration or compatibility path. Check exactly what the decision covers. Limit your conclusion to the paths you checked. You do not need an inventory of downstream users.
+For a supported break, locate the release decision and the migration or compatibility path. Check exactly what the decision covers. Limit your conclusion to the paths you checked.
 
 ## Supplied checks
 
@@ -40,5 +40,3 @@ When the change can affect an uncovered check, run the smallest relevant test gr
 ## What remains open?
 
 Investigate before asking. Keep the item's id. Name the missing decision, who can make it and how each answer affects the review. For competing interpretations, put the `term`, plausible `readings` and the one you `applied` in `summary.ambiguities`.
-
-Mark each unread file `unreviewed` in `record.files`. The renderer lists each path and its optional one-line `reason` under Coverage gaps. For other unfinished checks, add an entry to `record.verification.outstanding` with the `id`, the unresolved `claim` and the observation that would settle it in `settled_by`.

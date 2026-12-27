@@ -28,6 +28,8 @@ A script does mechanical work: builds a prompt, validates a payload, hashes cont
 - Exits `0` on success, `1` on a content violation with one line per violation on stdout, `2` when input cannot be read or a subprocess fails, naming the failing command on stderr.
 - Exercise each script through `subprocess` so tests check exit codes. Keep review-code tests in `tests/review-code/`, check-run tests in `tests/resolve-review/` and cross-skill tests in `tests/integration/`. Other skills can use a sibling `test_<name>.py` or a `--self-test` flag. Run the tests before committing.
 
+`review-code/scripts/candidates.py` is a library that `review_context.py` and `render_review.py` import, so it has no command line. Its tests run through those two scripts.
+
 `review-code/scripts/review_context.py --worktree` writes unreferenced loose objects and a temporary index without changing the real index, refs, or working files; configured clean filters run, including on untracked files, and retain their normal side effects.
 
 ## CI

@@ -702,6 +702,15 @@ class Derive(unittest.TestCase):
         value["record"]["lineage"] = []
         return value
 
+    def record_candidates(self, kind):
+        """Record the seven candidates the example answers."""
+        line = "src/{}:{} | A client retries. | The charge is sent twice. | Reuse one key."
+        for letter, lines in (("A", (("payments.ts", 42), ("queue.ts", 1), ("retry-policy.ts", 18))),
+                              ("B", (("payments.ts", 41), ("queue.ts", 1), ("payments.ts", 40), ("queue.ts", 2)))):
+            text = "\n".join(line.format(*place) for place in lines)
+            result = run([SCRIPTS / "review_context.py", "--from", self.store(kind), "--record", letter, "--reader"], cwd=self.repo, stdin=text)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def forge_packet(self, private, **pr):
         value = packet({})
         value["pr"].update({"base_sha": self.base, "head_sha": self.head, **pr})
@@ -894,16 +903,17 @@ class Derive(unittest.TestCase):
                 shown = run([RENDER, "--example", *([] if kind == "pull-request" else [kind])])
                 text = shown.stdout.replace(fixtures.HEAD, self.context(kind)["head"]).replace(fixtures.BASE, self.base)
                 example, _ = json.JSONDecoder().raw_decode(text)
+                self.record_candidates(kind)
                 extra = []
                 if kind == "pull-request":
                     path = self.forge_packet(private)
                     value = json.loads(path.read_text(encoding="utf-8"))
                     path.write_text(json.dumps(dict(value, threads=packet({"PRRT_kwDOABCD12": [1001]})["threads"])), encoding="utf-8")
                     extra = ["--packet", path]
-                result = self.finalize(private, kind, *extra, composition=example)
+                result = run([RENDER, "--store", self.store(kind), *extra, "--stdin", private], cwd=self.repo, stdin=json.dumps(example))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 report = (private / "report.md").read_text(encoding="utf-8")
-                self.assertIn("trigger `must-fix`: demonstrated. Evidence: `node probe.js`", report)
+                self.assertIn("trigger `must-fix`: demonstrated. Evidence: `submitCharge()` creates a key", report)
 
     def test_omitted_judgments_are_never_approval(self):
         cases = [
@@ -1459,6 +1469,11 @@ class CompactAuthoringTests(unittest.TestCase):
             },
         }
 
+    def finalize_composition(self, private: Path, store: Path, value: dict, *extra) -> subprocess.CompletedProcess:
+        """Finalize a composition written directly, with no recorded candidates."""
+        (private / "composition.json").write_text(json.dumps(value), encoding="utf-8")
+        return run([RENDER, "--store", store, *extra, private], cwd=self.repo)
+
     def test_finding_admission(self):
         private = self.root / "admission"
         private.mkdir()
@@ -1468,7 +1483,7 @@ class CompactAuthoringTests(unittest.TestCase):
 
         def finalize(finding):
             obj["findings"] = [finding]
-            return run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(obj))
+            return self.finalize_composition(private, store, obj)
 
         missing = example.copy()
         del missing["likelihood"]
@@ -1517,7 +1532,7 @@ class CompactAuthoringTests(unittest.TestCase):
         installed = self.root / "installed" / "review-code"
         shutil.copytree(SKILL, installed, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         scripts = installed / "scripts"
-        self.assertEqual({p.name for p in scripts.iterdir()}, {"render_review.py", "review_context.py", "forge_packet.py"})
+        self.assertEqual({p.name for p in scripts.iterdir()}, {"render_review.py", "review_context.py", "forge_packet.py", "candidates.py"})
         private = self.root / "isolated"
         private.mkdir()
         store = private / "context.json"
@@ -1527,8 +1542,13 @@ class CompactAuthoringTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
         invoke("forge_packet.py", "--help")
-        invoke("review_context.py", "--base", "main", "--head", "topic", "--store", store)
-        invoke("render_review.py", "--store", store, "--stdin", private, stdin=json.dumps(self.base_compact()))
+        invoke("review_context.py", "--base", "main", "--head", "topic", "--store", store, "--brief", "A")
+        invoke("review_context.py", "--from", store, "--record", "A", stdin="a.py:2 | A caller invokes f(). | It returns 2. | Return 1.")
+        invoke("review_context.py", "--from", store, "--record", "B", stdin="none | the callers of f()")
+        answers = self.base_compact()
+        del answers["findings"], answers["questions"]
+        answers["decisions"] = {"A1": {"keep": "P1 must-fix bug normal", "seen": ["a.py:2"], "trace": "f() returns 2."}}
+        invoke("render_review.py", "--store", store, "--stdin", private, stdin=json.dumps(answers))
         invoke("render_review.py", "--check", private)
         record = json.loads((private / "record.json").read_text(encoding="utf-8"))
         self.assertEqual(record["record"]["paths"]["skill_root"], str(installed.resolve()))
@@ -1545,8 +1565,7 @@ class CompactAuthoringTests(unittest.TestCase):
         packet_path.write_text(json.dumps(saved), encoding="utf-8")
 
         def finalize(value, source):
-            return run([RENDER, "--store", source, "--packet", packet_path, "--stdin", private],
-                       cwd=self.repo, stdin=json.dumps(value))
+            return self.finalize_composition(private, source, value, "--packet", packet_path)
 
         # Another reviewer's comment alone does not make this review a follow-up.
         first = self.base_compact()
@@ -1592,8 +1611,7 @@ class CompactAuthoringTests(unittest.TestCase):
         for prior, message in (("topic", None), ("main", "the store was built for prior head")):
             with self.subTest(prior=prior):
                 store = self.build_store(private, "--prior-head", prior, "--base-ref", "main")
-                result = run([RENDER, "--store", store, "--packet", private / "packet.json", "--stdin", private],
-                             cwd=self.repo, stdin=json.dumps(value))
+                result = self.finalize_composition(private, store, value, "--packet", private / "packet.json")
                 self.assertEqual(result.returncode, 0 if message is None else 1, result.stdout + result.stderr)
                 self.assertIn(message or "status Changes Requested", result.stdout)
 
@@ -1607,7 +1625,7 @@ class CompactAuthoringTests(unittest.TestCase):
                 data = json.loads(original)
                 data["chunks"][0][field] = value
                 store.write_text(json.dumps(data), encoding="utf-8")
-                result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(self.base_compact()))
+                result = self.finalize_composition(private, store, self.base_compact())
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("cannot establish complete diff delivery", result.stdout)
                 self.assertFalse((private / "report.md").exists())
@@ -1622,7 +1640,7 @@ class CompactAuthoringTests(unittest.TestCase):
         obj["findings"][0]["fix"] = {"path": "other.py"}
 
         def finalize():
-            result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(obj))
+            result = self.finalize_composition(private, store, obj)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return json.loads((private / "record.json").read_text(encoding="utf-8"))
 
@@ -1664,7 +1682,7 @@ class CompactAuthoringTests(unittest.TestCase):
                 obj = self.base_compact()
                 obj["record"]["check_evidence"] = [check] if check else []
                 obj["findings"][0]["fix"] = fix
-                result = run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(obj))
+                result = self.finalize_composition(private, store, obj)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 for message in expected:
                     self.assertIn(message, result.stdout)
@@ -1675,10 +1693,7 @@ class CompactAuthoringTests(unittest.TestCase):
         private.mkdir()
         export_dir = self.root / "exported"
         store = self.build_store(private)
-        res = subprocess.run(
-            [sys.executable, str(RENDER), "--store", str(store), "--export-dir", str(export_dir), "--stdin", str(private)],
-            input=json.dumps(self.base_compact()), cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
-        )
+        res = self.finalize_composition(private, store, self.base_compact(), "--export-dir", export_dir)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn(f"report {export_dir / 'report.md'}", res.stdout)
         for name in ("composition.json", "record.json", "payload.json", "batch.json", "report.md"):
@@ -1694,80 +1709,11 @@ class CompactAuthoringTests(unittest.TestCase):
         self.assertEqual(checks[1]["outcome"], "historical")
         self.assertIn("reviewer-executed at merge-base", checks[1]["reason"])
 
-    def test_skill_example_publishes_distinct_case_and_keeps_omission_private(self):
-        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-        example = json.loads(skill.split("<<'JSON'\n", 1)[1].split("\nJSON", 1)[0])
-        value = self.base_compact()
-        value["findings"][0]["id"] = example["findings"][0]["id"]
-        value["leads"] = example["leads"]
-        answers = value["leads"]["answers"]
-        case = answers["A2"]["case"]
-        private = self.root / "example"
-        private.mkdir()
-        result = run([RENDER, "--store", self.build_store(private), "--stdin", private], cwd=self.repo, stdin=json.dumps(value))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        markdown = json.loads((private / "payload.json").read_text(encoding="utf-8"))["items"][0]["markdown"]
-        self.assertIn(f"Callers receive 2 instead of 1. {case} Restore return 1.", markdown)
-        self.assertNotIn(answers["B1"]["left_out"], markdown)
-
-    def test_leads_are_answered_and_cases_published(self):
-        private = self.root / "leads"
-        private.mkdir()
-        store = self.build_store(private)
-
-        def finalize(leads):
-            value = self.base_compact()
-            value["leads"] = leads
-            return run([RENDER, "--store", store, "--stdin", private], cwd=self.repo, stdin=json.dumps(value))
-
-        own = {"finding": "a/wrong-return"}
-        case = {**own, "case": "A cached caller keeps 2 until restart."}
-        result = finalize({"received": 5, "answers": {"A1": own, "A2": case, "A3": {"same_as": "A2"},
-                                                      "A4": {"refuted": "a.py:1 guards it"}, "B1": {"unproven": "no runtime"}}})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        markdown = json.loads((private / "payload.json").read_text(encoding="utf-8"))["items"][0]["markdown"]
-        self.assertIn("Callers receive 2 instead of 1. A cached caller keeps 2 until restart. Restore return 1.", markdown)
-        self.assertEqual(finalize({"received": 0, "answers": {}}).returncode, 0)
-
-        reason = "Only a hand-edited cache file reaches it, and the next run repairs it."
-        result = finalize({"received": 2, "answers": {"A1": own, "B1": {"left_out": reason}}})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(json.loads((private / "composition.json").read_text(encoding="utf-8"))["leads"]["answers"]["B1"], {"left_out": reason})
-        for name in ("payload.json", "batch.json", "record.json", "report.md"):
-            self.assertNotIn("hand-edited cache", (private / name).read_text(encoding="utf-8"), name)
-
-        for leads, message in (
-            ({"received": 2, "answers": {"A1": own}}, "2 leads received, 1 answered"),
-            ({"received": 2, "answers": {"A1": own, "A3": case}}, "no answer for A2"),
-            ({"received": 2, "answers": {"A1": own, "A2": own}},
-             "omit `case` for at most one lead, and only if `trigger` and `impact` already describe it"),
-            ({"received": 1, "answers": {"A1": {"finding": "a/other"}}}, "is no finding in this composition"),
-            ({"received": 1, "answers": {"A1": {"question": "a/other"}}}, "is no question in this composition"),
-            ({"received": 1, "answers": {"A1": {"same_as": "A1"}}}, "must name another lead"),
-            ({"received": 1, "answers": {"A1": {"refuted": " "}}}, "non-empty string"),
-            ({"received": 1, "answers": {"A1": {"refuted": "x", "case": "y"}}}, "give exactly one of"),
-            ({"received": 1, "answers": {"A1": {"left_out": " "}}}, "non-empty string"),
-            ({"received": 1, "answers": {"A1": {"left_out": "x", "case": "y"}}}, "only `finding` may add a `case`"),
-            ({"received": 1, "answers": {"A1": {"left_out": "x", "refuted": "y"}}}, "give exactly one of"),
-            ({"received": 1, "answers": {"first": own}}, "letter and line number"),
-            ({"received": 1, "answers": {"C1": own}}, "letter and line number"),
-            ({"received": 1, "answers": {"A16": own}}, "letter and line number"),
-            ({"received": 1, "answers": {"A" + "9" * 5000: own}}, "letter and line number"),
-            ({"received": 1, "answers": {"A1": {"prior": "a/other"}}}, "is no prior item in this composition"),
-            ({"received": 1, "answers": {"A1": {"prior": "a/other", "case": "Lost."}}}, "only `finding` may add a `case`"),
-            ([], "needs `received`"),
-        ):
-            with self.subTest(message=message):
-                result = finalize(leads)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(message, result.stdout)
-
     def test_repository_hint_without_origin(self):
         subprocess.run(["git", "remote", "remove", "origin"], cwd=self.repo, check=True)
         store = self.build_store(self.root)
-        args = [RENDER, "--store", store, "--stdin", self.root]
         composition = self.base_compact()
-        result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+        result = self.finalize_composition(self.root, store, composition)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("`owner/name` or its absolute path", result.stdout)
         self.assertIn("percent-encoded file URI", result.stdout)
@@ -1776,12 +1722,11 @@ class CompactAuthoringTests(unittest.TestCase):
         for repository in (str(self.repo.resolve()), (self.root / "a\nb").as_uri()):
             with self.subTest(repository=repository):
                 composition["record"]["repository"] = repository
-                result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+                result = self.finalize_composition(self.root, store, composition)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_repository_holding_part_of_an_address_is_refused(self):
         store = Path(self.build_store(self.root))
-        args = [RENDER, "--store", store, "--stdin", self.root]
         composition = self.base_compact()
         saved = json.loads(store.read_text(encoding="utf-8"))
         saved["context"]["repository"] = "dummy@example.invalid/project"
@@ -1797,7 +1742,7 @@ class CompactAuthoringTests(unittest.TestCase):
             with self.subTest(repository=repository):
                 if repository:
                     composition["record"]["repository"] = repository
-                result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+                result = self.finalize_composition(self.root, store, composition)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("may hold part of an address", result.stdout)
                 self.assertNotIn("dummy", result.stdout)
@@ -1807,7 +1752,7 @@ class CompactAuthoringTests(unittest.TestCase):
                            "file:/srv/repo", "FILE:///srv/repo", "file://[::1]/srv/repo"):
             with self.subTest(repository=repository):
                 composition["record"]["repository"] = repository
-                result = run(args, cwd=self.repo, stdin=json.dumps(composition))
+                result = self.finalize_composition(self.root, store, composition)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_compact_guards_refuse_conflicts_and_routed(self):

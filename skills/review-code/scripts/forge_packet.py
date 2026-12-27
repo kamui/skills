@@ -120,6 +120,8 @@ import sys
 from datetime import datetime, timezone
 from typing import Any, Callable, Generic, Literal, Mapping, Optional, TypedDict, TypeVar, Union, cast
 
+sys.dont_write_bytecode = True  # `shortcut` imports a sibling, and the skill may be inside the checkout under review
+
 SCHEMA = "forge-packet/1"
 PR_CONNECTIONS = ("closingIssuesReferences", "reviews", "reviewThreads", "comments")
 

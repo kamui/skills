@@ -1,7 +1,5 @@
 # Pull-request target
 
-Read when the target is a pull request.
-
 Resolve originating issues from closing references, then explicit PR-body links, user specs, then unique branch/commit references. With none, use the change description and report issue alignment unavailable; a required missing issue is an `issue-required` material question, not a stop or coverage gap alone.
 
 Resolve repository, PR, reviewer identity, base ref/SHA, head SHA, merge-base, state, and merged state. Return `target-closed-unmerged` for a closed unmerged PR. Drafts are reviewable; a merged PR is reviewable only as a retrospective/audit review (carries retrospective Mode line, never published).
