@@ -14,11 +14,10 @@ Inspect the `delta-*` sections of the `--prior-head` store. Review `delta-diff` 
 
 When `ancestor: yes`, even on a full diff, report a new `consider` finding only if changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a prior question or `Unfinished verification` item. For candidates omitted under this limit, name the harm and cite `outside re-review scope` in `left_out`. A requested full re-review lifts the limit.
 
-Only `fixed`, `accepted` and `obsolete` settle a finding. A rarer variant with no worse outcome need not be reported and never blocks. Apply the usual rules instead for `P0`, `P1`, security, data loss, corruption, requirement breaches, lost regression protection or a regression the fix caused in normal use.
+Only `fixed`, `accepted` and `obsolete` settle a finding. Neither follow-up exception below applies to security, data loss, corruption, requirement breaches or lost regression protection.
 
-If the fix fails on the original input, keep the finding `still-open` unless the evidence warrants `accepted` under Replies and classification. Accept a decline if you verify that what remains is `consider` at head. Apply the dispute rule to a declined finding that still blocks.
-
-In a follow-up, a new `P2` finding with a `rare` trigger is `consider`, whatever other action rule applies, except for security, data loss, corruption, requirement breaches or lost regression protection.
+- A rarer variant of a settled finding with no worse outcome never blocks and may be omitted. Use the usual rules for `P0`, `P1` or regressions the fix caused in normal use.
+- A new `P2` with a `rare` trigger is always `consider`.
 
 Answer a candidate that repeats a prior item with `{"prior": "<id>"}`. Carry unresolved items; keep prior `Unfinished verification` in `outstanding` until a task or exact-head check settles it. On a delta, copy unchanged prior `Settled premises` to `verification.carried_premises` (`id`, `area`, `premise`, `head`); re-challenge any affected by delta, callers, config or dependencies, or unsettled. On any full diff, carry no premises; challenge needed premises at head.
 
@@ -34,6 +33,9 @@ A record from before `review-code-record/1`, or whose `record.repository` holds 
 
 ## Replies and classification
 
-Read reply prose first and verify in code. Agents may add `reply to=`. Humans need none. Classify prior items as `fixed`, `accepted`, `obsolete`, `still-open` or `not-verifiable`. Use `accepted` for verified refutation, authorized human risk acceptance, or a `consider` item declined for a valid reason or resolved without reply or fix. Accept findings that never qualified under current rules and blockers reduced to `P3` on the original input. Accept a declined blocker you rate `consider` at head under `SKILL.md`, even if the reply doesn't argue for it. In `note`, show what refutes it or why it doesn't block and what remains. Never rely on the decline or the addresser's rating alone. Any other declined item still valid after one verified re-review becomes `disputed`. Stop reposting it, keep blocking effect until a human settles it and draft no `reply`.
+Read reply prose first and verify in code. Agents may add `reply to=`. Humans need none. Classify prior items as `fixed`, `obsolete`, `not-verifiable`, `still-open`, `accepted` or `disputed`. If a fix fails on the original input, use `still-open` unless either rule below applies.
 
-For packet prior state, save drafted replies in `prior_items[].reply` with the thread's node id (`thread_id`) and first comment's numeric id (`comment_id`, both null if no thread; `review-code` never mutates forge threads). The finalizer appends `<!-- prior-item id=… classification=… head=… -->` on `fixed`, `accepted`, `obsolete`, and `still-open` replies (never write it yourself).
+- Use `accepted` for verified refutation, authorized human risk acceptance or an original `consider` item declined for a valid reason or resolved without reply or fix. Accept findings that never qualified under current rules and blockers reduced to `P3` on the original input. Accept declined blockers you rate `consider` at head under `SKILL.md`, even if the reply doesn't argue for it. In `note`, cite verified evidence refuting the basis or showing why it doesn't block and what remains. Never rely on the decline or the addresser's rating alone.
+- Any other declined item still valid after one verified re-review becomes `disputed`. Keep its blocking effect until a human settles it. Don't repost or draft a `reply`.
+
+For packets, save drafts in `prior_items[].reply` with the thread's node id (`thread_id`) and first comment's numeric id (`comment_id`). Both are null without a thread. Never mutate forge threads. Only the finalizer appends `<!-- prior-item id=… classification=… head=… -->` to `fixed`, `accepted`, `obsolete` and `still-open` replies.
