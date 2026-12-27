@@ -1788,16 +1788,16 @@ The two parts were measured separately. The combination hasn't been.
 
 The first reviewer now assigns priority from the consequence before choosing likelihood and action. Losing required output is at least `P2`, even when the finding is optional. A display flaw that preserves meaning and function can stay `P3`. The blocking rules are unchanged. [Issue #498](https://github.com/kamui/skills/issues/498)
 
-Two saved Sonnet 5.6 high reviews per version and PR supplied 80 finding instances from [requests#6667](https://github.com/psf/requests/pull/6667) and [hono#5067](https://github.com/honojs/hono/pull/5067). The original version-blind grader rated 75 material or worse and five minor. Two fresh GPT-6.2 Astra high reviewers independently rated all 80 shuffled findings with the old or new admission text, without seeing the original priorities, actions or grades.
+Two saved Sonnet 5.6 high reviews per version and PR supplied 80 finding instances from [requests#6667](https://github.com/psf/requests/pull/6667) and [hono#5067](https://github.com/honojs/hono/pull/5067). The original version-blind grader rated 75 material or worse and five minor. For each model, two independent reviewers rated all 80 shuffled findings with the old or new admission text. Both received the same cases without original priorities, actions or grades.
 
-| Saved findings | Material or worse | Originally rated P3 (of all P3s) | Rated P3 on replay, v5b-59 | Rated P3 on replay, v5b-60 |
+| Saved findings | Material or worse | Material or worse among original P3s | Material or worse rated P3 by Sonnet 5.6 high (v5b-59 → v5b-60) | Same measure on GPT-6.2 Astra high |
 | --- | ---: | ---: | ---: | ---: |
-| v5b-45 | 42 of 45 | 21 of 24 | 0 of 42 material or worse | 0 of 42 material or worse |
-| v5b-56 | 33 of 35 | 9 of 11 | 0 of 33 material or worse | 0 of 33 material or worse |
+| v5b-45 | 42 of 45 | 21 of 24 | 6 → 2 | 0 → 0 |
+| v5b-56 | 33 of 35 | 9 of 11 | 5 → 1 | 0 → 0 |
 
-Both replays kept all 46 serious findings, rated all five minor findings optional and used `P2 consider` (20 times on v5b-59, 18 on v5b-60). Replaying recorded findings tests classification after discovery. Both rubrics cleared the historical false P3s on Astra, so this comparison cannot attribute the reduction to the wording. The original Sonnet model was not rerun.
+On Sonnet, material-or-worse findings rated P3 fell from 11 to three. All eight corrected ratings became optional P2s. The three remaining P3s describe the same skipped `formData()` override in Hono. Both versions on both models kept all 46 serious findings and left all five minor findings optional. The replay measures classification of previously found defects, with one run per rubric and model. Repeated instances count separately.
 
-The same two reviewers independently searched three other pinned PR diffs using their respective rubrics. A separate grader saw the shuffled findings without version, priority or action and checked them against the source. Each reviewer reported seven findings, all confirmed. Neither gave material harm a P3 or blocked a minor finding.
+The two Astra reviewers independently searched three other pinned PR diffs using their respective rubrics. A separate grader saw the shuffled findings without version, priority or action and checked them against the source. Each reviewer reported seven findings, all confirmed. Neither gave material harm a P3 or blocked a minor finding.
 
 | Fresh PR | v5b-59 | v5b-60 |
 | --- | --- | --- |
