@@ -47,7 +47,9 @@ MAX_WORDS = 45
 MAX_TITLE = 90
 MAX_HUNKS = 40
 NEAR = 3  # lines, git's usual context
-CODE_SPAN = re.compile(r"(?<![`\\])(?P<ticks>`+)(?!`)[^\n]+?(?<!`)(?P=ticks)(?!`)")
+BACKTICK_SPAN = r"(?P<ticks>`+)(?!`){content}+?(?<!`)(?P=ticks)(?!`)"
+CLAIM_SPAN = re.compile(r"(?<![`\\])" + BACKTICK_SPAN.format(content=r"[^\n]"))
+CODE_SPAN = re.compile(r"(?<!\\)(?:\\\\)*(?<!`)" + BACKTICK_SPAN.format(content=r"(?:[^\n]|\n(?![ \t]*\n))"))
 FENCED = re.compile(r"^ {0,3}(?P<fence>(?P<mark>`){3,}(?!.*`)|~{3,}).*(?:[\s\S]*?\n {0,3}(?P<end>(?P=fence)(?(mark)`|~)*)[^\S\n]*$|[\s\S]*\Z)", re.MULTILINE)
 PLACE = re.compile(r"(?P<path>.+?)(?::(?P<old>b?)(?P<start>\d+)(?:-(?P=old)(?P<end>\d+))?)?")
 SEEN = re.compile(r"\S.*:b?\d+(?:-b?\d+)?")
@@ -89,7 +91,7 @@ def section(name: str, **values: str) -> str:
 
 def mask(text: str) -> str:
     """The text with every fenced block and one-line code span blanked, same length."""
-    return CODE_SPAN.sub(lambda match: "\0" * len(match[0]), FENCED.sub(lambda match: "\n" * len(match[0]), text))
+    return CLAIM_SPAN.sub(lambda match: "\0" * len(match[0]), FENCED.sub(lambda match: "\n" * len(match[0]), text))
 
 
 def prose(text: str) -> str:
@@ -108,7 +110,9 @@ def flagged(*texts: str) -> dict[str, list[str]]:
 
 def one_line(text: str) -> str:
     """The text on one line, with the spaces inside code spans kept."""
-    return re.sub(rf"(?P<code>{CODE_SPAN.pattern})|\s+", lambda match: match["code"] or " ", text).strip()
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(rf"(?P<code>{CODE_SPAN.pattern})|\s+",
+                  lambda match: match["code"].replace("\n", " ") if match["code"] else " ", text).strip()
 
 
 def sentence(text: str) -> str:
