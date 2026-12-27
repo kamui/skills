@@ -1816,3 +1816,7 @@ Until `v5b-60`, every line-anchored `P3` opened a review thread that ended with 
 Without threads, `resolve-review` and `finish-it` would have skipped the findings, and a re-review would have lost them. Both now find them by the hidden trailer in the summary. A disposition counts only when its comment is newer than the review that shows the finding. Matching the id alone would have let the "implemented" from a failed fix hide the finding when the next review shows it again.
 
 A re-review used to refuse any finding that reused a prior item's id on a pull request, because the item already had a thread. That still holds for items with threads.
+
+## Choosing the review validator
+
+Callers ran `render_review.py` from `record.paths.skill_root` because the environment could permit the installed symlink and restrict direct access to its target. That let an unchecked record choose its own validator. Callers now use the installed path the harness supplies. [Issue #425](https://github.com/kamui/skills/issues/425)

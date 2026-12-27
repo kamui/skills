@@ -1020,7 +1020,7 @@ UNANCHORED_NOTE = (
 ITEM_INDEX_RE = re.compile(r"items\[(?P<index>[0-9]+)\]")
 LOCAL = ("range", "worktree")
 RECORD_SCHEMA = "review-code-record/1"
-# The record paths every record names; the skill root is where a publisher or caller runs this skill's scripts from.
+# The record paths every record names. The skill root is provenance: a caller runs its own installed copy, never this path.
 RECORD_PATHS = ("private_dir", "store", "composition", "skill_root")
 # Finalization writes this discriminator into every record; a prior record must carry it with its report present.
 FINALIZATION_PROTOCOL = "review-code-finalization/2"
@@ -2436,8 +2436,8 @@ def example_decisions(target: str = "pull-request") -> dict[str, Any]:
 
 # --- finalize -------------------------------------------------------------------------------------------------------
 
-# The path this script was invoked through, symlinks kept: publishers run scripts from the root a record names, and a
-# harness may refuse the resolved target of an installed skill.
+# The path this script was invoked through, symlinks kept, so a record names the installation as its reviewer reached it.
+# Provenance only: callers run their own installed copy.
 SKILL_ROOT = Path(os.path.abspath(__file__)).parent.parent
 REPORT = "report.md"
 OUTPUTS = ("record.json", "payload.json", "batch.json")

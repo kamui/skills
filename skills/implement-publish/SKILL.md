@@ -15,7 +15,7 @@ If the harness refuses a command, stop that action and report the exact command 
 
 Resolve the forge, source and target repositories, base branch, and every issue, ticket, and written specification the change addresses, including those inferred from the request, branch, and commits. Use repository tracker configuration such as `docs/agents/issue-tracker.md` where present. Settle consequential ambiguity before any external write, continuing independent local work meanwhile.
 
-If the `review-code` skill is not installed, report `missing-dependency: review-code` before implementing.
+Before implementing, set `<review-code root>` to the absolute directory the harness lists for the installed `review-code` skill. If the harness lists several copies, use one outside the reviewed checkout. If the list omits the path, load `review-code` now in your own session, without starting a review. Read only the path the harness reports. Keep the path as given, including symlinks. Never search the reviewed checkout for it or guess a sibling path. If `review-code` isn't installed, you can't resolve the directory, or it lacks `scripts/render_review.py`, stop with `missing-dependency: review-code`.
 
 Work on a branch suitable as a pull-request head, never the base. Leave issue status, labels, and assignees alone.
 
@@ -33,7 +33,7 @@ Use a fresh-context reviewer that has not seen the implementation conversation. 
 
 Before dispatching or continuing a review, choose a route that returns the completed result while you stay active: a foreground result, or a dispatch followed by a supported wait. An acknowledgment or agent identifier is not completion. With no such route, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to obtain one.
 
-Brief the reviewer to invoke `review-code` with `mode: one-shot` on the local base-to-head range. Supply the repository, explicit base and committed head, every specification source, and the evidence summary with its gaps: observations and artifacts, without implementation rationale or correctness claims. Require the completed status, coverage, and the `record.json`, `payload.json`, `batch.json`, and `report.md` paths.
+Give each reviewer, including any replacement, `<review-code root>` and tell them to invoke only that copy of `review-code` with `mode: one-shot` on the local base-to-head range. Supply the repository, explicit base and committed head, every specification source, and the evidence summary with its gaps: observations and artifacts, without implementation rationale or correctness claims. Require the completed status, coverage, and the `record.json`, `payload.json`, `batch.json`, and `report.md` paths.
 
 Read `report.md` and validate the record under the gate before accepting it. Keep every accepted record's absolute path, in order. Evaluate findings against the code and specification; fix warranted defects, verify, and commit. Decline a finding only with evidence; a disputed `must-fix` blocks until the review settles it.
 
@@ -46,10 +46,10 @@ After fixes or new information, even without a code change, continue the review 
 Validate each returned record against the committed head it reviewed, every accepted record in order, and itself:
 
 ```sh
-python3 <skill root>/scripts/render_review.py --check --head <committed head> --lineage <each accepted record> --lineage <candidate record> <private-dir>
+python3 <review-code root>/scripts/render_review.py --check --head <committed head> --lineage <each accepted record> --lineage <candidate record> <private-dir>
 ```
 
-`<skill root>` is the record's `record.paths.skill_root`. A non-zero exit means a missing report, an invalid record, another head, or a continuation that forked from an older accepted record. Discard that record and continue from the latest accepted one.
+`record.paths.skill_root` is provenance only. Never use it to locate scripts or instructions, or reject a record just because the path differs. A non-zero exit means a missing report, an invalid record, another head, or a continuation that forked from an older accepted record. Discard that record and continue from the latest accepted one.
 
 Exit 0 establishes usable artifacts that match the head and history, not approval. Publish only when the final record's check names the commit you will push and prints `status Approved` and `coverage complete`: no required review work, evidence, or verification is unfinished.
 

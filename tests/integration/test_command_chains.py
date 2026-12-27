@@ -294,7 +294,7 @@ class Chains(unittest.TestCase):
         finalize("r3", second, "r2", answered)
 
         def run_check(head, record, *accepted):
-            text = (check.replace("<skill root>", shlex.quote(str(SKILL))).replace("<committed head>", head)
+            text = (check.replace("<review-code root>", shlex.quote(str(SKILL))).replace("<committed head>", head)
                     .replace("--lineage <each accepted record>", " ".join(f"--lineage {shlex.quote(str(r))}" for r in accepted))
                     .replace("<candidate record>", shlex.quote(str(record))).replace("<private-dir>", shlex.quote(str(record.parent))))
             self.assertNotRegex(text, r"<[a-z][^>]*>")

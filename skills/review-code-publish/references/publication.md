@@ -45,7 +45,7 @@ Dismiss only a review this identity published. The token is computed inside that
 - Re-read the target after an ambiguous write result before one retry.
 - Store the run trailer and every `P3` trailer in the summary; store other finding and question trailers in raw comment bodies.
 
-- On a conclusive malformed-comment rejection, apply `review-code`'s render-and-validate step to the repaired record, confirm no review exists, and retry once.
+- On a conclusive malformed-comment rejection, render and validate the repaired record with `<review-code root>/scripts/render_review.py`, confirm no review exists, and retry once.
 
 On GitHub, the `Create a review for a pull request` batch documents line comments but not file subjects. Keep file-anchored findings above `P3` in `Unanchored findings` rather than making a separate write through the review-comment endpoint or inventing an unrelated line. The one-call batch shape is:
 
@@ -124,7 +124,7 @@ case "$source/$gating_authorized/$review_status" in
 esac
 ```
 
-Keep the advisory batch for `COMMENT`. For the selected gating event, run `python3 <skill-root>/scripts/render_review.py --emit-batch --event <REQUEST_CHANGES|APPROVE> < <private-dir>/payload.json > <private-dir>/batch.json`, replacing the advisory batch the freshness-and-submission block posts. Never edit the batch by hand. A non-zero exit stops publication: report the script's output.
+Keep the advisory batch for `COMMENT`. For the selected gating event, run `python3 <review-code root>/scripts/render_review.py --emit-batch --event <REQUEST_CHANGES|APPROVE> < <private-dir>/payload.json > <private-dir>/batch.json`, replacing the advisory batch the freshness-and-submission block posts. Never edit the batch by hand. A non-zero exit stops publication: report the script's output.
 
 On this gating path only, the script enforces the first-line grammar `**<Status>[ (advisory)]** — …`: the input advisory suffix is present exactly for `Changes Requested` or `Approved` under `COMMENT`. `APPROVE` requires `Approved`, and `REQUEST_CHANGES` requires `Changes Requested`; a mismatch exits 1. It removes the suffix and re-validates the edited body before printing. The batch is what validated after that one scripted edit. The ordinary `COMMENT` path retains its existing acceptance rules. Report the posted form from `batch.json`, not the advisory form in `payload.json`.
 
