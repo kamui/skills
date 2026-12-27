@@ -269,7 +269,7 @@ def record_accounting() -> None:
     ]
     for rule, bad in contradictions:
         refused(bad, rule, f"record rejects {rule}")
-    # Every target kind shares the record shape; the record names the skill root its readers run scripts from.
+    # Every target kind shares the record shape; the record names, as provenance, the skill root that wrote it.
     gate(mutate(**{"run.target_kind": "worktree", "run.tree": "e" * 40, "run.target": None}), "worktree record")
     gate(mutate(**{"run.prior_head": PRIOR}), "delta review record")
     pending = {"check": "CI test job", "head": HEAD, "outcome": "pending", "reason": "still running at the reviewed head; not awaited"}

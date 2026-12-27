@@ -15,7 +15,7 @@ If the harness refuses a command, stop that action and report the exact command 
 
 Resolve the forge, source and target repositories, base branch, and every issue, ticket, and written specification the change addresses, including those inferred from the request, branch, and commits. Use repository tracker configuration such as `docs/agents/issue-tracker.md` where present. Settle consequential ambiguity before any external write, continuing independent local work meanwhile.
 
-If the `review-code` skill is not installed, report `missing-dependency: review-code` before implementing.
+Before implementing, set `<review-code root>` to the absolute directory the harness lists or loads for the installed `review-code` skill. Keep the path as given, including symlinks. Never search the reviewed checkout for it or guess a sibling path. If you can't resolve the directory or it lacks `scripts/render_review.py`, stop with `missing-dependency: review-code`.
 
 Work on a branch suitable as a pull-request head, never the base. Leave issue status, labels, and assignees alone.
 
@@ -46,10 +46,10 @@ After fixes or new information, even without a code change, continue the review 
 Validate each returned record against the committed head it reviewed, every accepted record in order, and itself:
 
 ```sh
-python3 <skill root>/scripts/render_review.py --check --head <committed head> --lineage <each accepted record> --lineage <candidate record> <private-dir>
+python3 <review-code root>/scripts/render_review.py --check --head <committed head> --lineage <each accepted record> --lineage <candidate record> <private-dir>
 ```
 
-`<skill root>` is the record's `record.paths.skill_root`. A non-zero exit means a missing report, an invalid record, another head, or a continuation that forked from an older accepted record. Discard that record and continue from the latest accepted one.
+`record.paths.skill_root` is provenance only. Never use it to locate scripts or instructions, or reject a record just because the path differs. A non-zero exit means a missing report, an invalid record, another head, or a continuation that forked from an older accepted record. Discard that record and continue from the latest accepted one.
 
 Exit 0 establishes usable artifacts that match the head and history, not approval. Publish only when the final record's check names the commit you will push and prints `status Approved` and `coverage complete`: no required review work, evidence, or verification is unfinished.
 

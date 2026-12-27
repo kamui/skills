@@ -70,7 +70,7 @@ The caller handles pushes, reruns at the same head, feedback without a thread an
 
 Write the command as `python3 scripts/<name>.py …` with the path relative to the skill root, so it works without an executable bit. Say what the agent does on a non-zero exit: report the script's output and stop the step. The fix is to the script, and the script's output is what the next step consumes.
 
-The named install-alone exception is `review-code-publish` and `implement-publish` requiring `review-code`; other skills remain independent. A skill that runs another skill's script uses the absolute path named in the returned record, never a sibling-relative path.
+The named install-alone exception is `review-code-publish` and `implement-publish` requiring `review-code`; other skills remain independent. To run another skill's script, the caller uses the absolute directory the harness lists or loads for that skill, with symlinks intact. Never take that path from a returned record, search the reviewed checkout for it or guess a sibling path.
 
 ## Declaring the requirement
 

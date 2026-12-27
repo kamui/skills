@@ -1020,7 +1020,7 @@ UNANCHORED_NOTE = (
 ITEM_INDEX_RE = re.compile(r"items\[(?P<index>[0-9]+)\]")
 LOCAL = ("range", "worktree")
 RECORD_SCHEMA = "review-code-record/1"
-# The record paths every record names; the skill root is where a publisher or caller runs this skill's scripts from.
+# The record paths every record names. The skill root is provenance: a caller runs its own installed copy, never this path.
 RECORD_PATHS = ("private_dir", "store", "composition", "skill_root")
 # Finalization writes this discriminator into every record; a prior record must carry it with its report present.
 FINALIZATION_PROTOCOL = "review-code-finalization/2"
