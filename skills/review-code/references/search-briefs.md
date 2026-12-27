@@ -6,7 +6,7 @@ The reviewer who sent you will prove and report. You supply breadth: list every 
 
 ## Large change
 
-Print the change with `git diff {range}`. If `--stat` shows a large one, print a few paths at a time so that no output is cut short.
+Run `{diff}`. If `--stat` shows a large diff, print a few paths per call to avoid truncation. Rerun with `--text` only for source files Git calls binary.
 
 ## Brief A: start from the lines
 

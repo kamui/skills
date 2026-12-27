@@ -2,9 +2,10 @@
 """Build the local review context for review-code in one call.
 
 Emits, for the pinned merge-base and head of one review target, the changed-file
-manifest, the complete merge-base diff with function context, the head and
+manifest, the merge-base diff with function context when it fits, the head and
 merge-base line ranges of every hunk, and the last commits before the merge-base
-that touched each changed path. It never calls `gh` or prints a whole file.
+that touched each changed path. It never calls `gh` or prints file contents
+outside the diff.
 With --worktree it writes unreferenced loose objects and a temporary index,
 leaving the real index, refs, and working files unchanged; configured clean
 filters run (including on untracked files) and retain their normal side effects.
@@ -48,8 +49,8 @@ not decide the review's scope.
   or `unknown (no --base-ref)` when `--base-ref NAME` is not given), and
   `prior-head-reachable: yes|no` (`git cat-file -e <prior-head>`).
 - `## delta-manifest`: the manifest format below, for `<prior-head>...<head>`.
-- `## delta-diff`: `git diff <prior-head>...<head> --function-context`,
-  verbatim, with the same notes as `## diff`.
+- `## delta-diff`: the diff for `<prior-head>...<head>`. The same rules
+  for context and notes apply as in `## diff`.
 - `## delta-overlap`: one line per delta hunk, `<path>:<start>-<end> overlaps
   <path>:<start>-<end>` for each `## ranges` line on the `@head` side that
   shares at least one line with it, or `<path>:<start>-<end> overlaps none`.
@@ -58,9 +59,10 @@ When the prior head is not reachable, the three sections after
 `## delta-conditions` are empty, since no delta can be computed against it.
 
 Manifest lines read `<status> <path> [<- <old path>] +<ins> -<del> new=<yes|no>
-lines=<n>`, where `status` is `A`, `M`, `D`, or `R`; `new=yes` marks a path the
-diff adds in full, so it is not read again; `lines` is the path's line count at
-head, and `0` for a deletion. A binary path reports `+- --` for its counts.
+lines=<n>`. The `status` is `A`, `M`, `D`, or `R`. `new=yes` marks an added
+file. Read it separately only if the diff omits its text. `lines` counts
+lines at head and is `0` for a deletion. `+- --` means the diff still shows
+Git's binary marker.
 
 Range lines read `<path>:<start>-<end> @head` and `<path>:<start>-<end>
 @merge-base`, one pair per hunk, covering the lines the function-context hunk
@@ -69,10 +71,16 @@ pure addition, the head side of a pure deletion -- has no line.
 
 The diff is followed by `note: no function context for <path>; read enclosing
 ranges by hand` for each modified path whose every hunk header carries an empty
-section. A path the diff adds or deletes in full draws no note, since the diff
-already holds every line of it. Every section passes `-M` to git, so the
-manifest, diff, and ranges rest on one rename decision whatever `diff.renames`
-is set to.
+section. Files added or deleted in full need no enclosing context.
+
+The manifest and patches use `-M` regardless of `diff.renames`. All review
+diffs use `--no-ext-diff --no-textconv --ignore-submodules=none` to bypass
+display helpers and include submodule updates. When Git reports a binary
+change, the script checks each blob for a NUL byte in the first 8,000 bytes.
+It restores the patch and line counts for text and keeps Git's marker for
+binary data. If one side is text and the other binary, or the recovered
+patch with three context lines exceeds `--chunk-bytes` in a stored build,
+a `note: no patch` line gives the command to read the omitted text.
 
 Selection and bounded recovery (large diffs):
 
@@ -83,8 +91,8 @@ other delta sections stay complete, so unselected files remain accounted for.
 A selection is a literal path, never a pattern or an option: it must equal a
 manifest path, or the old path of a rename, byte for byte, and any other value
 is an input error (exit 2). Write `--path=<path>` for a path that begins with
-`-`. Git never sees a selection as a pathspec; the only pathspec the script
-passes to git (the history query) is wrapped in `:(top,literal)`, so spaces,
+`-`. Git never sees a selection as a pathspec. The script wraps each
+pathspec it passes to Git in `:(top,literal)`, so spaces,
 leading dashes, brackets, and wildcard characters in a filename are neither
 options nor globs.
 
@@ -178,7 +186,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable, Literal, Mapping, Optional, TextIO, TypedDict, cast
+from typing import Any, Callable, Iterable, Literal, Mapping, Optional, TextIO, TypedDict, cast
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves the script's directory out
@@ -193,7 +201,13 @@ REMOTE_ADDRESS = re.compile(
     r"(?P<path>.+)"
 )
 URL_PUNCTUATION = re.compile(r"[][@:?#%/]")
-NOTE_LINE = re.compile(r"^note: no function context for (.*); read enclosing ranges by hand$")
+# Without these, a repository's or user's Git setup can empty, reorder or drop what a diff shows.
+RAW_DIFF = ("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
+BINARY_LINE = re.compile(r"^Binary files .* differ$", re.MULTILINE)
+INDEX_LINE = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+)", re.MULTILINE)
+SNIFFED_BYTES = 8000  # how much of a file Git itself checks for a NUL byte
+NOTE_LINE = re.compile(r"^note: no function context for (?P<path>.*); read enclosing ranges by hand$")
+HIDDEN_NOTE = re.compile(r"^note: no patch for (?P<path>.*?); read ")
 STORE_FORMAT = "review-context-store/1"
 DEFAULT_CHUNK_BYTES = 28000
 CONTINUES_NOTE = "note: the last line continues in the next chunk"
@@ -463,9 +477,9 @@ def count_lines_at_head(head: str, path: str, cwd: Optional[str]) -> tuple[int, 
 def build_manifest(merge_base: str, head: str, cwd: Optional[str]) -> list[ManifestEntry]:
     revisions = f"{merge_base}...{head}"
     name_status = parse_name_status(
-        run_git(["diff", "--name-status", "-M", "-z", revisions], cwd)
+        run_git([*RAW_DIFF, "--name-status", "-M", "-z", revisions], cwd)
     )
-    numstat = parse_numstat(run_git(["diff", "--numstat", "-M", "-z", revisions], cwd))
+    numstat = parse_numstat(run_git([*RAW_DIFF, "--numstat", "-M", "-z", revisions], cwd))
     manifest: list[ManifestEntry] = []
     for status, old_path, path in name_status:
         insertions, deletions = numstat.get(path, ("0", "0"))
@@ -582,16 +596,72 @@ def build_notes(files: list[FileDiff]) -> list[str]:
     return notes
 
 
+def note_path(note: str) -> Optional[str]:
+    """The path a note is about, or None for one about the whole diff."""
+    match = NOTE_LINE.match(note) or HIDDEN_NOTE.match(note)
+    return match["path"] if match else None
+
+
 def notes_for(notes: list[str], paths: set[str]) -> list[str]:
     """Keep the notes that name one of `paths` or cover the whole diff."""
-    kept: list[str] = []
-    for note in notes:
-        if note == PLAIN_CONTEXT_NOTE:
-            kept.append(note)
-        match = NOTE_LINE.match(note)
-        if match and match.group(1) in paths:
-            kept.append(note)
-    return kept
+    return [note for note in notes if note == PLAIN_CONTEXT_NOTE or note_path(note) in paths]
+
+
+def is_binary(blob: str, cwd: Optional[str]) -> Optional[bool]:
+    """Git's own content test for a blob, or None when that side is absent, empty or not a file."""
+    completed = subprocess.run(["git", "cat-file", "blob", blob], cwd=cwd, capture_output=True)
+    if completed.returncode != 0 or not completed.stdout:
+        return None
+    return b"\0" in completed.stdout[:SNIFFED_BYTES]
+
+
+def binary_header(text: str) -> Optional[str]:
+    """What precedes `Binary files ... differ` in a block, or None for a block with a patch."""
+    marker = BINARY_LINE.search(text)
+    return text[:marker.start()] if marker else None
+
+
+def hidden_note(path: str, command: str) -> str:
+    return f"note: no patch for {path}; read the omitted text with `{command}`. If you don't read it, list the file as `unreviewed`."
+
+
+def find_hidden_text(blocks: list[DiffBlock], cwd: Optional[str]) -> tuple[dict[str, DiffBlock], list[str]]:
+    """Find text that Git reports as binary: blocks with a readable patch by header, and a note for each without one.
+
+    An attribute such as `-diff`, a driver's `binary` setting or `core.bigFileThreshold`
+    hides text this way. A file whose content is binary keeps Git's line.
+    """
+    readable: dict[str, DiffBlock] = {}
+    notes: list[str] = []
+    for block in blocks:
+        header = binary_header(block["text"])
+        index = INDEX_LINE.search(header) if header else None
+        if header is None or index is None:
+            continue
+        kinds = {blob: is_binary(blob, cwd) for blob in index.groups()}
+        text_blobs = [blob for blob, binary in kinds.items() if binary is False]
+        if text_blobs and True in kinds.values():
+            notes.append(hidden_note(block["path"], f"git cat-file blob {text_blobs[0]}"))
+        elif text_blobs:
+            readable[header] = block
+    return readable, notes
+
+
+def text_command(blocks: Iterable[DiffBlock], options: tuple[str, ...], revisions: str) -> list[str]:
+    names = dict.fromkeys(name for block in blocks for name in (block["old_path"], block["path"]) if name)
+    return [*RAW_DIFF, "--text", "-M", *options, revisions, "--", *map(literal_pathspec, names)]
+
+
+def count_shown_text(manifest: list[ManifestEntry], diff_text: str) -> None:
+    """Fill in the line counts Git leaves out for a file it calls binary, from the patch now shown."""
+    uncounted = {entry["path"]: entry for entry in manifest if entry["insertions"] == "-"}
+    marks: dict[str, str] = {}
+    for block in split_blocks(diff_text) if uncounted else []:
+        _, hunk, body = block["text"].partition("\n@@ ")
+        if hunk and block["path"] in uncounted:
+            marks[block["path"]] = marks.get(block["path"], "") + "".join(line[:1] for line in body.split("\n")[1:])
+    for path, column in marks.items():
+        uncounted[path]["insertions"], uncounted[path]["deletions"] = str(column.count("+")), str(column.count("-"))
 
 
 def read_diff(revisions: str, bound: Optional[int], cwd: Optional[str]) -> tuple[str, list[str], list[FileDiff]]:
@@ -601,11 +671,33 @@ def read_diff(revisions: str, bound: Optional[int], cwd: Optional[str]) -> tuple
     harness's limit reaches the reviewer as a preview. Text that would crowd one
     bounded call falls back to git's usual context.
     """
-    text = run_git(["diff", "-M", "--unified=3", "--function-context", revisions], cwd)
+    plain, function = ("--unified=3",), ("--unified=3", "--function-context")
+
+    def read(options: tuple[str, ...]) -> list[DiffBlock]:
+        return split_blocks(run_git([*RAW_DIFF, "-M", *options, revisions], cwd))
+
+    def patches(options: tuple[str, ...]) -> dict[str, str]:
+        """The hidden patches by header. A pathspec also matches files below a directory of that name."""
+        if not hidden:
+            return {}
+        found = split_blocks(run_git(text_command(hidden.values(), options, revisions), cwd))
+        return {header: block["text"] for header in hidden for block in found if block["text"].startswith(header)}
+
+    def join(blocks: list[DiffBlock], shown: dict[str, str]) -> str:
+        return "".join(shown.get(binary_header(block["text"]) or "", block["text"]) for block in blocks)
+
+    blocks = read(plain)
+    hidden, notes = find_hidden_text(blocks, cwd)
+    shown = patches(plain)
+    for header, block in list(hidden.items()):
+        if header not in shown or (bound is not None and len(shown[header].encode("utf-8")) > bound):
+            notes.append(hidden_note(block["path"], shlex.join(["git", *text_command([block], plain, revisions)])))
+            del hidden[header]
+    text = join(read(function), patches(function))
     files = parse_diff(text)
     if bound is None or len(text.encode("utf-8")) <= bound * 6 // 7:
-        return text, build_notes(files), files
-    return run_git(["diff", "-M", "--unified=3", revisions], cwd), [PLAIN_CONTEXT_NOTE], files
+        return text, [*build_notes(files), *notes], files
+    return join(blocks, {header: shown[header] for header in hidden}), [PLAIN_CONTEXT_NOTE, *notes], files
 
 
 def build_history(
@@ -708,6 +800,7 @@ def build_delta(
         return delta
     diff_text, notes, files = read_diff(f"{prior_head}...{head}", bound, cwd)
     delta["manifest"] = build_manifest(prior_head, head, cwd)
+    count_shown_text(delta["manifest"], diff_text)
     delta["diff"] = diff_text
     delta["notes"] = notes
     delta["overlap"] = build_overlap(files, full_ranges)
@@ -1309,6 +1402,7 @@ def build_context(
             pass
     manifest = build_manifest(merge_base, head, cwd)
     diff_text, notes, files = read_diff(f"{merge_base}...{head}", bound, cwd)
+    count_shown_text(manifest, diff_text)
     ranges = build_ranges(files)
     context: ReviewContext = {
         "merge_base": merge_base,
@@ -1742,7 +1836,7 @@ def pack_batch(
 ) -> tuple[str, list[Chunk]]:
     context, budget = store["context"], store["chunk_bytes"] if budget is None else budget
     notes = context["notes"] if section == "diff" else context["delta"]["notes"]
-    by_path = {m.group(1): note for note in notes if (m := NOTE_LINE.match(note))}
+    by_path = {note_path(note): note for note in notes}
     pieces: list[str] = []
 
     def header(count: int) -> str:
@@ -1918,7 +2012,7 @@ def reader_brief(store: Store, path: str, section: DiffSection, letter: str, par
     if not parts or len(parts) - 1 > 1 + -(-len(data) // OUTPUT_LIMIT):
         if part > 1:
             raise InputError("this diff has no parts; print it with git diff as the brief says")
-        return candidates.large_change_brief(letter, command, revisions)
+        return candidates.large_change_brief(letter, command, shlex.join(["git", *RAW_DIFF, revisions]))
     if part > len(parts):
         raise InputError(f"--part {part} is out of range; the diff has {len(parts)} parts")
     if part > 1:

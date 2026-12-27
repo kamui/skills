@@ -244,6 +244,55 @@ class Round(unittest.TestCase):
         (self.repo / "source.py").write_text("uncommitted = 1\n", encoding="utf-8")
         self.run_cli("brief", directory, status=2)
 
+    def test_brief_shows_a_change_that_git_settings_would_hide(self):
+        ran = self.root / "helper-ran"
+        helper = self.root / "helper"
+        helper.write_text(f"#!/bin/sh\ntouch '{ran}'\nsort \"$1\"\n", encoding="utf-8")
+        helper.chmod(0o755)
+        self.git("config", "diff.sorted.textconv", f"'{helper}'")
+        (self.repo / ".gitattributes").write_text("steps.txt diff=sorted\n*.py -diff\n*.lock -diff\n", encoding="utf-8")
+        (self.repo / "logo.png").write_bytes(b"PNG\0")
+        (self.repo / "latin.py").write_bytes(b"name = 'caf\xe9'\n")
+        (self.repo / "big.lock").write_text("old\n" * 9000, encoding="utf-8")
+        (self.repo / "steps.txt").write_text("compile\ntest\n", encoding="utf-8")
+        self.data["head"] = self.commit(source="old = 1\n")
+        directory = self.inventory()
+        (self.repo / "steps.txt").write_text("test\ncompile\n", encoding="utf-8")
+        reordered = self.commit(source="old = 1\n")
+        self.git("diff", self.data["head"], reordered)
+        self.assertTrue(ran.exists(), "the fixture does not use the helper")
+        ran.unlink()
+        self.git("config", "diff.external", "true")
+        output = self.run_cli("brief", directory)
+        self.assertIn("-compile\n test\n+compile\n", output)
+        self.assertNotIn("No code changed", output)
+        (self.repo / "logo.png").write_bytes(b"PNG\0\1")
+        (self.repo / "latin.py").write_bytes(b"name = 'th\xe9'\n")
+        (self.repo / "big.lock").write_text("new\n" * 9000, encoding="utf-8")
+        self.commit(source="new = 1\n")
+        output = self.run_cli("brief", directory)
+        for expected in ("-old = 1\n+new = 1\n", "+name = 'th\ufffd'\n", "Binary files a/logo.png and b/logo.png differ",
+                         "Binary files a/big.lock and b/big.lock differ", "git cat-file blob "):
+            self.assertIn(expected, output)
+        self.assertEqual(output.count("Binary files"), 2)
+        self.assertNotIn("No code changed", output)
+        self.assertFalse(ran.exists())
+
+    def test_brief_lists_an_ignored_submodule(self):
+        (self.repo / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n', encoding="utf-8")
+        self.git("add", "-A")
+        heads = []
+        for digit in "12":
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{digit * 40},sub")
+            self.git("commit", "-qm", "bump")
+            heads.append(self.git("rev-parse", "HEAD"))
+        self.data["head"] = heads[0]
+        directory = self.inventory()
+        self.assertEqual(self.git("diff", *heads), "", "the fixture does not hide the change")
+        output = self.run_cli("brief", directory)
+        self.assertIn(f"+Subproject commit {'2' * 40}", output)
+        self.assertNotIn("No code changed", output)
+
     def test_drafts_open_only_after_an_assessment(self):
         directory, digest = self.prepare_packet()
         (directory / "assessments.jsonl").unlink()

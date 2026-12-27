@@ -333,9 +333,9 @@ def reader_brief(letter: str, record: str, diff: str) -> str:
     return "\n".join([section("Reader"), diff + "\n", brief(letter, record)])
 
 
-def large_change_brief(letter: str, record: str, revisions: str) -> str:
+def large_change_brief(letter: str, record: str, diff: str) -> str:
     """The same for a diff the reader prints with git."""
-    return "\n".join([section("Reader"), section("Large change", range=revisions), brief(letter, record)])
+    return "\n".join([section("Reader"), section("Large change", diff=diff), brief(letter, record)])
 
 
 def candidate_row(item: dict[str, Any], mark: str = "") -> str:

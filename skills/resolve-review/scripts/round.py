@@ -36,6 +36,9 @@ REVIEWER_SECTIONS = ("Independent review", "Reading a finding", "Rating a findin
 RECOVERY_SECTIONS = ("Independent review", "Reused and CI evidence", "GitHub verbs", "Collecting review activity",
                      "Reading check runs", "Manual steps", "Thread write loop")
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/agents/issue-tracker.md")
+# Without these, a repository's or user's Git setup can empty, reorder or drop what a diff shows.
+RAW_DIFF = ("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
+SNIFFED_BYTES = 8000  # how much of a file Git itself checks for a NUL byte
 CODE_BUDGET = 24000  # characters of source printed with an inventory or a brief
 NEARBY = 30
 CHECK_TAIL = 40
@@ -46,6 +49,7 @@ PENDING = "minor findings without a disposition"
 MINOR_DISPOSITIONS = ("implemented", "already-addressed", "declined", "needs-info", "blocked")
 CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[`~]*\s*$", re.DOTALL | re.MULTILINE)
 SUMMARY_ANCHOR = re.compile(r"^anchor \[?`([^`\n]+):(\d+)(?:-\d+)?`", re.MULTILINE)
+HIDDEN_PATCH = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+).*\n(?=Binary files .* differ$)", re.MULTILINE)
 FIELDS = ("id", "commit_id", "state", "path", "line", "original_line", "in_reply_to_id",
           "pull_request_review_id", "html_url", "body", "firstCommentId", "isResolved", "isOutdated")
 
@@ -149,7 +153,7 @@ def print_code(directory):
         if row.get("path"):
             spots.setdefault(row["path"], []).append(row.get("line") or row.get("original_line") or 1)
     base = "origin/" + read(directory / "pr.json").get("baseRefName", "")
-    changed = subprocess.run(["git", "diff", "--name-only", "-z", base + "...HEAD"], cwd=root,
+    changed = subprocess.run(["git", *RAW_DIFF, "--name-only", "-z", base + "...HEAD"], cwd=root,
                              capture_output=True, text=True, encoding="utf-8")
     if changed.returncode:
         emit({"changed files": f"unavailable against {base}"})
@@ -205,6 +209,37 @@ def pending(args):
     emit({PENDING: pending_minor(collect(args.owner, args.repo, args.number))})
 
 
+def change(*options):
+    """The blocks of a diff. Decoded leniently, because a file can be text without being UTF-8."""
+    shown = subprocess.run(["git", *RAW_DIFF, *options], stdout=subprocess.PIPE, check=True).stdout
+    return [part for part in re.split(r"^(?=diff --git )", shown.decode("utf-8", "replace"), flags=re.MULTILINE) if part]
+
+
+def is_binary(blob):
+    """Git's own content test, or None when that side is absent, empty or not a file."""
+    data = subprocess.run(["git", "cat-file", "blob", blob], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    return b"\0" in data[:SNIFFED_BYTES] if data else None
+
+
+def print_change(first):
+    """Print the round's diff, with the text of files that an attribute makes Git call binary."""
+    blocks, patches, unshown = change(first, "HEAD"), None, []
+    for position, block in enumerate(blocks):
+        marker = HIDDEN_PATCH.search(block)
+        kinds = {blob: is_binary(blob) for blob in marker.groups()} if marker else {}
+        if False not in kinds.values():
+            continue
+        patches = change("--text", first, "HEAD") if patches is None else patches
+        patch = next((text for text in patches if text.startswith(block[:marker.end()])), "")
+        if True in kinds.values() or not 0 < len(patch) <= CODE_BUDGET:
+            unshown += [f"git cat-file blob {blob}" for blob, binary in kinds.items() if binary is False]
+        else:
+            blocks[position] = patch
+    print("".join(blocks).strip() or "No code changed.")
+    if unshown:
+        emit({"Read the omitted text with these commands before assessing the change": unshown})
+
+
 def brief(args):
     directory, state = args.directory, inputs()
     if not state["clean"]:
@@ -216,7 +251,7 @@ def brief(args):
         if entry["exit"] is not None:
             emit({"check": entry})
     print_code(directory)
-    print(git("diff", first, "HEAD") or "No code changed.")
+    print_change(first)
     emit({"original_head": first, "final_head": state["head"]})
     print(f"Submit the assessment with: python3 {Path(__file__).resolve()} drafts --assess {directory.resolve()} <<'EOF'")
 
