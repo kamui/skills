@@ -6,7 +6,7 @@ Key the ledger by the raw HTML trailer's stable `id`, falling back to the commen
 
 `review-code-publish` pairs [P0]–[P3] with [must-fix] (`action=must-fix blocking=true`) or [consider] (`action=consider blocking=false`). Either optional marker suffices. Clarify visible/trailer conflicts. Everything else blocks, including unmarked human feedback.
 
-A `P3` under a review's **Minor findings** has no thread. `inventory` lists the ids that still need a disposition.
+A `P3` under **Minor findings** has no thread. `inventory` lists the ids that still need a disposition.
 
 ## Rating a finding
 
@@ -89,7 +89,7 @@ The original reviewer checks code. `fixed` (satisfied), `accepted` (decline or u
 Match title and description to final diff and spec. Preserve links and valid context. Mention only edits made this round. Describe resulting behavior. Post one general comment per round, updating the same-head summary on reruns.
 
 ```markdown
-**Addressed** at `5844a3c` — 2 implemented, 1 answered, 2 declined.
+**Addressed** at `5844a3c` — 2 implemented, 1 answered, 3 declined.
 
 - `implemented` — [verdict vocabulary](url), [dismissal authority](url)
 - `answered` — `retry-order` — retries preserve request order
@@ -104,7 +104,7 @@ Match title and description to final diff and spec. Preserve links and valid con
 <!-- addressed head=5844a3c1c954730a374572ff2d9a9903c7da422b -->
 ```
 
-Include the addressed full SHA in the final trailer, commits, counts, linked thread index, check evidence and open items with who owes what. List every declined item with a short reason. Group minor findings, with one `reply to` trailer on its own line for each id. `drafts` and `publish` refuse a summary that misses one. If you rate a minor finding blocking, fix it or list it on its own as open. Say "open for your verdict" only for those left open, including blockers declined on a lower rating. Never state thread status, that the round is finished or that nothing is outstanding: feedback can still arrive during publication, and `publish` reports it above the summary. Keep further details in threads except minor findings and whole-change answers, each with its own trailer. Link named coordinates outside thread links as code-formatted text pointing to `https://<host>/<owner>/<repo>/blob/<full sha>/<path>?plain=1#L<line>` (range `#L<start>-L<end>`, whole file omits query and fragment).
+Include the addressed full SHA in the final trailer, commits, counts, linked thread index, check evidence and open items with who owes what. List every declined item with a short reason. Group minor findings, with one `reply to` trailer on its own line for each id. `drafts` and `publish` refuse a summary that misses one. If you rate a minor finding blocking, fix it or list it separately as open. Say "open for your verdict" only for those left open, including blockers declined on a lower rating. Never state thread status, that the round is finished or that nothing is outstanding: feedback can still arrive during publication, and `publish` reports it above the summary. Keep further details in threads except minor findings and whole-change answers, each with its own trailer. Link named coordinates outside thread links as code-formatted text pointing to `https://<host>/<owner>/<repo>/blob/<full sha>/<path>?plain=1#L<line>` (range `#L<start>-L<end>`, whole file omits query and fragment).
 
 `publish` routes re-review: apps are left to the orchestrator and never requested or mentioned, users are requested. When the reviewer is the PR author, or the forge has no requests, put `Re-requesting review from @<login>.` in the summary.
 
@@ -423,12 +423,12 @@ Exit 0 lists runs (flagging `other-head`) then `complete <file>`. Use `check-run
 
 ### Manual steps
 
-`publish` stops with exit 1 for incomplete collection and 2 for anything else. Before recovering by hand inspect `write-results.jsonl`, `late/` and `publication.jsonl` in the collection directory. It cannot update an existing same-head summary or answer a finding that has no thread. For those the reviewer opens the exact drafts only after returning its assessment.
+`publish` exits 1 for incomplete collection and 2 for anything else. Before recovering by hand, inspect `write-results.jsonl`, `late/` and `publication.jsonl` in the collection directory. It cannot update an existing same-head summary or answer a finding above `P3` without a thread. For those the reviewer opens the exact drafts only after returning its assessment.
 
 - General replies and summary use `gh pr comment <n> --body-file -` with a heredoc. Search complete `general-comments.json` for the same `addressed head=` trailer first. If incomplete, recollect once. Still incomplete means withhold summary and report the gap.
 - Edit via `gh api --method PATCH repos/{owner}/{repo}/issues/comments/<id> -f body='...'` (inline edits use `pulls/comments/<id>`).
 - Request re-review via `gh pr edit <n> --add-reviewer <login>`, regardless of who addressed the feedback. On an unexpected 422 edit the mention into the summary without retrying or describing the refusal. Requesting again leaves `REQUEST_CHANGES` in force until re-review or dismissal.
-- Minor findings and whole-change answers use the summary, other review-body replies general comments. Use the loop for thread writes. `pending OWNER REPO NUMBER` must then list no minor finding.
+- Put minor findings and whole-change answers in the summary, and other review-body replies in general comments. Use the loop for thread writes. `pending OWNER REPO NUMBER` must then list no minor finding.
 
 ### Thread write loop
 
@@ -437,7 +437,7 @@ Use the host file writer to put one JSON object per fetched thread item in `writ
 - `id`: the ledger key, the finding id or the comment id.
 - `comment_id`: the thread's `firstCommentId`; `thread_id`: its node `id` from `threads.json`.
 - `body`: the drafted reply exactly as drafted, or null when this identity's reply on that item is already confirmed. A null body never excuses a missing reply.
-- `action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, for declined optional findings, and for outdated or irrelevant threads whose work is complete. Outdated is never a disposition. Otherwise follow Thread state.
+- `action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, for declined optional findings, and for outdated or irrelevant threads whose work is complete. Outdated is never a disposition. If the thread must stay open under Thread state, use `reopen` if resolved and `none` if open.
 - `is_resolved` (optional): the thread's `isResolved` from `threads.json`, so an already-satisfied state is skipped rather than written again.
 
 When ledger items share one thread, only the thread's last row carries its `action`, and the earlier rows carry `none`; the action then waits until every reply on the thread is confirmed. Thread state decides that action. Each item keeps its own reply row.
@@ -738,7 +738,7 @@ SH
 sh "$d/write-loop.sh" "$d" "$pr"
 ```
 
-The loop validates the whole file before its first write. A row that is not a JSON object, lacks or adds a field, has a mistyped value, lacks an id its operation needs (a reply needs `comment_id` and `thread_id`, a thread action needs `thread_id`), repeats an id, a reply body to one comment, or an action on one thread, or puts any row after its thread's action row refuses the file. The loop then prints one line per violation and `writes.jsonl refused; nothing was written`, and exits 3. Otherwise it takes items in file order, one write at a time. It posts the reply when `body` is non-null and performs the thread action only after every reply on that thread is confirmed; a thread with no reply to post leaves the action to run directly. Bodies travel as JSON request files through `--input`, never as shell, so every character arrives unchanged. A failed item does not stop the items after it.
+The loop validates the whole file before its first write. A row that is not a JSON object, lacks or adds a field, has a mistyped value, lacks an id its operation needs (a reply needs `comment_id` and `thread_id`, a thread action needs `thread_id`), repeats an id, a reply body to one comment, or an action on one thread, or puts any row after its thread's action row refuses the file. The loop then prints one line per violation and `writes.jsonl refused; nothing was written`, and exits 3. Otherwise it takes items in file order, one write at a time. It posts the reply when `body` is non-null and performs the thread action only after every reply on that thread is confirmed. Bodies travel as JSON files through `--input`, never as shell code, so every character arrives unchanged. A failed item does not stop the items after it.
 
 Each attempt keeps its request, raw response, and stderr under `write-responses/`. Before its `gh` call it appends a started row to `write-results.jsonl`, and after the call a compact result row: item, step, kind (`write`, `read`, or `skip`), target, body digest, exit, outcome, reason, returned URL, created comment id or `isResolved`, and the file paths. A reply is `confirmed` only when the response carries an integer `id`, an `html_url`, and an `in_reply_to_id` equal to the target comment. A thread action is `confirmed` only when it returns the requested `isResolved`, and a returned opposite state is `failed`. An exit 0 without those fields is `ambiguous`. A non-zero exit is `failed` for GraphQL errors or an HTTP 4xx refusal other than 408 or 429, and `ambiguous` otherwise. A thread action while any reply on its thread is not confirmed is recorded `blocked` and checked again on a rerun, and an action already in the requested state or `none` is `skipped`. The loop prints one line per attempt, then `writes: <n> confirmed, <n> not required, <n> unresolved` with one `unresolved` line per required operation that is not confirmed. It exits 0 only when none is unresolved and 1 otherwise. Exit 2 means the loop could not run.
 

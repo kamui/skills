@@ -5,7 +5,7 @@ description: "Take a spec, issue, branch, or pull request to a reviewed pull req
 
 # Finish it
 
-Run one **delivery**: take a spec source to a pull request whose latest published review reflects its current head after at least one round, or after the delivery's own first review when that review approves with nothing to address. Every step runs in its own fresh-context subagent; the forge is the only shared memory, so re-invoking this skill on the pull request resumes the delivery from there.
+Run one **delivery**: take a spec source to a pull request whose latest published review reflects its current head after at least one round, or after the delivery's own first review when that review approves with nothing to address. Every step runs in its own fresh-context subagent; the forge is the only shared memory, so re-invoking this skill on the pull request resumes from its forge state.
 
 Three terms carry the skill:
 
@@ -56,8 +56,8 @@ Read the forge and pick the first step from the entry table. A bare number is a 
 | issue already closed-by an open pull request | that pull request's row |
 | current branch with commits, no pull request, no issue | implement, letting `implement-publish` infer the spec from branch and commits |
 | pull request with no review at any head | review, then rounds |
-| pull request whose latest review is at the current head | rounds |
 | pull request whose head moved since the latest review, or with an addressing summary newer than the latest review | review, which finishes the pending round uncounted, then rounds |
+| any other pull request with a review | rounds |
 
 Notes for reading a pull request:
 
@@ -89,7 +89,7 @@ Artifact: exactly one open pull request whose head is the branch. Record its URL
 
 Brief the subagent to invoke `review-code-publish` on the pull request with the spec source and the packet's review instructions verbatim.
 
-Artifact: a review by the reviewer identity whose reviewed head is the pull request's current head. Compare logins with a trailing `[bot]` ignored on both sides: GitHub's REST records carry the suffix its GraphQL `author.login` omits. `review-code-publish`'s `duplicate-review` stop names such a review already there, so it is a successful review step; read that review from the forge. Once that review is confirmed on the forge, a forge refusal of the reviewing app's thread resolution is a failed write to report, not a failed step.
+Artifact: a review by the reviewer identity whose reviewed head is the pull request's current head. Compare logins with a trailing `[bot]` ignored on both sides. GitHub's REST records carry the suffix its GraphQL `author.login` omits. `review-code-publish`'s `duplicate-review` stop names such a review already there, so it is a successful review step; read that review from the forge. Once that review is confirmed on the forge, a forge refusal of the reviewing app's thread resolution is a failed write to report, not a failed step.
 
 After confirming that review on the forge, read the pull request's open review threads and resolve, as the author identity, each thread where this review settled at least one item and every concern on it is settled. A reviewer item is proved settled only by the reviewer identity's own reply on the thread (using the same login comparison) carrying a `<!-- prior-item id=... classification=... head=... -->` trailer with `fixed`, `accepted`, or `obsolete` at the reviewed head; nothing else proves it settled, including a subagent's report.
 
@@ -101,7 +101,7 @@ Record the status, open questions, disputed findings, and any failed writes.
 
 When this delivery ran step 5 and its review is `Approved` at the current head with the empty ledger check below holding, run no rounds and report: a re-review of an unchanged head with nothing to address can only repeat it. Otherwise, repeat for each remaining round, in order:
 
-1. **Empty ledger check.** At the current head, the latest review is `Approved`, lists no open question and no disputed finding, no review thread is unresolved or holds feedback without a reply from the pull-request author, and `python3 scripts/round.py pending OWNER REPO NUMBER` from the installed `resolve-review` directory lists no minor finding. A non-zero exit fails the step. When all hold, skip the resolve and go to the review; the round still counts.
+1. **Empty ledger check.** At the current head, the latest review is `Approved` with no open question or disputed finding, and no review thread is unresolved or holds feedback without a reply from the pull-request author. `python3 scripts/round.py pending OWNER REPO NUMBER` from the installed `resolve-review` directory must also list no minor finding; a non-zero exit fails the step. When all hold, skip the resolve and go to the review; the round still counts.
 2. **Prepare the checkout.** Fetch, confirm the working tree is clean, and check out the pull request's head branch at its live head. A dirty tree is a stop, not something to clean up.
 3. **Resolve.** Brief the subagent to invoke `resolve-review` on the pull request. Artifact: an addressing summary this pass posted, or the existing same-head summary it updated, its last edit later than the review this round addressed, carrying an `addressed head=` equal to the pushed head, which equals the local head. Record whether the round added commits.
 4. **Review** as in step 5, on the new head.

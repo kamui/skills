@@ -367,7 +367,7 @@ def reviewed_packet(directory):
     missing = [i for i in minor if len(given.get(i, [])) != 1 or given[i][0] not in MINOR_DISPOSITIONS]
     if missing:
         raise ValueError(f"give each minor finding one `reply to` trailer on its own line in the summary, with a disposition "
-                         f"of {', '.join(MINOR_DISPOSITIONS)}: {', '.join(missing)}")
+                         f"from {', '.join(MINOR_DISPOSITIONS)}: {', '.join(missing)}")
     if any(trailer in row["body"] for row in read(directory / "general-comments.json")):
         raise ValueError("update existing same-head summary manually")
     pr = read(directory / "pr.json")

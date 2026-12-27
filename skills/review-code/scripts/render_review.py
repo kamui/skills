@@ -1002,7 +1002,7 @@ PRIOR_ACTIONS = ("must-fix", "consider", "question")
 FILE_SIDES = ("LEFT", "RIGHT", "UNKNOWN")
 MANIFEST_FILE_SIDES = {"D": "LEFT", "A": "RIGHT", "C": "RIGHT", "M": "RIGHT", "R": "RIGHT", "T": "RIGHT"}
 MODE_LINE = "**Mode:** Retrospective review of merged pull request."
-MINOR_NOTE = "These findings are optional. People can leave them without a reply."
+MINOR_NOTE = "These findings are optional. No human response is required."
 UNANCHORED_NOTE = (
     "The forge's review batch cannot carry a file subject, so each finding below carries its complete prose here."
 )
@@ -1559,7 +1559,7 @@ def check_identities(
         prior_type = "question" if prior["action"] == "question" else "finding"
         if not carried and prior["id"] in minor_priors:
             if prior["action"] != "consider":
-                report.add(location, "prior-item", f"prior minor finding `{prior['id']}` was `consider`; rate it anew in its `keep` answer")
+                report.add(location, "prior-item", f"prior minor finding `{prior['id']}` was `consider`; put any new rating in its `keep` answer")
             if prior["classification"] in OPEN_CLASSIFICATIONS and new_types.get(prior["id"]) != "finding":
                 report.add(location, "stable-id", f"prior minor finding `{prior['id']}` is {prior['classification']} and has no "
                            "thread, so this review shows it again; keep a candidate under its `id`")
@@ -2079,8 +2079,8 @@ def check_minor_priors(report: Report, packet: Any, store: Any, priors: list[tup
                for review in fp.latest_reviews(packet)
                if prior_head is not None and object_or_empty(fp.run_trailer(review["body"])).get("head") == prior_head]
     for identity in min(missing, key=len, default=[]):
-        report.add("prior_items", "prior-item", f"the prior review's minor finding `{identity}` is unclassified; check it at the "
-                   "head and classify it")
+        report.add("prior_items", "prior-item", f"the prior review's minor finding `{identity}` is unclassified; check it at head "
+                   "and classify it")
     return minor
 
 
