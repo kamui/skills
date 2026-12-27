@@ -53,6 +53,10 @@ class ReviewerIdentity(unittest.TestCase):
         publisher = (SKILLS / "review-code-publish/SKILL.md").read_text(encoding="utf-8")
         delivery = (SKILLS / "finish-it/SKILL.md").read_text(encoding="utf-8")
         project = chains.block(publisher, '["review_child"]')
+        interpreter = shlex.split(project)[:-1]
+        isolated = subprocess.run([*interpreter, "import sys; print(sys.flags.isolated)"], cwd=checkout,
+                                  check=True, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(isolated.stdout, "1\n")
         choose_event = chains.block(chains.PUBLICATION.read_text(encoding="utf-8"), 'case "$source/')
         settings = {"tracker": str(tracker), "base_repo": bot.INSTALLED, "authenticated_user": "author",
                     "REVIEW_BOT_API": helper.forge.url, "REVIEW_BOT_KEY": str(helper.key),

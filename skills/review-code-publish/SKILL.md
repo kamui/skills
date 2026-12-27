@@ -36,7 +36,7 @@ python3 scripts/review_token.py whoami --tracker "$tracker" --handoff "$authenti
 For a trusted caller packet, reuse its identity JSON. For either route, give the review child just the following projection of that JSON on standard input. Keep `publication` with the publisher and include its fallback reason in the report. If the skill is absent, record the authenticated login, the base repository, source `authenticated-user`, an empty command and reason `review-bot not installed` in the same shape.
 
 ```sh
-python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["review_child"]))'
+python3 -I -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["review_child"]))'
 ```
 
 `review-code`'s one-shot mode, under its Modes section, asks nothing and reports every open question in the record.

@@ -79,7 +79,7 @@ a=$(mktemp -d "$d/post.XXXXXX") || { echo "preflight failed: no attempt director
 gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.sha > "$a/head.part" 2> "$a/head.stderr"
 rc=$?
 live=$(cat "$a/head.part")
-batch_head=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["commit_id"])' "$d/batch.json" 2> /dev/null)
+batch_head=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["commit_id"])' "$d/batch.json" 2> /dev/null)
 case $live in
   *[!0-9a-f]*|"") shape=bad ;;
   *) if [ "${#live}" -eq 40 ]; then shape=ok; else shape=bad; fi ;;
