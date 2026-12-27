@@ -140,7 +140,9 @@ class TrustedValidator(unittest.TestCase):
                 self.assertFalse(self.log.exists(), "a substitute ran")
         self.assertEqual((self.records["publish"] / "batch.json").read_text(encoding="utf-8"), "", "no batch is left to post")
         for path in (chains.IMPLEMENT, PUBLISHER):
-            self.assertIn("`missing-dependency: review-code`", path.read_text(encoding="utf-8"))
+            stops = [line for line in re.split(r"(?<=\.)\s", path.read_text(encoding="utf-8"))
+                     if "`missing-dependency: review-code`" in line]
+            self.assertTrue(any("lacks `scripts/render_review.py`" in stop for stop in stops), (path.parent.name, stops))
 
     def test_every_validator_and_reloaded_instruction_uses_the_installed_root(self):
         for path in CALLERS:

@@ -15,7 +15,7 @@ If the harness refuses a command, stop that action and report the exact command 
 
 Resolve the forge, source and target repositories, base branch, and every issue, ticket, and written specification the change addresses, including those inferred from the request, branch, and commits. Use repository tracker configuration such as `docs/agents/issue-tracker.md` where present. Settle consequential ambiguity before any external write, continuing independent local work meanwhile.
 
-Before implementing, set `<review-code root>` to the absolute directory the harness lists or loads for the installed `review-code` skill. Keep the path as given, including symlinks. Never search the reviewed checkout for it or guess a sibling path. If you can't resolve the directory or it lacks `scripts/render_review.py`, stop with `missing-dependency: review-code`.
+Before implementing, set `<review-code root>` to the absolute directory the harness lists for the installed `review-code` skill. If the harness lists the skill without a path, load it only to read the directory the harness reports, without starting a review. Keep the path as given, including symlinks. Never search the reviewed checkout for it or guess a sibling path. If `review-code` isn't installed, you can't resolve the directory, or it lacks `scripts/render_review.py`, stop with `missing-dependency: review-code`.
 
 Work on a branch suitable as a pull-request head, never the base. Leave issue status, labels, and assignees alone.
 

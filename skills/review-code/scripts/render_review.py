@@ -2436,8 +2436,8 @@ def example_decisions(target: str = "pull-request") -> dict[str, Any]:
 
 # --- finalize -------------------------------------------------------------------------------------------------------
 
-# The path this script was invoked through, symlinks kept: publishers run scripts from the root a record names, and a
-# harness may refuse the resolved target of an installed skill.
+# The path this script was invoked through, symlinks kept, so a record names the installation as its reviewer reached it.
+# Provenance only: callers run their own installed copy.
 SKILL_ROOT = Path(os.path.abspath(__file__)).parent.parent
 REPORT = "report.md"
 OUTPUTS = ("record.json", "payload.json", "batch.json")

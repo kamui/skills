@@ -1819,4 +1819,4 @@ A re-review used to refuse any finding that reused a prior item's id on a pull r
 
 ## Choosing the review validator
 
-Callers ran `render_review.py` from `record.paths.skill_root` because the environment could permit the installed symlink and restrict direct access to its target. That let an unchecked record choose its own validator. Callers now use the installed path the harness supplies before review. [Issue #425](https://github.com/kamui/skills/issues/425)
+Callers ran `render_review.py` from `record.paths.skill_root` because the environment could permit the installed symlink and restrict direct access to its target. That let an unchecked record choose its own validator. Callers now use the installed path the harness supplies. [Issue #425](https://github.com/kamui/skills/issues/425)
