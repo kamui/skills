@@ -1806,3 +1806,5 @@ The same two reviewers independently searched three other pinned PR diffs using 
 | [django#17914](https://github.com/django/django/pull/17914) | Six findings, including three of four serious or critical registered defects | Same six findings and same three of four |
 
 Both missed the registered QuestDB timezone override regression. The new reviewer also missed the old reviewer's material packaging finding. These were single reviews of each diff, with no live PostgreSQL run.
+
+A final paired run used the complete review workflow on the original Hono diff. Each Astra reviewer searched independently from the same pinned code and issue. Another grader scored the 19 shuffled findings without seeing priority, action or version. The old review had eight material and one minor finding, the new review eight material and two minor. Both rated all eight material findings P2 and every minor finding optional P3. Neither run reproduced the historical under-rating.
