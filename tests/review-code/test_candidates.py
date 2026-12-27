@@ -282,7 +282,7 @@ class Candidates(unittest.TestCase):
         self.assertIn("out of range", self.step("--brief", "B", "--reader", "--part", count + 1, code=2))
         # `git diff` prints up to 30,000 characters a call, so smaller parts would cost the reader more calls.
         self.build("--chunk-bytes", "8000")
-        self.assertIn("Print the change with `git diff", self.step("--brief", "B", "--reader"))
+        self.assertIn("## Large change", self.step("--brief", "B", "--reader"))
         self.assertIn("has no parts", self.step("--brief", "B", "--reader", "--part", "2", code=2))
         self.assertIn("--part requires", self.step("--brief", "B", "--part", "2", code=2))
 
@@ -701,7 +701,7 @@ class Candidates(unittest.TestCase):
         before = self.store.read_bytes()
         shown = self.step("--brief", "B", "--reader")
         self.assertNotIn("+    y = x - 5", shown)
-        self.assertIn(f"Print the change with `git diff {self.git('rev-parse', 'main')}...{self.git('rev-parse', 'topic')}`", shown)
+        self.assertIn(f"`git {' '.join(rc.RAW_DIFF)} {self.git('rev-parse', 'main')}...{self.git('rev-parse', 'topic')}`", shown)
         self.assertEqual(self.store.read_bytes(), before)
 
     # --- deciding -------------------------------------------------------------

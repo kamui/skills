@@ -173,7 +173,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-61"
+WORKFLOW = "v5b-62"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -2670,10 +2670,13 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, pack
         unconsumed = [c for c in chunks if c["section"] == "diff" and not c["consumed"]]
         dirty_sub = (context.get("snapshot") or {}).get("dirty_submodules") if isinstance(context.get("snapshot"), dict) else []
         manifest = context.get("manifest") if isinstance(context.get("manifest"), list) else None
+        hidden = [match["path"] for note in context.get("notes") or [] if (match := rc.HIDDEN_NOTE.match(str(note)))]
         if dirty_sub:
             report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` cannot be used with dirty submodules; list files explicitly")
         elif unconsumed:
             report.add("record.files", "file-accounting", f"`files: \"all-reviewed\"` requires complete diff delivery ({len(unconsumed)} diff chunk(s) unconsumed)")
+        elif hidden:
+            report.add("record.files", "file-accounting", f"`files: \"all-reviewed\"` is unavailable when the diff omits text ({', '.join(hidden)}). List files explicitly")
         elif manifest is None:
             report.add("record.files", "file-accounting", "`files: \"all-reviewed\"` requires a manifest in `--store`")
         else:

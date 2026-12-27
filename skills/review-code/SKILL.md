@@ -43,11 +43,12 @@ Use this file alone unless one of the following applies. Skip `--example` and do
 
 ## Execution rules
 
-- **Diff coverage.** If chunks are not printed yet, run the
-  reported `review_context.py --from <store> --next` command
-  as many times as it says, in one message, and again until 0
-  remain. Add `--section delta-diff` for a delta review. If a
-  chunk is too large, use the reported `--path` and `--chunk`.
+- **Diff coverage.** Run all indicated
+  `review_context.py --from <store> --next` calls in one
+  message. Repeat until 0 remain. For deltas add
+  `--section delta-diff`. For oversized chunks use the reported
+  `--path` and `--chunk`. Read omitted text or mark the file
+  `unreviewed`.
 
 - **Reading.** Reuse the stored diff and code already in
   context. Put every read you can foresee in one message:
@@ -148,7 +149,7 @@ JSON
 - `left_out` names the harm and the rule. Omit a true candidate only if harmless, inadmissible as `contrived`, out of scope or a rarer variant of a settled finding under `prior-state.md`.
 - Use `drop` only if a line or probe disproves that same trigger and result. A probe of another input proves nothing. Otherwise keep the narrower failure you can prove, or ask a question.
 - A `--base` store supplies metadata and repository when available. Private fields and reasons are never published.
-- Use `"files":"all-reviewed"` only on a first full review after reading all diff chunks. Otherwise list each file's `path`, `state` of `reviewed`, `ignored` or `unreviewed` and `reason`.
+- Use `"files":"all-reviewed"` only after reading every diff chunk on a first full review without `no patch` notes. Otherwise list each file's `path`, `state` of `reviewed`, `ignored` or `unreviewed` and `reason`.
 - In `record.check_evidence`, use `{"ran_at_head":"cmd","result":"exit and note"}` for checks you ran at head. For other known revisions, give `check`, `head` as SHA, `head` or `merge-base`, `outcome` and `reason`. Keep unknown revisions in prose.
 - Put `holds` premises in `verification.tasks` and unfinished required checks as `{"id":"...","claim":"...","settled_by":"..."}` in `verification.outstanding`.
 

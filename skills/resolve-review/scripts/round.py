@@ -16,6 +16,7 @@ also passes without the change, 2 on input or execution errors.
 from __future__ import annotations
 
 import argparse
+import codecs
 import hashlib
 import json
 import os
@@ -36,6 +37,8 @@ REVIEWER_SECTIONS = ("Independent review", "Reading a finding", "Rating a findin
 RECOVERY_SECTIONS = ("Independent review", "Reused and CI evidence", "GitHub verbs", "Collecting review activity",
                      "Reading check runs", "Manual steps", "Thread write loop")
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/agents/issue-tracker.md")
+# Without these, a repository's or user's Git setup can empty, reorder, recolor or drop what a diff shows.
+RAW_DIFF = ("-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=none")
 CODE_BUDGET = 24000  # characters of source printed with an inventory or a brief
 NEARBY = 30
 CHECK_TAIL = 40
@@ -46,6 +49,7 @@ PENDING = "minor findings without a disposition"
 MINOR_DISPOSITIONS = ("implemented", "already-addressed", "declined", "needs-info", "blocked")
 CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[`~]*\s*$", re.DOTALL | re.MULTILINE)
 SUMMARY_ANCHOR = re.compile(r"^anchor \[?`([^`\n]+):(\d+)(?:-\d+)?`", re.MULTILINE)
+HIDDEN_PATCH = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+).*\n(?=Binary files .* differ$)", re.MULTILINE)
 FIELDS = ("id", "commit_id", "state", "path", "line", "original_line", "in_reply_to_id",
           "pull_request_review_id", "html_url", "body", "firstCommentId", "isResolved", "isOutdated")
 
@@ -149,7 +153,7 @@ def print_code(directory):
         if row.get("path"):
             spots.setdefault(row["path"], []).append(row.get("line") or row.get("original_line") or 1)
     base = "origin/" + read(directory / "pr.json").get("baseRefName", "")
-    changed = subprocess.run(["git", "diff", "--name-only", "-z", base + "...HEAD"], cwd=root,
+    changed = subprocess.run(["git", *RAW_DIFF, "--name-only", "-z", base + "...HEAD"], cwd=root,
                              capture_output=True, text=True, encoding="utf-8")
     if changed.returncode:
         emit({"changed files": f"unavailable against {base}"})
@@ -205,6 +209,50 @@ def pending(args):
     emit({PENDING: pending_minor(collect(args.owner, args.repo, args.number))})
 
 
+def change(*options):
+    """The blocks of a diff. Decoded leniently, because a file can be text without being UTF-8."""
+    shown = subprocess.run(["git", *RAW_DIFF, *options], stdout=subprocess.PIPE, check=True).stdout
+    return [part for part in re.split(r"^(?=diff --git )", shown.decode("utf-8", "replace"), flags=re.MULTILINE) if part]
+
+
+def blob_kind(blob):
+    """What a blob holds, or None when that side is absent, empty or not a file."""
+    data = subprocess.run(["git", "cat-file", "blob", blob], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    if not data:
+        return None
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    return "binary" if b"\0" in data else "text"
+
+
+def read_command(kinds):
+    """A bash or zsh command that prints a change's text as UTF-8, compared when both sides are text."""
+    sides = [f"git cat-file blob {blob}" + (" | iconv -f UTF-16 -t UTF-8" if kind == "utf-16" else "")
+             for blob, kind in kinds.items() if kind in ("text", "utf-16")]
+    return sides[0] if len(sides) == 1 else f"diff -u <({sides[0]}) <({sides[1]})"
+
+
+def print_change(first):
+    """Print the round's diff, with the text of files that an attribute makes Git call binary."""
+    blocks, patches, unshown = change(first, "HEAD"), None, []
+    for position, block in enumerate(blocks):
+        marker = HIDDEN_PATCH.search(block)
+        kinds = {blob: blob_kind(blob) for blob in marker.groups()} if marker else {}
+        present = {kind for kind in kinds.values() if kind}
+        if not present - {"binary"}:
+            continue
+        if present == {"text"}:
+            patches = change("--text", first, "HEAD") if patches is None else patches
+            patch = next((text for text in patches if text.startswith(block[:marker.end()])), "")
+            if 0 < len(patch) <= CODE_BUDGET:
+                blocks[position] = patch
+                continue
+        unshown.append(read_command(kinds))
+    print("".join(blocks).strip() or "No code changed.")
+    if unshown:
+        emit({"Read the omitted text with these commands before assessing the change": unshown})
+
+
 def brief(args):
     directory, state = args.directory, inputs()
     if not state["clean"]:
@@ -216,7 +264,7 @@ def brief(args):
         if entry["exit"] is not None:
             emit({"check": entry})
     print_code(directory)
-    print(git("diff", first, "HEAD") or "No code changed.")
+    print_change(first)
     emit({"original_head": first, "final_head": state["head"]})
     print(f"Submit the assessment with: python3 {Path(__file__).resolve()} drafts --assess {directory.resolve()} <<'EOF'")
 
