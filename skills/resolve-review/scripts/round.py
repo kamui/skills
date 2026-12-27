@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the mechanical steps of one addressing round.
 
-Usage: python3 scripts/round.py inventory OWNER REPO NUMBER
+Usage: python3 scripts/round.py inventory [--execution auto|none] OWNER REPO NUMBER
        python3 scripts/round.py pending OWNER REPO NUMBER
        python3 scripts/round.py check [--before PATH ...] DIR COMMAND [ARG ...]
        python3 scripts/round.py evidence DIR
@@ -10,6 +10,7 @@ Usage: python3 scripts/round.py inventory OWNER REPO NUMBER
        python3 scripts/round.py publish DIR DIGEST
        python3 scripts/round.py reconcile DIR [--created GENERAL_COMMENT_ID ...]
 Input: the launcher's private collection directory and JSON/JSONL records.
+The inventory saves the execution setting in that directory for check and brief.
 Exit 0 on success, 1 for incomplete collection, a failed check or a check that
 also passes without the change, 2 on input or execution errors.
 """
@@ -36,6 +37,8 @@ REVIEWER_SECTIONS = ("Independent review", "Reading a finding", "Rating a findin
                      "Thread state", "Addressing summary")
 RECOVERY_SECTIONS = ("Independent review", "Reused and CI evidence", "GitHub verbs", "Collecting review activity",
                      "Reading check runs", "Manual steps", "Thread write loop")
+INSPECTION_SECTIONS = ("Inspection only", "Reused and CI evidence")
+INSPECTING = "This round uses execution=none. Run no project code for verification. Skip tests, probes and imports of project modules, even in a temporary copy. The Inspection only rules override instructions here to run checks or probes."
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/agents/issue-tracker.md")
 # Without these, a repository's or user's Git setup can empty, reorder, recolor or drop what a diff shows.
 RAW_DIFF = ("-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=none")
@@ -77,21 +80,28 @@ def block(marker, *bindings):
     return [sys.executable, str(SCRIPTS / "run_block.py"), str(REFERENCE), "--marker", marker, "--", *bindings]
 
 
-def collect(owner, repo, number):
+def collect(owner, repo, number, execution=None):
     result = subprocess.run(
         block("flatten.py", f"owner={owner}", f"repo={repo}", f"n={number}"),
         stdout=subprocess.PIPE, text=True, encoding="utf-8",
     )
+    outcome, _, path = result.stdout.rstrip("\n").rpartition("\n")[2].partition(" ")
+    directory = Path(path)
+    if execution and outcome in ("complete", "incomplete"):
+        (directory / "execution.json").write_text(json.dumps(execution), encoding="utf-8")
     if result.returncode != 0:
         print(result.stdout, end="")
         raise SystemExit(1 if result.returncode == 1 else 2)
-    path = result.stdout.rstrip("\n").rpartition("\n")[2]
-    if not path.startswith("complete "):
+    if outcome != "complete":
         raise ValueError("missing complete collection path")
-    directory = Path(path[len("complete "):])
     if read(directory / "pr.json")["number"] != number:
         raise ValueError("PR number mismatch")
     return directory
+
+
+def inspection_only(directory):
+    path = directory / "execution.json"
+    return path.exists() and read(path) != "auto"
 
 
 def compact(row):
@@ -184,11 +194,16 @@ def print_code(directory):
 
 
 def inventory(args):
-    directory = collect(args.owner, args.repo, args.number)
+    inspecting = args.execution == "none"
+    if inspecting:
+        print(INSPECTING + "\n")
+        print_sections(INSPECTION_SECTIONS)
+    directory = collect(args.owner, args.repo, args.number, args.execution)
     target = [args.owner, args.repo, args.number]
     (directory / "target.json").write_text(json.dumps(target), encoding="utf-8")
-    print_sections(sections().keys() - set(RECOVERY_SECTIONS))
-    print(f"Omitted from {REFERENCE}: {', '.join(RECOVERY_SECTIONS)}\n")
+    print_sections(sections().keys() - set(RECOVERY_SECTIONS) - set(INSPECTION_SECTIONS))
+    omitted = [name for name in RECOVERY_SECTIONS if not (inspecting and name in INSPECTION_SECTIONS)]
+    print(f"Omitted from {REFERENCE}: {', '.join(omitted)}\n")
     root = Path(git("rev-parse", "--show-toplevel"))
     emit({"repository instructions": [name for name in INSTRUCTIONS if (root / name).is_file()]})
     print_feedback(directory)
@@ -198,9 +213,9 @@ def inventory(args):
     if local["head"] != expected or not local["clean"]:
         emit({"checkout differs": local})
     script, branch = f"python3 {Path(__file__).resolve()}", read(directory / "pr.json").get("headRefName")
+    checking = "" if inspecting else f"{script} check --before <fixed source file> {directory} <command>\n"
     print(f"""Next commands:
-{script} check --before <fixed source file> {directory} <command>
-{script} brief {directory}
+{checking}{script} brief {directory}
 git push origin HEAD:{branch} && {script} publish {directory} <digest>""")
     print("inventory", directory)
 
@@ -257,8 +272,10 @@ def brief(args):
     directory, state = args.directory, inputs()
     if not state["clean"]:
         raise ValueError("commit or remove local changes before review")
-    first = read(directory / "pr.json")["headRefOid"]
-    print_sections(REVIEWER_SECTIONS)
+    first, inspecting = read(directory / "pr.json")["headRefOid"], inspection_only(directory)
+    if inspecting:
+        print(INSPECTING + "\n")
+    print_sections(REVIEWER_SECTIONS + (INSPECTION_SECTIONS if inspecting else ()))
     print_feedback(directory)
     for entry in records(directory / "checks.jsonl"):
         if entry["exit"] is not None:
@@ -266,6 +283,8 @@ def brief(args):
     print_code(directory)
     print_change(first)
     emit({"original_head": first, "final_head": state["head"]})
+    if inspecting:
+        print(INSPECTING)
     print(f"Submit the assessment with: python3 {Path(__file__).resolve()} drafts --assess {directory.resolve()} <<'EOF'")
 
 
@@ -297,7 +316,7 @@ def show(delta):
 def changes(initial, created, expected_head=None):
     if not (initial / "target.json").is_file():
         raise ValueError("reconciliation requires a complete initial inventory")
-    fresh = collect(*read(initial / "target.json"))
+    fresh = collect(*read(initial / "target.json"), "none" if inspection_only(initial) else "auto")
     if expected_head and read(fresh / "pr.json")["headRefOid"] != expected_head:
         raise ValueError("live head moved during publication")
     wrappers = set()
@@ -365,6 +384,8 @@ def run_check(directory, command, env=None, **details):
 
 
 def check(args):
+    if inspection_only(args.directory):
+        raise ValueError("No check ran under execution=none. Continue without it and report the missing evidence.")
     if not args.command:
         raise ValueError("missing check command")
     if not args.before:
@@ -623,6 +644,9 @@ def main():
         start.add_argument("repo")
         start.add_argument("number", type=int)
         start.set_defaults(run=action)
+        if action is inventory:
+            start.add_argument("--execution", choices=("auto", "none"), default="auto",
+                               help="choose none to print the inspection rules and refuse checks for this round")
     for action in (check, evidence, brief, drafts, publish, reconcile):
         sub = commands.add_parser(action.__name__)
         sub.set_defaults(run=action)
