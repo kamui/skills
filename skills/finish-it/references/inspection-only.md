@@ -49,4 +49,4 @@ Report privately on every exit, even before a pull request exists:
 
 The user can supply a result or change the setting on rerun. A rerun starts at the pull request's live head. To use a result for an unpushed fix, the user pushes that commit first, then reruns with the result. Before a pull request exists, `implement-publish` continues on the local branch.
 
-Keep commands, local paths, the setting and rerun guidance out of issues created from prose, pull request descriptions, replies and addressing summaries. Preserve the rendered review.
+Keep private commands, local paths, the setting and rerun guidance out of issues created from prose, pull request descriptions, replies and addressing summaries. Copy the prose spec verbatim into the issue, including any check commands. Preserve the rendered review.

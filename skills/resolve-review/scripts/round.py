@@ -269,10 +269,11 @@ def remaining(args):
     comments = {row["id"]: row for row in rows["inline-comments"]}
     left += [{"unresolved thread": compact(comments.get(thread["firstCommentId"], thread))}
              for thread in rows["threads"] if not thread["isResolved"]]
-    parties = (reviewer, login(pr["author"]))
+    author = login(pr["author"])
     for name in ("reviews", "inline-comments", "general-comments"):
         for row in rows[name]:
             text = row.get("body") or ""
+            parties = (reviewer,) if any(trailers(row, "review-run")) else (reviewer, author)
             protocol = login(row.get("user")) in parties and PROTOCOL.search(text)
             if text.strip() and stamp(row) >= covered and not protocol and row not in summaries:
                 left.append({"feedback": compact(row)})

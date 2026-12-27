@@ -163,6 +163,16 @@ class Delivery(unittest.TestCase):
         self.comment("The export drops the currency column.", 4, {"login": "other-reviewer[bot]", "type": "Bot"})
         self.assertEqual(self.remaining()[1:], (SHOWN, ["feedback"]), "another bot's comment may be a review")
 
+    def test_the_authors_own_review_is_feedback_unless_the_author_is_the_reviewer(self):
+        self.review(published("Incomplete", missing=[REQUIRED]), 1)
+        self.comment("**Implemented**.\n\n<!-- reply to=queue/label disposition=implemented head=a -->", 2, AUTHOR, "inline-comments", in_reply_to_id=1)
+        self.assertEqual(self.remaining()[1:], (SHOWN, []))
+        self.review(published("Incomplete", missing=[REQUIRED], questions=fixtures.base_composition()["questions"]), 3, AUTHOR)
+        self.assertEqual(self.remaining()[1:], (SHOWN, ["feedback"]))
+        self.review(published("Incomplete", missing=[REQUIRED]), 4, AUTHOR)
+        self.forge["reviews"] = [row for row in self.forge["reviews"] if row["user"] == AUTHOR]
+        self.assertEqual(self.remaining("author")[1:], (SHOWN, []))
+
     def test_a_round_without_progress_leaves_the_same_verification_missing(self):
         self.comment("Please rename the flag.", 0)
         self.review(published("Incomplete", missing=[REQUIRED], findings=[fixtures.consider()]), 1)
