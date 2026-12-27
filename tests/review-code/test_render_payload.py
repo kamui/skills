@@ -65,19 +65,19 @@ def consider_payload() -> dict[str, Any]:
     """An optional finding with the closing permission sentence."""
     payload = valid_payload()
     finding = payload["items"][0]
-    finding["priority"] = "P3"
+    finding["priority"] = "P2"
     finding["action"] = "consider"
     finding["blocking"] = False
     finding["kind"] = "maintainability"
     finding["markdown"] = (
-        FINDING_MARKDOWN.replace("[P1] [must-fix]", "[P3] [consider]")
+        FINDING_MARKDOWN.replace("[P1] [must-fix]", "[P2] [consider]")
         + f"\n\n{PERMISSION_SENTENCE}"
     )
     finding["trailer"] = (
-        f"<!-- finding id=payments/retry-idempotency head={HEAD} priority=P3 "
+        f"<!-- finding id=payments/retry-idempotency head={HEAD} priority=P2 "
         "action=consider blocking=false kind=maintainability fix=src/retry-policy.ts:18 -->"
     )
-    payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P3] [consider]")
+    payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P2] [consider]")
     return payload
 
 
@@ -108,7 +108,7 @@ def finding_payload(markdown: str) -> dict[str, Any]:
 def consider_finding_payload(markdown: str) -> dict[str, Any]:
     """The `consider` review with its finding's prose replaced; the title is retagged and the permission sentence appended."""
     payload = consider_payload()
-    payload["items"][0]["markdown"] = f"{markdown.replace('[P1] [must-fix]', '[P3] [consider]')}\n\n{PERMISSION_SENTENCE}"
+    payload["items"][0]["markdown"] = f"{markdown.replace('[P1] [must-fix]', '[P2] [consider]')}\n\n{PERMISSION_SENTENCE}"
     return payload
 
 
@@ -359,12 +359,12 @@ def failing_cases() -> list[tuple[str, dict[str, Any], str]]:
 
     def consider_without_permission(payload):
         finding = payload["items"][0]
-        finding["priority"] = "P3"
+        finding["priority"] = "P2"
         finding["action"] = "consider"
         finding["blocking"] = False
-        finding["markdown"] = FINDING_MARKDOWN.replace("[P1] [must-fix]", "[P3] [consider]")
+        finding["markdown"] = FINDING_MARKDOWN.replace("[P1] [must-fix]", "[P2] [consider]")
         finding["trailer"] = (
-            f"<!-- finding id=payments/retry-idempotency head={HEAD} priority=P3 "
+            f"<!-- finding id=payments/retry-idempotency head={HEAD} priority=P2 "
             "action=consider blocking=false kind=requirement fix=src/retry-policy.ts:18 -->"
         )
 
@@ -375,7 +375,7 @@ def failing_cases() -> list[tuple[str, dict[str, Any], str]]:
             + f"\n\n{PERMISSION_SENTENCE}\n\n**Impact:** trailing text after the permission sentence."
         )
         payload["items"][0] = payload_finding
-        payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P3] [consider]")
+        payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P2] [consider]")
 
     def p0_consider(payload):
         finding = payload["items"][0]
@@ -404,7 +404,7 @@ def failing_cases() -> list[tuple[str, dict[str, Any], str]]:
         finding["blocking"] = True
         finding["trailer"] = finding["trailer"].replace("blocking=false", "blocking=true")
         payload["items"][0] = finding
-        payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P3] [consider]")
+        payload["summary"]["body"] = SUMMARY_BODY.replace("[P1] [must-fix]", "[P2] [consider]")
 
     def question_with_priority(payload):
         payload["items"][1]["priority"] = "P2"

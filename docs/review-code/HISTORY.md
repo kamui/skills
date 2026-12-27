@@ -1808,3 +1808,11 @@ The two Astra reviewers independently searched three other pinned PR diffs using
 Both missed the registered QuestDB timezone override regression. The new reviewer also missed the old reviewer's material packaging finding. These were single reviews of each diff, with no live PostgreSQL run.
 
 A final paired run used the complete review workflow on the original Hono diff. Each Astra reviewer searched independently from the same pinned code and issue. Another grader scored the 19 shuffled findings without seeing priority, action or version. The old review had eight material and one minor finding, the new review eight material and two minor. Both rated all eight material findings P2 and every minor finding optional P3. Neither run reproduced the historical under-rating.
+
+## Minor findings without threads (`v5b-61`)
+
+Until `v5b-60`, every line-anchored `P3` opened a review thread that ended with "Closing this without action is a correct response." An author still had to close each one. `v5b-61` moves every `P3` into one **Minor findings** section of the review summary and drops that sentence from it. Optional findings above `P3` keep their comments and the sentence. [Issue #499](https://github.com/kamui/skills/issues/499)
+
+Without threads, `resolve-review` and `finish-it` would have skipped the findings, and a re-review would have lost them. Both now find them by the hidden trailer in the summary. A disposition counts only when its comment is newer than the review that shows the finding. Matching the id alone would have let the "implemented" from a failed fix hide the finding when the next review shows it again.
+
+A re-review used to refuse any finding that reused a prior item's id on a pull request, because the item already had a thread. That still holds for items with threads.

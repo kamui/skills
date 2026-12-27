@@ -510,6 +510,14 @@ def case_later_state(directory: Path) -> None:
         result = run("later-state", clean_path, "--review", "900")
         if result.returncode != 0 or result.stdout.strip():
             fail(case, f"clean packet should exit 0 silently, got {result.returncode}: {result.stdout!r}")
+        listed = copy.deepcopy(clean)
+        trailer = "<!-- finding id=queue/a head=" + "a" * 40 + " priority=P3 action=consider blocking=false kind=bug -->"
+        listed["data"]["repository"]["pullRequest"]["reviews"]["nodes"][-1]["body"] = trailer
+        listed_packet = normalize(case, directory, {"minor.json": listed})
+        if listed_packet is not None:
+            result = run("later-state", write(directory, "minor-packet.json", listed_packet), "--review", "900")
+            if (result.returncode, result.stdout) != (0, "minor-finding id=queue/a disposition=none\n"):
+                fail(case, f"a summary P3 is listed without changing the exit, got {result.returncode}: {result.stdout!r}")
         # Issue and pull-request body edits are later state as well.
         edited = copy.deepcopy(clean)
         edited["data"]["repository"]["pullRequest"]["lastEditedAt"] = AFTER
@@ -736,6 +744,26 @@ def case_normalization(directory: Path) -> None:
         "thread-state thread=PRRT_1 path=src/retry.ts resolved: no timestamp; "
         "settle against the candidate review's recorded prior-item classification or treat as later state"
     ], str(lines))
+
+    minor = copy.deepcopy(sample_root())
+    pr = minor["data"]["repository"]["pullRequest"]
+    trailer = "<!-- finding id={} head=" + "a" * 40 + " priority={} action=consider blocking=false kind=bug -->"
+    pr["reviews"]["nodes"][0]["body"] = "\n\n".join([
+        *(trailer.format(f"queue/{name}", "P3") for name in ("open", "early", "done", "threaded")), trailer.format("queue/big", "P2"),
+        "```\n" + trailer.format("queue/quoted", "P3") + "\n```", "Quoting `" + trailer.format("queue/inline", "P3") + "`."])
+    pr["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["body"] = "Promoted.\n\n" + trailer.format("queue/threaded", "P2")
+
+    def answer(number, identity, created, edited=None):
+        return {"fullDatabaseId": str(number), "author": {"login": "fixer"}, "createdAt": created, "updatedAt": edited or created,
+                "lastEditedAt": edited, "url": "u", "body": f"Declined.\n\n<!-- reply to=queue/{identity} disposition=declined head=a -->"}
+    pr["comments"] = connection([answer(1, "early", "2026-09-01T08:00:00Z"), answer(2, "done", "2026-09-01T08:00:00Z", "2026-09-01T09:30:00Z")],
+                                2, False)
+    packet = forge_packet.normalize([("root", minor)])
+    check("minor findings", forge_packet.minor_lines(packet, "900") == [
+        "minor-finding id=queue/open disposition=none", "minor-finding id=queue/early disposition=none",
+        "minor-finding id=queue/done disposition=declined comment=2", "minor-finding id=queue/threaded disposition=none",
+    ], str(forge_packet.minor_lines(packet, "900")))
+    check("threadless minor ids", forge_packet.minor_ids(packet) == {"queue/open", "queue/early", "queue/done"})
 
     http_error = forge_packet.normalize([("root", sample_root()), ("page2", {"message": "rate limited"})])
     check("http error body is a gap", not http_error["complete"], str(http_error["gaps"]))

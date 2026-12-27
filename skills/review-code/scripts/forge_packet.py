@@ -61,7 +61,10 @@ this reviewer's prior-item trailer naming the candidate's commit, and empty,
 unedited reviews holding only those replies. Edited records remain eligible.
 Excluding publication replies leaves thread-state settling intact: a resolved
 pre-existing thread still prints its thread-state line and exits 1.
-Exit 0 means the packet is complete
+Each `P3` in the
+candidate's summary adds one `minor-finding` line with the disposition a later
+pull-request comment gave it, or `none`; it has no thread and does not change
+the exit. Exit 0 means the packet is complete
 and nothing later exists, so the deduplication rule may consider the candidate;
 exit 1 means the lines on stdout stand between the run and that shortcut.
 
@@ -1202,6 +1205,61 @@ def later_state(packet: dict[str, Any], review_id: str, after: Optional[str]) ->
     return lines
 
 
+# --- minor findings ---------------------------------------------------------
+
+
+def body_trailers(body: Optional[str], kind: str) -> list[dict[str, str]]:
+    """The key=value fields of each `kind` trailer on its own line outside code."""
+    import render_review  # imported late because render_review imports this module
+
+    found = re.findall(rf"^<!-- {kind} (.+) -->\s*$", render_review.mask_code(body or ""), re.MULTILINE)
+    return [dict(token.partition("=")[::2] for token in fields.split()) for fields in found]
+
+
+def object_rows(parent: Mapping[str, object], key: str) -> list[dict[str, Any]]:
+    rows = parent.get(key)
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def minor_findings(review: Mapping[str, object]) -> list[str]:
+    """The stable ids of the `P3` findings a review's summary carries."""
+    return [fields["id"] for fields in body_trailers(text(review.get("body")), "finding")
+            if fields.get("priority") == "P3" and fields.get("id")]
+
+
+def latest_reviews(packet: Mapping[str, object]) -> list[dict[str, Any]]:
+    """Each author's latest review with a run trailer."""
+    latest: dict[str, dict[str, Any]] = {}
+    for review in sorted(object_rows(packet, "reviews"), key=lambda row: text(row.get("submitted_at"))):
+        if run_trailer(text(review.get("body"))) is not None:
+            latest[text(review.get("author"))] = review
+    return list(latest.values())
+
+
+def minor_ids(packet: Mapping[str, object]) -> set[str]:
+    """Every finding whose last summary entry is a `P3` and that never got a thread of its own."""
+    priority: dict[str, Optional[str]] = {}
+    for review in sorted(object_rows(packet, "reviews"), key=lambda row: text(row.get("submitted_at"))):
+        for fields in body_trailers(text(review.get("body")), "finding"):
+            priority[fields.get("id", "")] = fields.get("priority")
+    threaded = {fields.get("id") for thread in object_rows(packet, "threads") for comment in object_rows(thread, "comments")[:1]
+                for fields in body_trailers(text(comment.get("body")), "finding")}
+    return {identity for identity, value in priority.items() if identity and value == "P3" and identity not in threaded}
+
+
+def minor_lines(packet: Mapping[str, object], review_id: str) -> list[str]:
+    """One line per `P3` in the review's summary, with the disposition a later pull-request comment gave it."""
+    review = next(row for row in object_rows(packet, "reviews") if row.get("id") == review_id)
+    submitted = parse_time(text(review.get("submitted_at")))
+    given: dict[str, str] = {}
+    for comment in object_rows(packet, "pr_comments"):
+        stamps = [parse_time(comment.get(key)) for key in ("created_at", "last_edited_at")]
+        if submitted is not None and any(stamp is not None and stamp > submitted for stamp in stamps):
+            for fields in body_trailers(text(comment.get("body")), "reply"):
+                given[fields.get("to", "")] = f"{fields.get('disposition')} comment={comment.get('id')}"
+    return [f"minor-finding id={identity} disposition={given.get(identity, 'none')}" for identity in minor_findings(review)]
+
+
 # --- packet identity --------------------------------------------------------
 
 PACKET_CONTEXT_FORMAT = "packet-context/1"
@@ -1350,6 +1408,8 @@ def main() -> int:
             lines = shortcut(saved, args.review, args.merge_base, args.supplied_inputs)
         else:
             lines = later_state(saved, args.review, args.after)
+            for line in minor_lines(saved, args.review):
+                print(line)
         for line in lines:
             print(line)
         return 1 if lines else 0

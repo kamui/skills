@@ -4,9 +4,9 @@ Use only the supplied prior state, and never refetch. Preserve stable ids and pr
 
 ## Packet prior state and duplicate-review shortcut
 
-Record the reviewer identity's prior reviewed heads (`head=` in the run trailer -> `--prior-head`), stable ids, and unresolved items. `python3 scripts/forge_packet.py later-state packet.json --review <id>` lists activity created/edited after a review plus `thread-state` lines for threads whose resolved state cannot be assumed unchanged.
+Record the reviewer identity's prior reviewed heads (`head=` in the run trailer -> `--prior-head`), stable ids, and unresolved items. `python3 scripts/forge_packet.py later-state packet.json --review <id>` lists activity created or edited after the review, `thread-state` lines for threads whose resolved state may have changed and `minor-finding` lines for its summary `P3`s with any later disposition.
 
-Return `duplicate-review` (existing URL; rerun with shortcut `off` only on request) only when `python3 scripts/forge_packet.py shortcut packet.json --review <id> --merge-base <merge-base> --supplied-inputs <yes|no>` permits it. It checks head, base ref/SHA, merge-base, `workflow`, `packet_context`, and `supplied_inputs=no` in both runs (legacy `context=` trailers never qualify), then prints `later-state` lines (new/edited PR, issue, review, comment, or reply other than that review's own unedited publication; packet gaps; unsettled thread states). Exit 0 permits the shortcut; exit 1 permits it only if every printed line is a `thread-state` line you match to that review's own prior-item classification (`resolved` <-> `fixed`/`accepted`/`obsolete`; `unresolved` <-> `not-fixed`/open) and record. Any other line, unmatched thread, or truncated packet defeats it.
+Return `duplicate-review` (existing URL; rerun with shortcut `off` only on request) only when `python3 scripts/forge_packet.py shortcut packet.json --review <id> --merge-base <merge-base> --supplied-inputs <yes|no>` permits it. It prints identity mismatches, gaps, later activity and `thread-state` lines. Exit 0 permits the shortcut; exit 1 permits it only if every printed line is a `thread-state` line you match to that review's own prior-item classification (`resolved` <-> `fixed`/`accepted`/`obsolete`; `unresolved` <-> `not-fixed`/open) and record.
 
 ## Delta scope and carrying state
 
@@ -33,8 +33,9 @@ A record from before `review-code-record/1`, or whose `record.repository` holds 
 
 ## Replies and classification
 
-Read reply prose first and verify in code. Agents may add `reply to=`. Humans need none. Classify prior items as `fixed`, `obsolete`, `not-verifiable`, `still-open`, `accepted` or `disputed`. If a fix fails on the original input, use `still-open` unless either rule below applies.
+Read reply prose first and verify in code. Agents may add `reply to=`. Humans need none. Classify prior items as `fixed`, `obsolete`, `not-verifiable`, `still-open`, `accepted` or `disputed`. If a fix fails on the original input, use `still-open` unless a rule below applies.
 
+- A `P3` from an earlier **Minor findings** section has no thread. Check its impact and any claimed fix at head. Silence never means fixed. If it stays `P3` with no claimed fix, use `accepted` with the reason in `note`. If a claimed fix failed or it rates `P2` or higher, use `still-open` and carry it under its `id` as in step 2, rated at head.
 - Use `accepted` for verified refutation, authorized human risk acceptance or an original `consider` item declined for a valid reason or resolved without reply or fix. Accept findings that never qualified under current rules and blockers reduced to `P3` on the original input. Accept declined blockers you rate `consider` at head under `SKILL.md`, even if the reply doesn't argue for it. In `note`, cite verified evidence refuting the basis or showing why it doesn't block and what remains. Never rely on the decline or the addresser's rating alone.
 - Any other declined item still valid after one verified re-review becomes `disputed`. Keep its blocking effect until a human settles it. Don't repost or draft a `reply`.
 

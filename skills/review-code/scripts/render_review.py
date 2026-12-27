@@ -144,7 +144,7 @@ descend from it, which rejects a sibling that forked from an earlier record.
 
 `--emit-batch` validates a payload and prints the forge-native one-call review
 body: `commit_id`, `event`, `body` and one `comments` entry per line-anchored
-finding or question. A gating `--event` checks the advisory status line and
+question or finding above `P3`. A gating `--event` checks the advisory status line and
 removes its suffix, then re-validates. It never posts.
 
 Exit codes:
@@ -173,7 +173,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-60"
+WORKFLOW = "v5b-61"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -192,6 +192,7 @@ COVERAGE = ("complete", "incomplete")
 COVERAGE_FACTS = ("files", "verification", "coverage")
 SIDES = ("LEFT", "RIGHT")
 MAX_OBSERVATIONS = 3
+MINOR = "P3"  # published once, in the summary's minor section, and never as a comment
 PERMISSION_SENTENCE = "Closing this without action is a correct response."
 QUESTION_FRAMING = "Change no code for this"
 
@@ -431,11 +432,13 @@ def render_reference(item: dict[str, Any], run: LinkTarget) -> str | None:
     ``repository_url`` is present; a ``LEFT`` file anchor — a file the change
     deletes — links at ``merge_base``, the revision the file exists at;
     an ``UNKNOWN`` file side retains an unlinked coordinate; a
-    ``LEFT`` line anchor renders as a code span with its fix still linked;
+    ``LEFT`` line anchor renders as a code span with its fix still linked,
+    because its comment sits on that line. A minor finding has no comment, so
+    its ``LEFT`` line links at ``merge_base``, under the anchor's ``base_path``
+    when the change renamed the file;
     without ``repository_url`` everything is a code span. Returns ``None`` when
     the anchor or fix is malformed, which the anchor-shape and fix-coordinate
-    rules report separately, or when a ``LEFT`` file anchor needs a merge-base
-    the run trailer does not supply, which the trailer rules report.
+    rules report separately, or when a ``LEFT`` link needs a merge-base the run trailer does not supply, which the trailer rules report.
     """
     anchor = item.get("anchor")
     if not isinstance(anchor, dict) or not isinstance(anchor.get("path"), str) or not anchor["path"]:
@@ -461,8 +464,12 @@ def render_reference(item: dict[str, Any], run: LinkTarget) -> str | None:
         if type(start) is not int or type(end) is not int or start < 1 or end < start or side not in SIDES:
             return None
         coordinate = f"{path}:{start}" if start == end else f"{path}:{start}-{end}"
+        base_link = side == "LEFT" and is_minor(item)
+        if base_link and isinstance(run.get("repository_url"), str) and run.get("merge_base") is None:
+            return None
         fragment = "anchor " + _render_coordinate(
-            run, coordinate, path, start, None if start == end else end, linked=side == "RIGHT"
+            run, coordinate, anchor.get("base_path", path) if base_link else path, start, None if start == end else end,
+            linked=side == "RIGHT" or base_link, revision="merge_base" if base_link else "head"
         )
     else:
         return None
@@ -481,6 +488,15 @@ def render_reference(item: dict[str, Any], run: LinkTarget) -> str | None:
     return fragment
 
 
+def is_minor(item: dict[str, Any]) -> bool:
+    return item.get("type") == "finding" and item.get("priority") == MINOR
+
+
+def minor_prose(item: dict[str, Any]) -> str:
+    """The title and prose of a minor finding as its summary entry shows them, after the entry's number."""
+    return str(item.get("markdown")).removeprefix(f"**[{MINOR}] [consider] ")
+
+
 def referenced_items(items: Any) -> list[tuple[int, dict[str, Any]]]:
     if not isinstance(items, list):
         return []
@@ -495,7 +511,8 @@ def run_identity(summary: dict[str, Any], run_fields: dict[str, str]) -> LinkTar
     """The head, merge-base, and repository URL fragments render against, or None when links cannot be built.
 
     ``merge_base`` is ``None`` when the trailer lacks a full 40-hex merge-base;
-    only a ``LEFT`` file anchor needs it, and the trailer rules report the gap.
+    only a ``LEFT`` file anchor or a minor finding's ``LEFT`` line needs it, and
+    the trailer rules report the gap.
     """
     repository_url = summary.get("repository_url")
     head = run_fields.get("head")
@@ -519,8 +536,16 @@ def check_summary_references(report: Report, body: str, summary: dict[str, Any],
     coordinate in backticks or a link (prose may use the word freely); and
     when ``repository_url`` is present, every blob link in the body outside
     those generated fragments points at the run head — the fragments are the
-    only place a merge-base link (a ``LEFT`` file anchor) may appear.
+    only place a merge-base link (a ``LEFT`` file anchor, or a minor finding's
+    ``LEFT`` line) may appear. A minor finding's own prose is free text, as it
+    would be in a comment, so none of these rules read it.
     """
+    for index, item in referenced_items(items):
+        if is_minor(item):
+            if mask_code(body).count(str(item.get("trailer"))) != 1:
+                report.add(f"summary.body[items[{index}]]", SUMMARY_REFERENCE,
+                           f"a `{MINOR}` finding has no comment, so the summary carries its trailer once, outside code")
+            body = body.replace(minor_prose(item), "", 1)
     run = run_identity(summary, run_fields)
     if run is None:
         return  # the trailer rules already reported the unusable head
@@ -727,7 +752,7 @@ def check_finding(report: Report, location: str, item: dict[str, Any]) -> None:
 
     check_finding_prose(report, location, markdown)
     trailing = markdown.rstrip()
-    if action == "consider":
+    if action == "consider" and priority != MINOR:
         if not trailing.endswith(PERMISSION_SENTENCE):
             report.add(
                 location,
@@ -735,7 +760,7 @@ def check_finding(report: Report, location: str, item: dict[str, Any]) -> None:
                 f"a `consider` finding ends with `{PERMISSION_SENTENCE}` as the last text before the trailer",
             )
     elif PERMISSION_SENTENCE in markdown:
-        report.add(location, "field-order", "the close-without-action sentence belongs to `consider` findings only")
+        report.add(location, "field-order", f"the close-without-action sentence belongs to `consider` findings above `{MINOR}` only")
 
     title = FINDING_TITLE_RE.match(markdown.lstrip())
     if title is None:
@@ -925,7 +950,8 @@ class ReviewBatch(TypedDict):
 def emit_batch(payload: ReviewPayload, event: ReviewEvent = "COMMENT") -> ReviewBatch:
     """Project a zero-violation payload into GitHub's one-call review body.
 
-    Call ``validate`` first. COMMENT preserves the body. Gating events check
+    Minor findings get no comment: the body already carries them. Call
+    ``validate`` first. COMMENT preserves the body. Gating events check
     the advisory status line, remove its suffix, and re-validate a copy before
     projection; ValueError carries content violations. Anchors and item prose
     never change, and the input record remains immutable.
@@ -953,7 +979,7 @@ def emit_batch(payload: ReviewPayload, event: ReviewEvent = "COMMENT") -> Review
     comments: list[BatchComment] = []
     for _index, item in referenced_items(payload.get("items", [])):
         anchor = item.get("anchor") or {}
-        if anchor.get("type") != "line":
+        if anchor.get("type") != "line" or is_minor(item):
             continue
         comment: CommentRange = {
             "path": anchor["path"],
@@ -987,6 +1013,7 @@ PRIOR_ACTIONS = ("must-fix", "consider", "question")
 FILE_SIDES = ("LEFT", "RIGHT", "UNKNOWN")
 MANIFEST_FILE_SIDES = {"D": "LEFT", "A": "RIGHT", "C": "RIGHT", "M": "RIGHT", "R": "RIGHT", "T": "RIGHT"}
 MODE_LINE = "**Mode:** Retrospective review of merged pull request."
+MINOR_NOTE = "These findings are optional. No human response is required."
 UNANCHORED_NOTE = (
     "The forge's review batch cannot carry a file subject, so each finding below carries its complete prose here."
 )
@@ -1230,7 +1257,7 @@ def compose_finding(report: Report, location: str, finding: Any, head: str) -> d
         shown = f"In `{site}`:" + ("\n" if cd.FENCED.match(shown) else " ") + shown
     prose["change"] = shown
     paragraphs = [f"**[{priority}] [{action}] {title}**", render_finding_prose(prose)]
-    if action == "consider":
+    if action == "consider" and priority != MINOR:
         paragraphs.append(PERMISSION_SENTENCE)
     trailer = (
         f"<!-- finding id={identity} head={head} priority={priority} action={action} "
@@ -1524,9 +1551,11 @@ def check_identities(
     questions: list[tuple[str, dict[str, Any]]],
     priors: list[tuple[str, dict[str, Any]]],
     carried: bool = False,
+    minor_priors: set[str] = frozenset(),
 ) -> None:
     """Stable ids name one item; a pull-request prior item is answered on its thread, never posted again. On a local
-    ``prior_record`` run (``carried``) an open prior item is instead carried as a rendered item under its own id."""
+    ``prior_record`` run (``carried``) an open prior item is instead carried as a rendered item under its own id. So is
+    a pull request's prior minor finding (``minor_priors``), which has no thread to answer on."""
     seen: dict[str, str] = {}
     for location, item in findings + questions:
         if item["id"] in seen:
@@ -1539,7 +1568,13 @@ def check_identities(
             report.add(location, "stable-id", f"prior item `{prior['id']}` is already listed by {prior_seen[prior['id']]}")
         prior_seen[prior["id"]] = location
         prior_type = "question" if prior["action"] == "question" else "finding"
-        if carried:
+        if not carried and prior["id"] in minor_priors:
+            if prior["action"] != "consider":
+                report.add(location, "prior-item", f"prior minor finding `{prior['id']}` was `consider`; put any new rating in its `keep` answer")
+            if prior["classification"] in OPEN_CLASSIFICATIONS and new_types.get(prior["id"]) != "finding":
+                report.add(location, "stable-id", f"prior minor finding `{prior['id']}` is {prior['classification']} and has no "
+                           "thread, so this review shows it again; keep a candidate under its `id`")
+        if carried or prior["id"] in minor_priors:
             if new_types.get(prior["id"]) is not None and prior["classification"] not in OPEN_CLASSIFICATIONS:
                 report.add(location, "stable-id", f"prior {prior_type} `{prior['id']}` is {prior['classification']}, so it is "
                            "settled and not rendered again; a new defect takes a new id")
@@ -1591,11 +1626,14 @@ def check_store(report: Report, store: dict[str, Any], run: dict[str, Any], item
     deleted: set[str] = set()
     added: set[str] = set()
     file_sides: dict[str, set[str | None]] = {}
+    old_paths: dict[str, str] = {}
     for entry in manifest:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             continue
         known.add(entry["path"])
         file_sides.setdefault(entry["path"], set()).add(MANIFEST_FILE_SIDES.get(str(entry.get("status", ""))[:1]))
+        if isinstance(entry.get("old_path"), str) and entry["old_path"]:
+            old_paths[entry["path"]] = entry["old_path"]
         if str(entry.get("status", "")).startswith("D"):
             deleted.add(entry["path"])
         if str(entry.get("status", "")).startswith("A"):
@@ -1627,6 +1665,8 @@ def check_store(report: Report, store: dict[str, Any], run: dict[str, Any], item
             report.add(f"{location}.anchor", "anchor-provenance", f"`{path}` is an `A` entry of the pinned manifest, so its side is `RIGHT`, not `LEFT`")
         elif anchor.get("type") == "file" and path not in deleted and side == "LEFT":
             report.add(f"{location}.anchor", "anchor-provenance", f"`{path}` is not a `D` entry of the pinned manifest, so `LEFT` does not apply")
+        elif is_minor(item) and anchor.get("type") == "line" and side == "LEFT" and path in old_paths:
+            item["anchor"] = {**anchor, "base_path": old_paths[path]}
 
 
 def index_entry(item: dict[str, Any], title: str, fragment: str) -> str:
@@ -1637,6 +1677,11 @@ def index_entry(item: dict[str, Any], title: str, fragment: str) -> str:
 
 def body_carried(item: dict[str, Any], fragment: str) -> str:
     return f"{item['markdown']}\n\n{fragment}\n\n{item['trailer']}"
+
+
+def minor_entry(number: int, item: dict[str, Any], fragment: str) -> str:
+    """One numbered entry; the hidden trailer keeps the priority, action and stable id."""
+    return f"**{number}. {minor_prose(item)}\n\n{fragment}\n\n{item['trailer']}"
 
 
 def compose_body(
@@ -1650,6 +1695,7 @@ def compose_body(
     outstanding: list[Outstanding],
     premises: list[dict[str, str]],
     trailer: str,
+    minor_priors: set[str],
 ) -> str:
     identity: LinkTarget = {"head": run["head"], "merge_base": run["merge_base"], "repository_url": run["repository_url"]}
     fragments: dict[str, str] = {}
@@ -1660,15 +1706,22 @@ def compose_body(
             fragment = ""
         fragments[location] = fragment
 
+    minor = [(l, f) for l, f, _t in findings if is_minor(f)]
     must_fix = sum(1 for _l, f, _t in findings if f["action"] == "must-fix")
-    consider = len(findings) - must_fix
-    open_priors = [p for p in priors if p["classification"] in ("still-open", "not-verifiable")]
-    disputed = [p for p in priors if p["classification"] == "disputed"]
+    consider = len(findings) - must_fix - len(minor)
+    shown = {f["id"] for _l, f, _t in findings}
+    # An open minor item is shown again as this run's finding, so it is not listed a second time as a prior one.
+    again = [p for p in priors if p["id"] in shown and p["id"] in minor_priors]
+    listed = [p for p in priors if p not in again]
+    open_priors = [p for p in listed if p["classification"] in ("still-open", "not-verifiable")]
+    disputed = [p for p in listed if p["classification"] == "disputed"]
     counts: list[str] = []
     if must_fix:
         counts.append(plural(must_fix, "must-fix finding"))
     if consider:
         counts.append(plural(consider, "optional improvement"))
+    if minor:
+        counts.append(plural(len(minor), "minor finding"))
     if questions:
         counts.append(plural(len(questions), "open question"))
     if open_priors:
@@ -1679,7 +1732,7 @@ def compose_body(
     if status in ADVISORY_STATUSES:
         status += " (advisory)"
     count_text = ", ".join(counts) if counts else "no findings"
-    if summary["status"] == "Approved" and consider:
+    if summary["status"] == "Approved" and (consider or minor):
         count_text = "no must-fix findings; " + count_text
     first = f"**{status}** — {count_text}."
     if run["prior_head"] is not None:
@@ -1707,8 +1760,9 @@ def compose_body(
     if summary["check_details"]:
         details.append("**Checks:**\n\n" + "\n".join(f"- {check}" for check in summary["check_details"]))
 
-    inline = [(l, f, t) for l, f, t in findings if f["anchor"].get("type") == "line"]
-    unanchored = [(l, f, t) for l, f, t in findings if f["anchor"].get("type") != "line"]
+    heading = len(paragraphs)
+    inline = [(l, f, t) for l, f, t in findings if f["anchor"].get("type") == "line" and not is_minor(f)]
+    unanchored = [(l, f, t) for l, f, t in findings if f["anchor"].get("type") != "line" and not is_minor(f)]
     if inline:
         paragraphs.append("## Findings\n\n" + "\n".join(index_entry(f, t, fragments[l]) for l, f, t in inline))
     if questions:
@@ -1731,7 +1785,9 @@ def compose_body(
         paragraphs.append("## Disputed\n\n" + "\n".join(f"- `{p['id']}` — disputed: {p['note']}" for p in disputed))
     if open_priors:
         paragraphs.append("## Prior findings\n\n" + "\n".join(f"- `{p['id']}` — {p['classification']}: {p['note']}" for p in open_priors))
-    settled = [p for p in priors if p["classification"] in ("fixed", "accepted", "obsolete")]
+    if again:
+        details.append("## Prior minor findings shown again\n\n" + "\n".join(f"- `{p['id']}` — {p['classification']}: {p['note']}" for p in again))
+    settled = [p for p in listed if p["classification"] in ("fixed", "accepted", "obsolete")]
     if settled:
         details.append("## Settled findings\n\n" + "\n".join(f"- `{p['id']}` — {p['classification']}: {p['note']}" for p in settled))
     if premises:
@@ -1742,6 +1798,10 @@ def compose_body(
             f"- `{item['id']}` — {item['claim']} Settled by: {item['settled_by']}" for item in outstanding))
     if summary["coverage_gaps"]:
         paragraphs.append("## Coverage gaps\n\n" + "\n".join(f"- {gap}" for gap in summary["coverage_gaps"]))
+    if minor:
+        opening = "<details open>" if len(paragraphs) == heading else "<details>"
+        paragraphs.append(f"{opening}\n<summary><b>Minor findings ({len(minor)})</b></summary>\n\n{MINOR_NOTE}\n\n" + "\n\n".join(
+            minor_entry(n, f, fragments[l]) for n, (l, f) in enumerate(minor, 1)) + "\n\n</details>")
     if run["target_kind"] == "worktree":
         target = f"working tree `{run['head']}`"
     else:
@@ -1864,6 +1924,7 @@ class PriorState(TypedDict):
     repository: str
     lineage: list[str]
     items: dict[str, PriorItem]
+    minor: set[str]
     outstanding: list[str]
     settled: dict[str, dict[str, Any]]
 
@@ -1934,6 +1995,7 @@ def load_prior(path: str) -> tuple[PriorState | None, list[str]]:
         "files": "incomplete" if any(isinstance(row, dict) and row.get("state") == "unreviewed" for row in record.get("files") or [])
                  else "complete",
         "repository": record["repository"], "lineage": list(lineage), "items": items,
+        "minor": {item["id"] for item in doc["items"] if is_minor(item)},
         # A record finalized before workflow v5b-34 wrote each outstanding entry as `<id>: <reason>`, and one before
         # v5b-39 kept inputs it could not recover in `routed`.
         "outstanding": [task_id(e) if isinstance(e, str) else e["id"] for e in unfinished
@@ -2010,6 +2072,26 @@ def check_prior(report: Report, prior: PriorState, run: dict[str, Any], record: 
         if entry not in outstanding and entry not in settled and entry not in checks:
             report.add("record.verification.outstanding", "prior-record", f"drops `{entry}`; outstanding work survives until a "
                        "task in this run, or a check it records at its head, settles it")
+
+
+def check_minor_priors(report: Report, packet: Any, store: Any, priors: list[tuple[str, dict[str, Any]]]) -> set[str]:
+    """The ids of the minor findings that only earlier summaries in the packet carry, once this run classifies its own.
+
+    They have no thread to answer on, so a re-review that skips one would lose it. The packet does not say which author
+    is this reviewer. When several published a review at the prior head, classifying one author's findings is enough.
+    """
+    if not isinstance(packet, dict):
+        return set()
+    minor = fp.minor_ids(packet)
+    prior_head = object_or_empty(object_or_empty(object_or_empty(store).get("context")).get("delta")).get("prior_head")
+    classified = {item["id"] for _location, item in priors}
+    missing = [[identity for identity in fp.minor_findings(review) if identity in minor - classified]
+               for review in fp.latest_reviews(packet)
+               if prior_head is not None and object_or_empty(fp.run_trailer(review["body"])).get("head") == prior_head]
+    for identity in min(missing, key=len, default=[]):
+        report.add("prior_items", "prior-item", f"the prior review's minor finding `{identity}` is unclassified; check it at head "
+                   "and classify it")
+    return minor
 
 
 def read_outstanding(report: Report, where: str, value: Any) -> list[Outstanding]:
@@ -2190,10 +2272,11 @@ def compose(composition: Any, store: dict[str, Any] | None = None,
     return payload, violations
 
 
-def compose_record(composition: Any, store: dict[str, Any] | None = None, prior: PriorState | None = None
-                   ) -> tuple[ReviewPayload | None, dict[str, Any], list[str]]:
+def compose_record(composition: Any, store: dict[str, Any] | None = None, prior: PriorState | None = None,
+                   packet: Any = None) -> tuple[ReviewPayload | None, dict[str, Any], list[str]]:
     """Return ``(payload, fields, violations)``; ``fields`` holds the checked run, status and ``record`` accounting the
-    finalizer writes into ``record.json``. ``prior`` is the state ``load_prior`` read for a ``prior_record`` run."""
+    finalizer writes into ``record.json``. ``prior`` is the state ``load_prior`` read for a ``prior_record`` run, and
+    ``packet`` holds a pull request's earlier summaries."""
     report = Report()
     if not isinstance(composition, dict):
         report.add("input", "schema", "the composition input must be a JSON object")
@@ -2239,8 +2322,9 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     if run is not None and run["target_kind"] in LOCAL and prior is None and priors:
         report.add("prior_items", "prior-record", "a local target carries prior state only from a prior record")
 
+    minor_priors = prior["minor"] if prior is not None else check_minor_priors(report, packet, store, priors)
     check_identities(report, [(l, f) for l, f, _t in findings], [(l, q) for l, q, _t in questions], priors,
-                     carried=prior is not None)
+                     carried=prior is not None, minor_priors=minor_priors)
     if store is None:
         require_file_sides(report, [(l, i) for l, i, _t in findings + questions])
     elif run is not None:
@@ -2271,7 +2355,7 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     body = compose_body(report, run, summary, findings, questions, [o for _l, o in observations], [p for _l, p in priors],
                         verification.get("outstanding", []),
                         settled_premises(run["head"], verification.get("tasks", []), verification.get("carried_premises", [])),
-                        trailer)
+                        trailer, minor_priors)
     if report.lines:
         return None, {}, report.lines
     payload: ReviewPayload = {"summary": {"body": body, "trailer": trailer}, "items": []}
@@ -2832,7 +2916,7 @@ def render_report(record_doc: dict[str, Any], composition: dict[str, Any], repli
     parts.append("## Run\n\nHead, base, merge-base, workflow, packet identity, issues and coverage are in the run trailer "
                  "above.\n\n" + "\n".join(lines))
 
-    inline = [item for item in record_doc["items"] if item["type"] != "observation" and item["anchor"].get("type") == "line"]
+    inline = [item for item in record_doc["items"] if item["type"] != "observation" and item["anchor"].get("type") == "line" and not is_minor(item)]
     if inline:
         parts.append("## Line comments\n\nThe full body of each line-anchored item the summary indexes.\n\n"
                      + "\n\n".join(f"### {code(item['id'])}\n\n{item['markdown']}\n\n{item['trailer']}" for item in inline))
@@ -2981,7 +3065,7 @@ def finalize(args: argparse.Namespace, private: Path) -> int:
     composition, violations = derive(args, private, composition, packet, store, prior)
     settle_stage("derive", violations)
     settle_stage("accounting", check_accounting(composition, packet))
-    payload, fields, violations = compose_record(composition, store, prior)
+    payload, fields, violations = compose_record(composition, store, prior, packet)
     settle_stage("compose", violations)
     if problems:
         raise fail("decisions", 1, "".join(line + "\n" for line in dict.fromkeys(problems)) + f"Repair {private / DECISIONS} and rerun without --stdin.\n")

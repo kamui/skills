@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -75,7 +76,8 @@ def composed(composition: dict, name: str, *args: str) -> tuple[dict, dict, str]
     assert emitted.returncode == 0, (name, emitted.stdout)
     batch = json.loads(emitted.stdout)
     assert batch["commit_id"] == composition["run"]["head"] and batch["body"] == payload["summary"]["body"], name
-    inline = [item for item in payload["items"] if item["type"] != "observation" and item["anchor"]["type"] == "line"]
+    minor = [item for item in payload["items"] if item.get("priority") == "P3"]
+    inline = [item for item in payload["items"] if item["type"] != "observation" and item["anchor"]["type"] == "line" and item not in minor]
     assert len(batch["comments"]) == len(inline), (name, batch["comments"])
     identity = {"head": composition["run"]["head"], "merge_base": composition["run"]["merge_base"], "repository_url": REPO}
     fragments = [vr.render_reference(item, identity) for item in payload["items"] if item["type"] != "observation"]
@@ -85,7 +87,12 @@ def composed(composition: dict, name: str, *args: str) -> tuple[dict, dict, str]
             continue
         fragment = vr.render_reference(item, identity)
         assert payload["summary"]["body"].count(fragment) == sum(other.count(fragment) for other in fragments), (name, fragment)
-        if item["anchor"]["type"] != "line":
+        if item in minor:
+            prose = item["markdown"].removeprefix("**[P3] [consider] ")
+            assert payload["summary"]["body"].count(prose) == 1 and vr.PERMISSION_SENTENCE not in prose, (name, item["id"])
+            assert payload["summary"]["body"].count(item["trailer"]) == 1, (name, item["id"])
+            assert not any(item["id"] in comment["body"] for comment in batch["comments"]), (name, item["id"])
+        elif item["anchor"]["type"] != "line":
             # A body-carried item keeps its complete prose and trailer in the body, once.
             assert payload["summary"]["body"].count(item["markdown"]) == 1, (name, item["id"])
             assert payload["summary"]["body"].count(item["trailer"]) == 1, (name, item["id"])
@@ -423,7 +430,7 @@ def with_file_gap(value: dict) -> None:
 def compact_reviews() -> None:
     for optional in (False, True):
         value = base_composition()
-        value.update(findings=[consider()] if optional else [], questions=[], observations=[])
+        value.update(findings=[consider(priority="P2")] if optional else [], questions=[], observations=[])
         value["summary"].update(status="Approved", issue_fit="Issue #123: requirements met.",
                                 coverage="Full diff covered; focused retry-policy test passed.",
                                 check_details=["Reviewer ran retry-policy at the reviewed head; output: saved-check.log"])
@@ -437,7 +444,7 @@ def compact_reviews() -> None:
         assert "saved-check.log" not in visible and payload["summary"]["trailer"] in detail.split("</details>")[1]
         if optional:
             assert visible.startswith("**Approved (advisory)** — no must-fix findings; 1 optional improvement."), visible
-            assert "[P3] [consider] Name the retry budget constant" in visible
+            assert "[P2] [consider] Name the retry budget constant" in visible
             comment = batch["comments"][0]["body"]
             assert vr.PERMISSION_SENTENCE in comment and "blocking=false" in comment
         else:
@@ -554,7 +561,97 @@ def deleted_file_links() -> None:
     print("ok missing pinned merge-base: no fragment, validation refused")
 
 
+MINOR_FILE = dict(id="docs/notes-scope", title="Scope the notes", likelihood="rare", change="Scope the notes. Say which release they cover.",
+                  anchor={"type": "file", "path": "docs/notes.md", "side": "RIGHT"})
+MINOR_DELETED = dict(id="payments/old-name", title="Keep the old name", change="Keep the old name.",
+                     anchor={"type": "line", "path": "src/payments.ts", "start_line": 7, "end_line": 9, "side": "LEFT"})
+
+
+def minor_section(body: str) -> tuple[str, str]:
+    """The section's opening tag and its text; it is the summary's only section with this heading."""
+    assert body.count("Minor findings (") == 1, body
+    before, _, after = body.partition("Minor findings (")
+    return before.rpartition("\n\n")[2], after.partition("\n\n</details>")[0]
+
+
+def minor_findings() -> None:
+    def review(*findings, status="Approved", **overrides) -> dict:
+        value = base_composition()
+        value.update({"findings": list(findings), "questions": [], "observations": [], **overrides})
+        value["summary"]["status"] = status
+        return value
+
+    payload, batch, raw = composed(review(consider()), "one minor finding")
+    body = payload["summary"]["body"]
+    assert body.startswith("**Approved (advisory)** — no must-fix findings; 1 minor finding.\n\n<details open>"), body
+    opening, section = minor_section(body)
+    assert section.startswith(f"1)</b></summary>\n\n{vr.MINOR_NOTE}\n\n**1. Name the retry budget constant**\n\n"), section
+    assert f"anchor [`src/payments.ts:50`]({BLOB}/src/payments.ts?plain=1#L50)" in section
+    assert "submit a second charge." in section and "after the policy it bounds." in section, "impact and fix"
+    assert batch["comments"] == [] and payload["items"][0]["action"] == "consider" and payload["items"][0]["priority"] == "P3"
+    gated = json.loads(run(VALIDATOR, raw, "--emit-batch", "--event", "APPROVE").stdout)
+    assert gated["event"] == "APPROVE" and gated["comments"] == [] and minor_section(gated["body"]) == (opening, section)
+
+    many = [consider(id=f"payments/minor-{n}", title=f"Fix wording {n}", likelihood=("normal", "rare")[n % 2]) for n in range(1, 13)]
+    payload, batch, _ = composed(review(*many, consider(**MINOR_FILE), consider(**MINOR_DELETED)), "many minor findings")
+    opening, section = minor_section(payload["summary"]["body"])
+    assert "; 14 minor findings." in payload["summary"]["body"] and opening == "<details open>\n<summary><b>"
+    assert re.findall(r"^\*\*(\d+)\. ", section, re.MULTILINE) == [str(n) for n in range(1, 15)], section
+    assert f"anchor [`docs/notes.md`]({BLOB}/docs/notes.md) (file)\n" in section
+    assert f"anchor [`src/payments.ts:7-9`]({REPO}/blob/{MERGE_BASE}/src/payments.ts?plain=1#L7-L9)" in section
+    assert batch["comments"] == [] and "## Unanchored findings" not in payload["summary"]["body"]
+    assert not any(word in section for word in ("likelihood", "rare")), "private fields stay private"
+
+    optional = consider(id="payments/slow", title="Batch the lookups", priority="P2")
+    payload, batch, _ = composed(review(finding(), optional, consider(), status="Changes Requested"), "mixed review")
+    body = payload["summary"]["body"]
+    assert "— 1 must-fix finding, 1 optional improvement, 1 minor finding." in body
+    assert minor_section(body)[0] == "<details>\n<summary><b>" and body.index("[P2] [consider] Batch the lookups") < body.index("Minor findings (")
+    assert [json_id in comment["body"] for json_id, comment in zip(("payments/retry-idempotency", "payments/slow"), batch["comments"])] == [True, True]
+    assert len(batch["comments"]) == 2 and vr.PERMISSION_SENTENCE in batch["comments"][1]["body"]
+
+    for name, value in (("no findings", review()), ("optional P2 only", review(optional))):
+        assert "Minor findings" not in composed(value, name)[0]["summary"]["body"], name
+
+    unfinished = review(consider(), status="Incomplete")
+    unfinished["run"].update(verification="incomplete", coverage="incomplete")
+    unfinished["record"] = gate_composition()["record"]
+    unfinished["record"]["verification"] = verification([], [pending_work("retry-load", "A load test.")])
+    gap = review(consider(), status="Incomplete")
+    with_file_gap(gap)
+
+    def prior(classification, action="must-fix"):
+        return [{"id": "queue/old", "classification": classification, "action": action, "note": "Still fails."}]
+    for name, value, section_name in (
+        ("open question", review(consider(), questions=base_composition()["questions"]), "## Open questions"),
+        ("unfinished verification", unfinished, "## Unfinished verification"),
+        ("coverage gap", gap, "## Coverage gaps"),
+        ("unresolved prior item", review(consider(), status="Changes Requested", prior_items=prior("still-open")), "## Prior findings"),
+        ("disputed prior item", review(consider(), status="Changes Requested", prior_items=prior("disputed")), "## Disputed"),
+        ("file-anchored P2", review({**optional, "anchor": MINOR_FILE["anchor"]}, consider()), "## Unanchored findings"),
+    ):
+        body = composed(value, name)[0]["summary"]["body"]
+        assert minor_section(body)[0].startswith("<details>"), (name, body)
+        assert body.index(section_name) < body.index("Minor findings (") < body.index("Review details"), (name, body)
+    settled = composed(review(consider(), prior_items=prior("fixed")), "settled prior item")[0]["summary"]["body"]
+    assert minor_section(settled)[0].startswith("<details open>"), "settled items need no attention"
+
+    payload, _, _ = composed(review(consider(), consider(**MINOR_FILE)), "two minor findings")
+    trailer = payload["items"][1]["trailer"]
+    for name, change in (("dropped trailer", ("\n\n" + trailer, "")), ("repeated trailer", (trailer, trailer + "\n\n" + trailer)),
+                         ("trailer inside code", (trailer, "```\n" + trailer + "\n```"))):
+        broken = copy.deepcopy(payload)
+        broken["summary"]["body"] = broken["summary"]["body"].replace(*change)
+        assert any("carries its trailer once" in line for line in vr.validate(broken)), (name, vr.validate(broken))
+    quoting = consider(title="Fix the anchor `#setup`", trigger="A reader follows the anchor `#setup`; fix `parse` first.",
+                       impact="https://github.com/other/lib/blob/v1/a.py shows the same bug.", change="Fix the anchor `#setup`. Test it.")
+    composed(review(quoting, consider(**MINOR_FILE)), "prose that reads like a coordinate or links elsewhere")
+    refused(review(consider(change="Do it.\n```\nunclosed"), consider(**MINOR_FILE)), vr.SUMMARY_REFERENCE, "an open fence would swallow later entries")
+    print("ok minor findings: one numbered section, no comments, expanded only when nothing else needs attention")
+
+
 def main() -> int:
+    minor_findings()
     deleted_file_links()
     compact_reviews()
     # Ordinary finding, whole-change question, observation: the contract example, byte for byte where the contract renders it.
@@ -581,20 +678,20 @@ def main() -> int:
 
     # Optional finding: the permission sentence is rendered last, blocking derives from action, conflicts are refused.
     optional = base_composition()
-    optional["findings"].append(consider())
+    optional["findings"].append(consider(priority="P2"))
     payload, batch, _ = composed(optional, "consider finding")
     item = payload["items"][1]
-    assert item["markdown"].startswith("**[P3] [consider] Name the retry budget constant**") and item["blocking"] is False
+    assert item["markdown"].startswith("**[P2] [consider] Name the retry budget constant**") and item["blocking"] is False
     assert item["markdown"].endswith(f"Issue #123, acceptance criterion 2.\n\n{vr.PERMISSION_SENTENCE}"), item["markdown"]
     assert item["trailer"].endswith("blocking=false kind=maintainability -->") and len(batch["comments"]) == 2
     assert "— 1 must-fix finding, 1 optional improvement, 1 open question." in payload["summary"]["body"]
-    assert "- [P3] [consider] Name the retry budget constant — " in payload["summary"]["body"]
+    assert "- [P2] [consider] Name the retry budget constant — " in payload["summary"]["body"]
     shared = base_composition()
-    shared["findings"].append(consider(anchor=finding()["anchor"], fix=finding()["fix"], change=finding()["change"]))
+    shared["findings"].append(consider(priority="P2", anchor=finding()["anchor"], fix=finding()["fix"], change=finding()["change"]))
     payload, batch, _ = composed(shared, "two findings sharing one anchor and fix")
     assert payload["summary"]["body"].count(FINDING_FRAGMENT) == 2 and len(batch["comments"]) == 2
     unfixed = base_composition()
-    unfixed["findings"].append(consider(anchor=finding()["anchor"]))
+    unfixed["findings"].append(consider(priority="P2", anchor=finding()["anchor"]))
     payload, _, _ = composed(unfixed, "two findings sharing one anchor, one with a fix")
     first, second = payload["summary"]["body"].split("## Findings\n\n", 1)[1].splitlines()[:2]
     assert "; fix " in first and "; fix " not in second and vr.validate(payload) == []
@@ -856,6 +953,10 @@ def main() -> int:
             _, batch, _ = composed(pinned(renamed), "rename manifest path", "--store", str(store_path))
             assert batch["comments"][1]["path"] == "src/queue.ts" and batch["comments"][1]["side"] == side
             renamed["questions"][0]["anchor"]["path"] = "src/old-queue.ts"
+        minor = pinned(base_composition())
+        minor["findings"].append(consider(anchor={**renamed["questions"][0]["anchor"], "path": "src/queue.ts", "side": "LEFT"}))
+        payload, _, _ = composed(minor, "minor finding on a renamed file's old line", "--store", str(store_path))
+        assert f"anchor [`src/queue.ts:3`]({REPO}/blob/{minor['run']['merge_base']}/src/old-queue.ts?plain=1#L3)" in payload["summary"]["body"]
         composed(pinned(left_line), "modified LEFT line", "--store", str(store_path))
         for path, valid_side in (("src/legacy-queue.ts", "LEFT"), ("src/retry-policy.ts", "RIGHT")):
             line = base_composition()
@@ -974,7 +1075,7 @@ def main() -> int:
     changes_without_blocker["findings"] = [consider()]
     refused(changes_without_blocker, "status-consistency", "Changes Requested without a blocker")
     needs_info = base_composition()
-    needs_info["findings"] = [consider()]
+    needs_info["findings"] = [consider(priority="P2")]
     needs_info["summary"]["status"] = "Needs Information"
     payload, _, _ = composed(needs_info, "Needs Information")
     assert payload["summary"]["body"].startswith("**Needs Information** — 1 optional improvement, 1 open question.")
@@ -985,7 +1086,7 @@ def main() -> int:
     incomplete_marked_complete["summary"]["status"] = "Incomplete"
     refused(incomplete_marked_complete, "status-consistency", "Incomplete with complete coverage")
     incomplete = base_composition()
-    incomplete["findings"] = [consider()]
+    incomplete["findings"] = [consider(priority="P2")]
     incomplete["questions"] = []
     with_file_gap(incomplete)
     incomplete["summary"]["status"] = "Incomplete"
@@ -1017,7 +1118,7 @@ def main() -> int:
     # Re-review: prior items are accounted for in the summary only and never enter the batch; disputed blockers hold status.
     rereview = base_composition()
     rereview["run"]["prior_head"] = PRIOR
-    rereview["findings"] = [consider()]
+    rereview["findings"] = [consider(priority="P2")]
     rereview["prior_items"] = [
         {"id": "payments/retry-idempotency", "classification": "disputed", "action": "must-fix",
          "note": "declined twice; the timeout-after-commit trace still holds at `src/payments.ts:42`."},
