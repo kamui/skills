@@ -163,10 +163,12 @@ class Finalize(unittest.TestCase):
         body = payload["summary"]["body"]
         self.assertEqual(report.count(body.rstrip("\n")), 1, "the summary body appears once")
         for item in payload["items"]:
-            self.assertEqual(report.count(item["markdown"]), 1, item.get("id", item["markdown"]))
+            minor = item.get("priority") == "P3"
+            prose = item["markdown"].removeprefix("**[P3] [consider] ")
+            self.assertEqual(report.count(prose), 1, item.get("id", prose))
             if item["type"] != "observation":
                 self.assertEqual(report.count(item["trailer"]), 1, item["id"])
-                if item["anchor"]["type"] == "line":
+                if item["anchor"]["type"] == "line" and not minor:
                     self.assertIn(f"### `{item['id']}`\n\n{item['markdown']}\n\n{item['trailer']}", report)
         accounting = record["record"]
         self.assertIn(f"- Repository: `{accounting['repository']}`", report.split("## Run", 1)[1])
@@ -307,8 +309,8 @@ class Finalize(unittest.TestCase):
         self.write(private, composition)
         report, _ = self.succeeded(private, store, composition=composition)
         section = report.split("## Line comments", 1)[1].split("\n## ", 1)[0]
-        self.assertEqual(section.count("### "), 3, section)
-        for body_carried in ("docs/notes-scope", "queue/legacy-callers", "queue/unknown-origin", "queue/retry-order"):
+        self.assertEqual(section.count("### "), 2, section)
+        for body_carried in ("payments/retry-span", "docs/notes-scope", "queue/legacy-callers", "queue/unknown-origin", "queue/retry-order"):
             self.assertNotIn(f"### `{body_carried}`", report)
 
     def test_prior_items_persist_replies_with_trailers_privately(self):
@@ -352,6 +354,77 @@ class Finalize(unittest.TestCase):
         public = "".join((private / name).read_text(encoding="utf-8") for name in ("payload.json", "batch.json"))
         for field in ("Fixed: the key is reused.", "PRRT_fixed", "prior-item id="):
             self.assertNotIn(field, public, "reply fields stay private")
+
+    def test_minor_findings_without_threads_follow_their_ids(self):
+        trailer = ("<!-- finding id={} head=" + fixtures.PRIOR + " priority={} action=consider blocking=false kind=bug -->").format
+        run_trailer = "<!-- review-run head=" + fixtures.PRIOR + " workflow=v5b-61 -->"
+        names = ("fixed", "failed", "silent", "declined", "promoted", "file")
+        body = "\n\n".join([*(trailer(f"queue/{name}", "P3") for name in names), "```\n" + trailer("queue/quoted", "P3") + "\n```", run_trailer])
+
+        def items(*skip, **changes):
+            given = dict(fixed="fixed", failed="still-open", silent="accepted", declined="accepted", promoted="still-open", file="still-open")
+            given.update(changes)
+            return [{"id": f"queue/{name}", "classification": given[name], "action": "consider", "note": f"Checked {name} at the head."}
+                    for name in names if name not in skip]
+
+        def attempt(prior_items, rendered=("failed", "promoted", "file"), reviews=(("reviewer", body),), threads=None):
+            private = self.directory("minor")
+            store = self.store(private)
+            saved = json.loads(store.read_text(encoding="utf-8"))
+            saved["context"]["delta"] = {"prior_head": fixtures.PRIOR}
+            store.write_text(json.dumps(saved), encoding="utf-8")
+            composition = self.composition(private, store)
+            anchors = {"file": {"type": "file", "path": "docs/notes.md"}}
+            composition["findings"] = [
+                fixtures.consider(id=f"queue/{name}", title=f"Fix {name}", priority="P2" if name == "promoted" else "P3",
+                                  **({"anchor": anchors[name]} if name in anchors else {})) for name in rendered]
+            composition["questions"], composition["observations"] = [], []
+            composition["summary"]["status"] = "Approved"
+            composition["record"]["verification"] = fixtures.verification([])
+            composition["prior_items"] = prior_items
+            value = packet(threads or {})
+            value["reviews"] = [{"id": str(n), "author": author, "submitted_at": f"2026-09-01T0{n}:00:00Z", "body": text}
+                                for n, (author, text) in enumerate(reviews, 1)]
+            composition["run"]["packet_context"] = forge_packet.packet_context(value)
+            (private / "packet.json").write_text(json.dumps(value), encoding="utf-8")
+            self.write(private, composition)
+            return private, store, composition
+
+        def refused(message, *args, **kwargs):
+            private, store, _ = attempt(*args, **kwargs)
+            result = self.finalize(private, store, "--packet", private / "packet.json")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(message, result.stdout)
+
+        private, store, composition = attempt(items())
+        _, record = self.succeeded(private, store, "--packet", private / "packet.json", composition=composition)
+        text = record["summary"]["body"]
+        batch = json.loads((private / "batch.json").read_text(encoding="utf-8"))
+        self.assertTrue(text.startswith("**Approved (advisory)** — no must-fix findings; 1 optional improvement, 2 minor findings.\n"), text)
+        self.assertEqual(["queue/promoted" in comment["body"] for comment in batch["comments"]], [True])
+        visible, details = text.split("Review details</summary>")
+        for name in ("fixed", "silent", "declined"):
+            self.assertNotIn(name, visible)
+            self.assertIn(f"- `queue/{name}` — ", details.split("## Settled findings")[1])
+        for name in ("failed", "file"):
+            self.assertEqual(visible.count(f"finding id=queue/{name} "), 1)
+        self.assertEqual(visible.count("Fix promoted"), 1)
+        self.assertNotIn("## Prior findings", text)
+        self.assertEqual([r["body"] for r in record["finalization"]["replies"]], [None] * 6)
+
+        refused("the prior review's minor finding `queue/silent` is unclassified", items("silent"))
+        refused("`queue/failed` is still-open and has no thread", items(), rendered=("promoted", "file"))
+        refused("`queue/fixed` is fixed, so it is settled", items(), rendered=("failed", "promoted", "file", "fixed"))
+        # An older summary's finding that got its own thread keeps the thread rules.
+        threads = {"T1": [1]}
+        private, store, composition = attempt(items(), threads=threads)
+        value = json.loads((private / "packet.json").read_text(encoding="utf-8"))
+        value["threads"][0]["comments"][0]["body"] = trailer("queue/failed", "P2")
+        (private / "packet.json").write_text(json.dumps(value), encoding="utf-8")
+        self.assertIn("would post a duplicate comment", self.finalize(private, store, "--packet", private / "packet.json").stdout)
+        # Another author's review at the same head does not have to be classified.
+        private, store, composition = attempt(items(), reviews=(("reviewer", body), ("other", trailer("other/a", "P3") + "\n" + run_trailer)))
+        self.succeeded(private, store, "--packet", private / "packet.json", composition=composition)
 
     def test_missing_accounting_is_refused(self):
         removals = [("record",)] + [("record", key) for key in
@@ -1083,6 +1156,18 @@ class PriorRecord(unittest.TestCase):
         self.assertEqual(record["items"], [])
         self.assertEqual(record["prior_items"][0]["note"], note)
         self.assertEqual(record["prior_items"][0]["action"], "must-fix")
+
+    def test_an_open_minor_finding_is_shown_once(self):
+        r1 = self.first()
+        open_items = self.open_items("fixed", "still-open")
+        for priority, section in (("P3", "<summary><b>Minor findings (1)</b></summary>"), ("P2", "## Findings")):
+            again = dict(self.consider(), priority=priority)
+            record = json.loads(self.accepted(self.directory(), 1, self.composition(
+                status="Approved", findings=[again], prior_items=open_items), r1).read_text(encoding="utf-8"))
+            visible, details = record["summary"]["body"].split("Review details</summary>")
+            self.assertIn(section, visible)
+            self.assertNotIn("Prior findings", visible)
+            self.assertIn(f"## Prior minor findings shown again\n\n- `{CONSIDER_ID}` — still-open: Documented.", details)
 
     def test_missing_repository_reuses_the_prior_value(self):
         literal = str(self.root / "a\tb")

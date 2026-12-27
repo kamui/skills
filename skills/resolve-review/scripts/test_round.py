@@ -334,6 +334,56 @@ class Round(unittest.TestCase):
         self.run_cli("publish", directory, self.approve(directory))
         self.assertEqual(self.data["general"][0]["body"], summary)
 
+    def minor_review(self, *ids, submitted="2026-09-02T00:00:00Z", **changes):
+        head = self.git("rev-parse", "HEAD")
+        trailers = [f"<!-- finding id={i} head={head} priority=P3 action=consider blocking=false kind=bug -->" for i in ids]
+        body = "\n\n".join(["**Approved** — no must-fix findings.", *trailers, f"<!-- review-run head={head} workflow=v5b-61 -->"])
+        return dict(dict(id=9, user={"type": "User", "login": "reader"}, body=body, submitted_at=submitted), **changes)
+
+    def pending(self):
+        return json.loads(self.run_cli("pending", "demo", "repo", "17"))["minor findings without a disposition"]
+
+    def test_pending_lists_minor_findings_the_latest_review_left_unanswered(self):
+        self.data["reviews"] = [self.minor_review("queue/a", "queue/b")]
+        self.assertEqual(self.pending(), ["queue/a", "queue/b"])
+        answer = dict(id=30, created_at="2026-09-02T01:00:00Z", updated_at="2026-09-02T01:00:00Z",
+                      body="Done.\n\n<!-- reply to=queue/a disposition=declined head=a -->\n<!-- addressed head=a -->")
+        self.data["general"] = [answer]
+        self.assertEqual(self.pending(), ["queue/b"])
+        self.data["general"] = [dict(answer, body=answer["body"].replace("queue/a", i), id=n) for n, i in enumerate(("queue/a", "queue/b"), 30)]
+        self.assertEqual(self.pending(), [])
+        # A review that shows an item again, such as a failed fix, needs a new answer. One without it needs none.
+        self.data["reviews"].append(self.minor_review("queue/b", submitted="2026-09-03T00:00:00Z", id=10))
+        self.assertEqual(self.pending(), ["queue/b"])
+        self.data["reviews"].append(self.minor_review(submitted="2026-09-04T00:00:00Z", id=11))
+        self.assertEqual(self.pending(), [])
+        # Neither an unmarked human review, a quoted trailer nor a more serious finding counts.
+        quoted = "```\n" + self.minor_review("queue/quoted")["body"].split("\n\n")[1] + "\n```\n"
+        serious = self.minor_review("queue/big")["body"].replace("P3", "P2")
+        self.data["reviews"] += [dict(id=12, user={"type": "User", "login": "human"}, body="Thanks", submitted_at="2026-09-05T00:00:00Z"),
+                                 self.minor_review(id=13, submitted="2026-09-05T00:00:00Z", body=quoted + serious)]
+        self.assertEqual(self.pending(), [])
+
+    def test_the_summary_answers_every_minor_finding_once(self):
+        directory, _ = self.prepare_packet()
+        head = self.packet["head"]
+        self.data["reviews"] = [self.minor_review("queue/a", "queue/b")]
+        (directory / "reviews.json").write_text(json.dumps(self.data["reviews"]), encoding="utf-8")
+        self.assertIn('{"minor findings without a disposition":["queue/a","queue/b"]}', self.run_cli("brief", directory))
+
+        def summary(*answers):
+            return "\n".join(["Answers.", *(f"<!-- reply to={i} disposition={d} head={head} -->" for i, d in answers),
+                              f"<!-- addressed head={head} -->"])
+        done = ("queue/a", "implemented")
+        for answers in ([], [done], [done, ("queue/b", "answered")], [done, ("queue/b", "declined"), ("queue/b", "blocked")]):
+            self.draft(directory, summary=summary(*answers), replies=[])
+            self.assertEqual(self.run_cli("drafts", "--assess", directory, status=2, stdin="Checked."), "")
+        self.draft(directory, summary=summary(done, ("queue/b", "declined")), replies=[])
+        self.run_cli("publish", directory, self.approve(directory))
+        self.assertEqual([row["body"] for row in self.data["general"]], [self.packet["summary"]])
+        self.data["general"][0].update(created_at="2026-09-02T01:00:00Z")
+        self.assertEqual(self.pending(), [])
+
     def test_same_head_summary_arriving_after_inventory_stops_before_writes(self):
         directory, digest = self.prepare_packet()
         self.data["general"] = [{"id": 31, "body": self.packet["summary"]}]

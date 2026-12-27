@@ -34,20 +34,20 @@ export GH_TOKEN GH_ENTERPRISE_TOKEN="$GH_TOKEN"
 gh api --method PUT "repos/{owner}/{repo}/pulls/<pr>/reviews/<review id>/dismissals" -f message="$1" -f event=DISMISS' _ '<why>'
 ```
 
-Dismiss only a review this identity published. The token is computed inside that shell, so it reaches the forge through the environment and never through `argv`. An empty one exits 3 with nothing dismissed rather than falling through: `gh` reads an empty `GH_TOKEN` as no token at all and would dismiss the app's review as the authenticated user. Each guard prints a reason before it exits, as the other two blocks do, and names its own route, which they do not need to: this is the only place where a review-token command that failed and one that printed an empty token are separate guards, and the gate left standing is reported rather than passed over in silence. A non-empty token the forge refuses needs no separate check here, because this single write is where it would be refused, visibly. The message travels as a positional argument rather than inside the quoted command: written into that string it would be expanded again by the inner shell, and a dismissal reason carrying a backtick, a `$`, or a code span would be executed or corrupted on its way to the forge. It is still a single-quoted argument of the outer shell, so a reason containing a single quote is quoted the ordinary way, as is a review-token command that contains one.
+Dismiss only a review this identity published. The token is computed inside that shell, so it reaches the forge through the environment and never through `argv`. An empty one exits 3 with nothing dismissed rather than falling through: `gh` reads an empty `GH_TOKEN` as no token at all and would dismiss the app's review as the authenticated user. Each guard prints its own reason before it exits; report the gate left standing. A non-empty token the forge refuses needs no separate check here, because this single write is where it would be refused, visibly. The message travels as a positional argument rather than inside the quoted command: written into that string it would be expanded again by the inner shell, and a dismissal reason carrying a backtick, a `$`, or a code span would be executed or corrupted on its way to the forge. It is still a single-quoted argument of the outer shell, so a reason containing a single quote is quoted the ordinary way, as is a review-token command that contains one.
 
 ## Publication invariants
 
 - Re-fetch the head immediately before writing; a stale or unreadable head aborts all publication. The freshness-and-submission block below makes that a preflight failure with exit 3.
 - Keep retrospective review of a merged pull request non-publishing unless the caller separately and explicitly authorized publication to that merged target.
-- Submit one review body and all new line comments in one forge-native review call. Include file-level comments there only when that batch endpoint documents file subjects; otherwise move their complete prose into the body before the call.
+- Submit one review body and all new line comments in one forge-native review call. A `P3` opens no thread: the batch keeps each one in the summary's **Minor findings** section, whatever its anchor. Include file-level comments there only when that batch endpoint documents file subjects; otherwise move their complete prose into the body before the call.
 - A general comment is a fallback only when a non-gating native review is unavailable or refused.
 - Re-read the target after an ambiguous write result before one retry.
-- Store the run trailer in the summary and finding/question trailers in raw comment bodies.
+- Store the run trailer and every `P3` trailer in the summary and other finding/question trailers in raw comment bodies.
 
 - On a conclusive malformed-comment rejection, apply `review-code`'s render-and-validate step to the repaired record, confirm no review exists, and retry once.
 
-On GitHub, the `Create a review for a pull request` batch documents line comments but not file subjects. Keep file-anchored findings in `Unanchored findings` rather than making a separate write through the review-comment endpoint or inventing an unrelated line. The one-call batch shape is:
+On GitHub, the `Create a review for a pull request` batch documents line comments but not file subjects. Keep other file-anchored findings in `Unanchored findings` rather than making a separate write through the review-comment endpoint or inventing an unrelated line. The one-call batch shape is:
 
 ```json
 {
@@ -132,7 +132,7 @@ On this gating path only, the script enforces the first-line grammar `**<Status>
 
 Every drafted reply and thread resolution goes through the thread write loop below, once, after the review posts. Non-publishing retrospective runs write no `writes.jsonl` and run no loop.
 
-For every prior item `review-code` classified `fixed`, `accepted`, or `obsolete`, resolve its existing thread. If the item has a drafted reply, post it successfully before resolving; if it has no drafted reply, resolve directly. Use the returned thread node id, not the numeric comment id. Skip threads already resolved; leave `still-open`, `not-verifiable`, and disputed items open. An author's `declined` reply alone does not settle a `must-fix`: `review-code`'s evidence-backed classification governs the action. A prior item without a forge thread has no thread to resolve. Preserve the draft's stable id and disposition; do not create a new finding for a surviving prior item.
+For every prior item `review-code` classified `fixed`, `accepted`, or `obsolete`, resolve its existing thread. If the item has a drafted reply, post it successfully before resolving; if it has no drafted reply, resolve directly. Use the returned thread node id, not the numeric comment id. Skip threads already resolved; leave `still-open`, `not-verifiable`, and disputed items open. An author's `declined` reply alone does not settle a `must-fix`: `review-code`'s evidence-backed classification governs the action. A prior item without a forge thread has no thread to resolve. Preserve the draft's stable id and disposition; add no finding for a surviving prior item beyond those in the batch.
 
 Write `<private-dir>/writes.jsonl` once, one JSON object per prior item per line, with the host's file-writing tool rather than a shell `echo`. Take each item from `record.json`'s `finalization.replies`, in order, which `review-code` checked against the packet:
 

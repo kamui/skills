@@ -59,6 +59,7 @@ A dependent reaches this script only through the review-token command returned b
 `resolve-review/scripts/round.py` runs one addressing round's mechanical steps, including forge writes.
 
 - `inventory` and `brief` print the addresser's and the independent reviewer's context. `drafts` opens the proposed replies only once an assessment of that head is recorded, and prints the digest the reviewer approves.
+- `pending` lists the minor findings in each reviewer's latest summary that no later general comment gives a disposition. `finish-it` runs it to decide whether a round has work. `drafts` and `publish` refuse a summary that leaves one out.
 - `publish` refuses a packet without a recorded assessment, a moved head or changed feedback. It runs the collection and thread blocks through the installed launcher, and uses `gh` to post the exact reviewed summary and any title or description correction, then to request re-review.
 - `publish` writes two texts no reviewer saw: a notice above the summary and a reply that reopens a thread. Both are fixed wording about feedback that arrived after the inventory. They link that feedback, quote it only when it is plain sentences, and make no claim about the code.
 - `check --before` rewrites the named files in the working tree to the inventoried head and restores them. It refuses a dirty checkout, so nothing uncommitted is at stake.
