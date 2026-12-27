@@ -143,13 +143,13 @@ class Loop(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def fresh(self, rows, plan=None, threads=None, raw=None, viewer="addresser", author=None):
+    def fresh(self, rows, plan=None, threads=None, raw=None, viewer="addresser", author=None, resolved=None):
         self.count += 1
         private = self.root / f"private {self.count}"  # a space checks quoting
         private.mkdir()
         text = raw if raw is not None else "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
         (private / "writes.jsonl").write_text(text, encoding="utf-8")
-        state = {"plan": plan or {}, "log": [], "checks": [], "comments": {}, "resolved": {}, "next_id": 9000,
+        state = {"plan": plan or {}, "log": [], "checks": [], "comments": {}, "resolved": resolved or {}, "next_id": 9000,
                  "viewer": viewer, "author_login": author or viewer,
                  "threads": threads or {str(r["comment_id"]): r["thread_id"]
                                         for r in rows if r.get("comment_id")}}
@@ -199,11 +199,22 @@ class Loop(unittest.TestCase):
         self.assertIn("`action`: `resolve` for `fixed`, `accepted`, and `obsolete`; `none` for `still-open`, "
                       "`not-verifiable`, disputed items", publication)
         self.assertIn("`action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, "
-                      "for declined optional findings", addressing)
-        self.assertIn("`reopen` for a thread resolved too early", addressing)
-        self.assertIn("`none` for declined blocking findings, `needs-info`, and `blocked`", addressing)
+                      "for declined optional findings, and for outdated or irrelevant threads whose work is complete.",
+                      addressing)
+        self.assertIn("A declined blocker stays open until the reviewer or a person settles it.", addressing)
+        self.assertIn("If the thread must stay open under Thread state, "
+                      "use `reopen` if resolved and `none` if open", addressing)
         self.assertNotIn("rather than batching resolutions at the end", addressing)
         self.assertIn("never as a detached sweep of resolutions after the replies", addressing)
+
+    def test_unfixed_blockers_end_with_open_threads(self):
+        rows = [row("closed", 101, "T1", "Blocked pending a fix", "reopen", is_resolved=True),
+                row("open", 102, "T2", "Blocked pending a fix", "none", is_resolved=False)]
+        private = self.fresh(rows, resolved={"T1": True, "T2": False})
+        result, state, _ = self.run_loop(private, source=ADDRESSING, launcher=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(state), [("reply", "101"), ("reopen", "T1"), ("reply", "102")])
+        self.assertEqual(state["resolved"], {"T1": False, "T2": False})
 
     def test_validation_refuses_before_any_write(self):
         good = row("a", 101, "T1", "ok", "resolve")
