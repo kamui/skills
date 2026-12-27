@@ -137,7 +137,7 @@ Every `P3` goes into one numbered **Minor findings** section of the summary and 
 
 `--check` verifies that the record is finalized and its outputs are present. `--head` adds an expected commit. Each `--lineage` requires the named record to be the record under check or one of its predecessors. `implement-publish` supplies both options.
 
-`review-code-publish` runs the basic check and compares the live pull request head with the reviewed commit and batch before posting. It uses `--emit-batch --event` only for an authorized gating event. Before reading any review output, each caller locates scripts and instructions in the absolute directory the harness reports for the installed `review-code` skill. The caller keeps that path because the environment may permit the installed symlink and restrict direct access to its target. `record.paths.skill_root` identifies the installation that produced the record. It can differ from the caller's path.
+`review-code-publish` runs the basic check and compares the live pull request head with the reviewed commit and batch before posting. It uses `--emit-batch --event` only for an authorized gating event. Before reading any review output, each caller locates scripts and instructions in the absolute directory the harness reports for the installed `review-code` skill. If the harness lists several copies, the caller uses one outside the reviewed checkout. The caller keeps that path because the environment may permit the installed symlink and restrict direct access to its target. `record.paths.skill_root` identifies the installation that produced the record. It can differ from the caller's path.
 
 ### What survives a follow-up
 

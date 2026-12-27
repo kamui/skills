@@ -15,7 +15,7 @@ A caller that resolved a reviewing app distinct from the pull request's author c
 A self-review always uses `COMMENT`.
 
 This workflow is one-shot: finish without pausing for reviewer preferences.
-Before reading anything the review returns, set `<review-code root>` to the absolute directory the harness lists for the installed `review-code` skill. If the list omits the path, use the directory the harness reports when you invoke `review-code` in Inspect. Keep the path as given, including symlinks. Never search the reviewed checkout for it or guess a sibling path. If `review-code` isn't installed, you can't resolve the directory, or it lacks `scripts/render_review.py`, stop with `missing-dependency: review-code`.
+Before reading anything the review returns, set `<review-code root>` to the absolute directory the harness lists for the installed `review-code` skill. If the harness lists several copies, use one outside the reviewed checkout. If the list omits the path, load `review-code` now in your own session, without starting a review. Read only the path the harness reports. Keep the path as given, including symlinks. Never search the reviewed checkout for it or guess a sibling path. If `review-code` isn't installed, you can't resolve the directory, or it lacks `scripts/render_review.py`, stop with `missing-dependency: review-code`.
 `record.paths.skill_root` is provenance only. Never use it to locate scripts or instructions, or reject a record just because the path differs.
 `review-bot` is optional. Its absence falls back to the authenticated user, records the reason in the report, and withholds gating; it never produces a missing-dependency stop.
 

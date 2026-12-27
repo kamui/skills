@@ -144,6 +144,20 @@ class TrustedValidator(unittest.TestCase):
                      if "`missing-dependency: review-code`" in line]
             self.assertTrue(any("lacks `scripts/render_review.py`" in stop for stop in stops), (path.parent.name, stops))
 
+    def test_both_callers_choose_the_installation_by_the_same_rule(self):
+        rules = {}
+        for path in (chains.IMPLEMENT, PUBLISHER):
+            found = re.findall(rf"set `{INSTALLED}`.*?`missing-dependency: review-code`\.", path.read_text(encoding="utf-8"))
+            self.assertEqual(len(found), 1, path)
+            rules[path.parent.name] = found[0]
+        self.assertEqual(rules["implement-publish"], rules["review-code-publish"])
+        for name, rule in rules.items():
+            with self.subTest(skill=name):
+                # A harness can list the reviewed checkout's own copy beside the installed one.
+                self.assertIn("outside the reviewed checkout", rule)
+                # A directory reported to a review child never reaches the caller, so the caller loads the skill.
+                self.assertIn("without starting a review", rule)
+
     def test_every_validator_and_reloaded_instruction_uses_the_installed_root(self):
         for path in CALLERS:
             text = path.read_text(encoding="utf-8")
