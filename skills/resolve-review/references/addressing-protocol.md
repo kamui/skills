@@ -12,7 +12,7 @@ Before choosing a disposition, rate each confirmed finding from code and callers
 
 **Likelihood.** Use the likeliest proven path. `normal` covers common mistakes, retries, timeouts and empty input. `rare` means uncommon but realistic. Races, crashes, eviction, expiry and failed calls are `rare`, even together. `contrived` needs hand-edited state or a deliberately odd name or value. Attacker input is never contrived.
 
-**Impact.** What fails for any supported caller when triggered? `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. Lost required output is at least material. If likelihood is unclear, impact decides. Rarity alone never lowers priority and affects action only under the follow-up rule below. Use the worst proven result across cases.
+**Impact.** What fails for any supported caller when triggered? `P0` is critical, `P1` serious or urgent, `P2` material and `P3` minor. Lost required output is at least material. If likelihood is unclear, impact decides. Rarity alone never lowers priority and affects action only under the follow-up rules below. Use the worst proven result across cases.
 
 A contrived case blocks only for `P0` or `P1` harm from security flaws, data loss or corruption someone could cause or suffer in practice. No exceptions apply, even for named requirements or lost tests.
 
@@ -27,14 +27,17 @@ If the pull request doesn't introduce, worsen or expose a defect, rate it option
 
 Maintainability, weak new tests, optional consistency and breaks confined to unsupported behavior are optional. First check whether extension rules cover the case without naming it.
 
-In a follow-up review, a newly raised `P2` finding with a `rare` trigger is optional even if another rating rule would make it blocking. Apply the usual rules to existing findings and to security, data loss, corruption, requirement breaches or lost regression protection.
+**Follow-up reviews.** Apply the usual rules to security, data loss, corruption, requirement breaches and lost regression protection. Otherwise these exceptions apply.
 
-Compare blocking effect only. For disposition and thread state, a finding blocks if the addresser's rating or the marker under Reading a finding blocks. Otherwise it's optional.
+- A new `P2` finding with a `rare` trigger is optional. This exception doesn't apply to existing findings.
+- A variant of a settled finding is optional if it occurs less often and has no worse outcome, even if both triggers are `normal`. Only the reviewer's `fixed`, `accepted` or `obsolete` verdict settles a finding. Apply the usual rules to `P0`, `P1` and regressions the fix caused in normal use.
+
+For disposition and thread state, a finding blocks if the addresser's rating or the marker under Reading a finding blocks. Otherwise it's optional.
 
 - Only you rate it blocking. Fix it or leave the thread open. Never decline on scope or preference or resolve without a fix.
 - Only you rate it optional. Use the rule for optional findings under Questions to decide whether to fix it or decline. Don't fix it just because the marker blocks. Never decline on scope or preference alone. If you decline, give evidence for the lower rating and leave the thread open for the reviewer or a person to settle.
 
-If you agree, proceed as usual. If you differ, every reply must give your rating (blocking or optional, priority, likelihood) and what in the code decided it. Preserve the marker, trailer and reply trailer format.
+Compare your priority with the posted priority when present. If priority or blocking effect differs, state the disagreement in every reply on that finding. Give your priority, likelihood and blocking effect and cite the code that decided your rating. Preserve the marker, trailer and reply trailer format.
 
 ## Reply comments
 
@@ -67,7 +70,11 @@ Judge whether each optional finding is worth fixing in this change. Proof alone 
 
 ## Thread state
 
-Pair each action with its confirmed replies and live work, never as a detached sweep of resolutions after the replies. Resolve when work is complete, including withdrawn or irrelevant items. When declining an optional finding, post the reason and resolve the thread. Outdated alone never proves a fix. Leave stale threads from earlier rounds to the reviewer. Keep a declined blocking finding open until the reviewer or a person settles it. Rating a finding defines optional and blocking. Keep `needs-info` and `blocked` items open. On a thread shared by several items, resolve only when every item allows it. Reopen the original thread with an explanation if a fix regressed, was undone or a reply overstated it.
+Pair each action with its confirmed replies and live work, never as a detached sweep of resolutions after the replies. Resolve when work is complete, including withdrawn or irrelevant items. When declining an optional finding, post the reason and resolve the thread. Outdated alone never proves a fix. Leave stale threads from earlier rounds to the reviewer.
+
+Keep `needs-info` and `blocked` items open. Keep unfixed blockers open even if only you rate them blocking. A declined blocker stays open until the reviewer or a person settles it. Reopen the original thread if a fix regressed, was undone or a reply overstated it.
+
+Resolve only when every item on the thread allows it. If any item must stay open, use `reopen` when `isResolved` is true and `none` when the thread is already open. Explain any reopening in the reply.
 
 ## Verdicts and the round cap
 
@@ -119,7 +126,8 @@ You are the reviewer. Work read-only: probe in a temporary directory, start no a
 
 1. Assess every concern and question yourself. Is it valid, does the final head settle it, and what does the change break in callers, boundaries or tests? Rate each confirmed finding yourself under Rating a finding. Recorded checks count at the head and inputs they name, so probe what they leave open.
 2. Submit that assessment, including your ratings, through the `drafts --assess` command printed below. It opens the proposed replies, waiting if they are still being written. Never look for them earlier. When only the drafts change later, run `drafts` without `--assess`.
-3. Check each claim, disposition, thread action and the summary against the code, the evidence, Thread state and Addressing summary. Whenever the addresser's rating differs from the marker, check the reply's stated rating against the code and verify the thread action. Block publication for an unsupported lower rating or a proposed resolution of a declined finding you rate blocking. For thread state, either the addresser's rating or the marker suffices to block. Declined optional findings resolve after posting the reason; declined blocking findings, `needs-info` and `blocked` items stay open; shared threads resolve only when every item allows it.
+3. Check the claims, dispositions and summary against the code, the evidence and Addressing summary. Check every reply for disagreements with the posted priority or blocking effect, even when both ratings imply the same action. Verify that the reply explains each disagreement and the code supports the stated rating. Block publication for a missing explanation or an unsupported lower rating.
+4. Check the resulting state of each thread under Thread state. Start with `isResolved` in the brief and apply the last row's action. Either the addresser's rating or the marker suffices to block. A declined finding you rate blocking must also stay open. Block publication if the plan closes a thread that must stay open or leaves it closed with `none`.
 
 The assessment is now recorded, so do not repeat it. Return `approved` with the head and digest, or the blocking problems with `file:line` evidence. Add only optional follow-ups and coverage gaps.
 
@@ -423,7 +431,7 @@ Use the host file writer to put one JSON object per fetched thread item in `writ
 - `id`: the ledger key, the finding id or the comment id.
 - `comment_id`: the thread's `firstCommentId`; `thread_id`: its node `id` from `threads.json`.
 - `body`: the drafted reply exactly as drafted, or null when this identity's reply on that item is already confirmed. A null body never excuses a missing reply.
-- `action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, for declined optional findings, and for a thread gone outdated or irrelevant whose work is complete; `reopen` for a thread resolved too early (the fix regressed, a later commit undid it, or a reply over-claimed), with the reply saying why; `none` for declined blocking findings, `needs-info`, and `blocked`. Outdated is a reason to resolve, not a new disposition.
+- `action`: `resolve` for `implemented`, `already-addressed`, and `answered` items, for declined optional findings, and for outdated or irrelevant threads whose work is complete. Outdated is never a disposition. If the thread must stay open under Thread state, use `reopen` if resolved and `none` if open. Explain any reopening in the reply.
 - `is_resolved` (optional): the thread's `isResolved` from `threads.json`, so an already-satisfied state is skipped rather than written again.
 
 When ledger items share one thread, only the thread's last row carries its `action`, and the earlier rows carry `none`; the action then waits until every reply on the thread is confirmed. The action is `reopen` when any item needs the thread reopened. Otherwise it is `none` when any item must stay open under Thread state, and `resolve` only when every item on the thread allows it. Each item keeps its own reply row.

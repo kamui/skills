@@ -14,7 +14,7 @@ One reviewer checks whether a change meets its requirements and is safe to merge
 | Branch selection, working-tree snapshots and diff delivery | [Local targets](references/local.md) and [review_context.py](scripts/review_context.py) |
 | Pull request inputs, pagination and issue collection | [Pull requests](references/pull-request.md) and [forge_packet.py](scripts/forge_packet.py) |
 | Requirements, versioned contracts, compatibility, tests and supplied checks | [Review evidence](references/review-evidence.md). [`implement-publish`](../implement-publish/SKILL.md) also uses its rules for supplied checks. |
-| Duplicate reviews, prior findings and delta scope | [Prior state](references/prior-state.md). `forge_packet.py` checks pull request identity. `render_review.py` checks local records. |
+| Duplicate reviews, prior findings and delta scope | [Prior state](references/prior-state.md). Keep its follow-up rating rules in sync with [Rating a finding](../resolve-review/references/addressing-protocol.md#rating-a-finding). `forge_packet.py` checks pull request identity. `render_review.py` checks local records. |
 | Record fields, validation, rendering and repairs | [Output](references/output.md) and [render_review.py](scripts/render_review.py) |
 | Publication events, replies and thread resolution | [Publication](../review-code-publish/references/publication.md) |
 

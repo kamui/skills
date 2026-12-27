@@ -14,7 +14,9 @@ Inspect the `delta-*` sections of the `--prior-head` store. Review `delta-diff` 
 
 When `ancestor: yes`, even on a full diff, report a new `consider` finding only if changes since the prior head introduce, worsen or expose it, no earlier review covered its file, or it comes from settling a prior question or `Unfinished verification` item. For candidates omitted under this limit, name the harm and cite `outside re-review scope` in `left_out`. A requested full re-review lifts the limit.
 
-Only `fixed`, `accepted` and `obsolete` settle a finding. A rarer variant with no worse outcome need not be reported and never blocks. Apply the usual rules instead for `P0`, `P1`, security, data loss, corruption, requirement breaches, lost regression protection or a regression the fix caused in normal use. A fix failing the original case stays `still-open` unless it reduces a blocker to a verified minor `P3`.
+Only `fixed`, `accepted` and `obsolete` settle a finding. A rarer variant with no worse outcome need not be reported and never blocks. Apply the usual rules instead for `P0`, `P1`, security, data loss, corruption, requirement breaches, lost regression protection or a regression the fix caused in normal use.
+
+If the fix fails on the original input, keep the finding `still-open` unless the evidence warrants `accepted` under Replies and classification. Accept a decline if you verify that what remains is `consider` at head. Apply the dispute rule to a declined finding that still blocks.
 
 In a follow-up, a new `P2` finding with a `rare` trigger is `consider`, whatever other action rule applies, except for security, data loss, corruption, requirement breaches or lost regression protection.
 
