@@ -75,6 +75,8 @@ The shared review core returns a validated record, emitted batch, and complete w
 
 A manual prompt or built-in reviewer can use the same review abilities. Choose `review-code` when the result needs to satisfy a standing contract: check promised outcomes beyond the diff, prove every blocking claim, disclose coverage and uncertainty, and preserve findings in a validated record across fixes. The model chooses the investigation and proof strategy. This is a workflow commitment, not a claim of higher recall or precision.
 
+Add `execution=none` to a `review-code` or `review-code-publish` request to review a change without running project code. The reviewer uses traces and supplied evidence. `finish-it` and `implement-publish` also accept `execution=none`, but it applies only to their `review-code` reviews. Implementation and `resolve-review` still run project code and checks.
+
 ### `review-code-publish`
 
 Invokes `review-code` with `mode: one-shot` to review the complete merge-base diff and publishes one forge-native review containing every proven finding worth raising. One integrated reviewer checks both implementation behavior and issue fit against the stated requirements, lists every way the change can fail before proving any, falsifies each candidate, and records a run or a complete trace behind every `must-fix`, security and compatibility finding. A mechanical validator checks the assembled payload before anything is written. `review-code/scripts/review_context.py` builds the changed-file manifest, function-context diff, and per-hunk ranges in one call.
@@ -83,7 +85,7 @@ A missing issue required by the repository workflow produces a `[Question]` inst
 
 Each finding has an impact priority and an action. `must-fix` blocks the merge, and `consider` is optional. The review reports minor defects as optional `P3` findings even when they are rare but plausible. It groups them in the review summary without opening threads. Contrived cases qualify only for real `P0` or `P1` security risks, data loss or corruption. The review reaches `Changes Requested`, `Incomplete`, `Needs Information`, or `Approved`, and reports its coverage. Publication is atomic against a freshly checked head; findings without an honest line anchor remain complete in the review body rather than being attached to unrelated code.
 
-Findings and questions are separate channels: behavior the review could not establish routes to a question instead of becoming a finding an agent would dutifully "fix", while a defect it showed whose reach depends on a platform publishes as a finding that states the condition. A run trailer records the workflow version and a context digest, so an unchanged pull request is reported rather than re-reviewed. This workflow was evaluated through successive prototypes before becoming the current review publisher.
+Findings and questions are separate channels: behavior the review could not establish routes to a question instead of becoming a finding an agent would dutifully "fix", while a defect it showed whose reach depends on a platform publishes as a finding that states the condition. A run trailer records the workflow version and a context digest, so an unchanged pull request is reported rather than re-reviewed unless you ask for a different `execution` setting. This workflow was evaluated through successive prototypes before becoming the current review publisher.
 
 It activates when a caller asks to review an issue-linked pull request and intends to post comments or a review to that pull request. Read-only review requests do not activate it. You can also invoke it directly:
 
@@ -198,7 +200,7 @@ The addresser evaluates every item against the current code and replies with one
 
 The reviewer submits one semantic status after coverage is known: `Changes Requested` for unsettled `must-fix` findings, `Incomplete` for unfinished material coverage or verification, `Needs Information` for an outcome-changing unanswered question, and `Approved` otherwise. Forge authorization controls only whether that status travels as `REQUEST_CHANGES`, `APPROVE`, or the default `COMMENT`; it never changes the conclusion.
 
-Each published review ends with a hidden `workflow=` trailer naming the version of the review rules. When the latest review at the current head carries the current version, the duplicate-review shortcut skips the pull request instead of reviewing it again. Raising the version after a rule change gives each open pull request one fresh review. [`DESIGN.md`](skills/review-code/DESIGN.md#current-mechanics) says when to raise it, and the [design history](docs/review-code/HISTORY.md#workflow-versions) says how to find what an earlier version changed.
+Each published review ends with a hidden `workflow=` trailer naming the version of the review rules. When the latest review at the current head carries the current version, the duplicate-review shortcut can reuse it. If you ask for a different `execution` setting, you get a new review. Raising the version after a rule change gives each open pull request one fresh review. [`DESIGN.md`](skills/review-code/DESIGN.md#current-mechanics) says when to raise it, and the [design history](docs/review-code/HISTORY.md#workflow-versions) says how to find what an earlier version changed.
 
 ## Review comments and replies
 

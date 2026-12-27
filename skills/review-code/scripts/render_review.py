@@ -41,6 +41,10 @@ establishes is named:
                        shows each unreviewed file's optional one-line reason.
     a local target     run.merged (false); it has no packet_context
     this run           record.paths private_dir, store, composition, skill_root
+    STORE              run.execution: `none` when the store was built with
+                       `--execution none`, else `auto`. For `none`, the
+                       finalizer rejects reviewer-executed checks and states in
+                       the summary that the review ran no project code
     RECORD             record.lineage: the prior's lineage plus the prior
 
 When the reviewer omits `record.repository`, the finalizer first uses the
@@ -112,7 +116,7 @@ and `still-open` replies. These fields never reach the payload.
 
 The composer renders the finding, question and observation syntax, trailers,
 the summary's status line, counts, indexes, sections, Mode line and run
-trailer (`workflow`, `packet_context`, `supplied_inputs`, `files`,
+trailer (`workflow`, `packet_context`, `supplied_inputs`, `execution`, `files`,
 `verification`, `coverage`) from the authored
 fields, checks every contradiction it can decide (run identity, anchors
 against the pinned manifest, priority and action, stable ids, status against
@@ -173,7 +177,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-62"
+WORKFLOW = "v5b-63"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -205,6 +209,7 @@ RUN_REQUIRED = (
     "workflow",
     "packet_context",
     "supplied_inputs",
+    "execution",
     "issues",
     "files",
     "verification",
@@ -361,6 +366,9 @@ def check_run_trailer(report: Report, location: str, raw: Any) -> dict[str, str]
     supplied = fields.get("supplied_inputs")
     if supplied is not None and supplied not in SUPPLIED_INPUTS:
         report.add(location, "trailer-grammar", f"`supplied_inputs={supplied}` must be one of {list(SUPPLIED_INPUTS)}")
+    execution = fields.get("execution")
+    if execution is not None and execution not in rc.EXECUTION:
+        report.add(location, "trailer-grammar", f"`execution={execution}` must be one of {list(rc.EXECUTION)}")
     for key in COVERAGE_FACTS:
         value = fields.get(key)
         if value is not None and value not in COVERAGE:
@@ -1013,6 +1021,7 @@ PRIOR_ACTIONS = ("must-fix", "consider", "question")
 FILE_SIDES = ("LEFT", "RIGHT", "UNKNOWN")
 MANIFEST_FILE_SIDES = {"D": "LEFT", "A": "RIGHT", "C": "RIGHT", "M": "RIGHT", "R": "RIGHT", "T": "RIGHT"}
 MODE_LINE = "**Mode:** Retrospective review of merged pull request."
+EXECUTION_LINE = "**Execution:** `none`. This review ran no project code."
 MINOR_NOTE = "These findings are optional. No human response is required."
 UNANCHORED_NOTE = (
     "The forge's review batch cannot carry a file subject, so each finding below carries its complete prose here."
@@ -1385,6 +1394,10 @@ def read_run(report: Report, run: Any) -> dict[str, Any] | None:
         report.add("run.supplied_inputs", "trailer-grammar",
                    f"`supplied_inputs={supplied}` contradicts {len(specs)} caller-supplied issue or spec identities in `specs`")
     fields["supplied_inputs"] = supplied
+    execution = run.get("execution", "auto")
+    if execution not in rc.EXECUTION:
+        report.add("run.execution", "trailer-grammar", f"`execution` must be one of {list(rc.EXECUTION)}, not `{execution!r}`")
+    fields["execution"] = execution
     for key in ("head", "base_sha", "merge_base"):
         value = run.get(key)
         if not isinstance(value, str) or not COMMIT_SHA_RE.match(value):
@@ -1740,6 +1753,8 @@ def compose_body(
     paragraphs = [first]
     if run["merged"]:
         paragraphs.append(MODE_LINE)
+    if run["execution"] == "none":
+        paragraphs.append(EXECUTION_LINE)
     reviewed = f"`{abbreviate(run['head'])}` against merge-base `{abbreviate(run['merge_base'])}`."
     issue_fit = summary["issue_fit"]
     if run["target_kind"] != "pull-request":
@@ -2038,6 +2053,7 @@ def check_prior(report: Report, prior: PriorState, run: dict[str, Any], record: 
     elif run.get("prior_head") is not None and prior["files"] != "complete":
         report.add("run.prior_head", "prior-record", "the prior record left a changed file unreviewed, so this run reviews the "
                    "full diff, not the delta")
+    check_execution(report, run, [fp.execution_of(prior["doc"]["run"])])
 
     rendered = {item["id"]: item for item in items if item["type"] in ("finding", "question")}
     classified: dict[str, dict[str, Any]] = {}
@@ -2072,6 +2088,13 @@ def check_prior(report: Report, prior: PriorState, run: dict[str, Any], record: 
         if entry not in outstanding and entry not in settled and entry not in checks:
             report.add("record.verification.outstanding", "prior-record", f"drops `{entry}`; outstanding work survives until a "
                        "task in this run, or a check it records at its head, settles it")
+
+
+def check_execution(report: Report, run: dict[str, Any], earlier: list[str]) -> None:
+    """A delta relies on the prior review for the rest of the change, so both must use one execution setting."""
+    if earlier and run["prior_head"] is not None and run["execution"] not in earlier:
+        report.add("run.prior_head", "run-identity", f"the prior review used `execution={earlier[0]}` and this run uses "
+                   f"`{run['execution']}`, so review the full diff and omit `run.prior_head`")
 
 
 def check_minor_priors(report: Report, packet: Any, store: Any, priors: list[tuple[str, dict[str, Any]]]) -> set[str]:
@@ -2323,6 +2346,9 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
         report.add("prior_items", "prior-record", "a local target carries prior state only from a prior record")
 
     minor_priors = prior["minor"] if prior is not None else check_minor_priors(report, packet, store, priors)
+    if prior is None and run is not None and isinstance(packet, dict):
+        trailers = [object_or_empty(fp.run_trailer(review["body"])) for review in fp.latest_reviews(packet)]
+        check_execution(report, run, [fp.execution_of(fields) for fields in trailers if fields.get("head") == run["prior_head"]])
     check_identities(report, [(l, f) for l, f, _t in findings], [(l, q) for l, q, _t in questions], priors,
                      carried=prior is not None, minor_priors=minor_priors)
     if store is None:
@@ -2348,7 +2374,7 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     trailer = (
         f"<!-- review-run head={run['head']} base-ref={run['base_ref']} base-sha={run['base_sha']} "
         f"merge-base={run['merge_base']} workflow={WORKFLOW} packet_context={run['packet_context']} "
-        f"supplied_inputs={run['supplied_inputs']} issues={run['issues']} files={run['files']} "
+        f"supplied_inputs={run['supplied_inputs']} execution={run['execution']} issues={run['issues']} files={run['files']} "
         f"verification={run['verification']} coverage={run['coverage']} -->"
     )
     verification = (record or {}).get("verification") or {}
@@ -2628,6 +2654,7 @@ def derive_run(report: Report, run: dict[str, Any], packet: Any, store: Any) -> 
     specs = run.get("specs", [])
     if isinstance(specs, list):
         settle(report, run, "supplied_inputs", "yes" if specs else "no", "run", "`run.specs`")
+    settle(report, run, "execution", fp.execution_of(context), "run", "the store")
 
 
 def derive_coverage(run: dict[str, Any], record: dict[str, Any]) -> None:
@@ -2689,6 +2716,10 @@ def expand_compact(report: Report, composition: dict[str, Any], store: Any, pack
         base_sha = text_or_none(run.get("merge_base"))
         for index, row in enumerate(checks):
             if not isinstance(row, dict):
+                continue
+            if run.get("execution") == "none" and ("ran_at_head" in row or row.get("outcome") == "reviewer-executed"):
+                report.add(f"record.check_evidence[{index}]", "check-evidence", "with `execution=none`, record only supplied check "
+                           "results. Put required checks without evidence in `verification.outstanding`")
                 continue
             if "ran_at_head" in row:
                 if set(row) != {"ran_at_head", "result"}:

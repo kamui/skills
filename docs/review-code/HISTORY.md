@@ -1826,3 +1826,7 @@ Callers ran `render_review.py` from `record.paths.skill_root` because the enviro
 A `textconv` filter that sorted lines could hide a change in build order. An external diff helper could suppress the entire patch. Both review and addressing diffs now disable those helpers and include changes outside the current directory. The scripts turn off color to read patch headers reliably. Each submodule update gets its own diff block even when Git would ignore it. [Issue #504](https://github.com/kamui/skills/issues/504)
 
 Git can also label source as binary. `review_context.py` and `round.py brief` now recover the patch or tell the reviewer how to read the omitted text. For UTF-16 text with a byte order mark, both give a command to decode it with `iconv`. When the review store has a `no patch` note, the finalizer requires explicit file rows.
+
+## Reviewing without running project code (`v5b-63`)
+
+Users can ask for `execution=none` to review a change before they trust it enough to run it. The reviewer uses traces and supplied evidence. Changing the setting requires the full diff because a delta relies on the prior review for the rest of the change. [Issue #505](https://github.com/kamui/skills/issues/505)

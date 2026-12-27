@@ -23,6 +23,10 @@ If the harness refuses a command, stop that action and report the exact command 
 
 ## Inspect
 
+For `execution=auto|none`, use the caller's or user's explicit choice for this run, then trusted user-global instructions, then `auto`.
+Pass the setting to the review child separately from the review instructions, including on every resumed, replacement or follow-up review.
+The setting alone leaves the duplicate-review shortcut on. `review-code` compares it with the prior review's setting.
+
 Invoke `review-code` from `<review-code root>` with `mode: one-shot`, the explicit pull-request target (coordinate, URL, or current branch's open pull request), any user-supplied issues or spec, the user's review instructions verbatim, such as a full re-review or a named risk, and the duplicate-review shortcut on only when the user gave no review instructions.
 `review-code` follows those instructions over its defaults.
 Pass through supplied phase-1 packets, reviewer identity, focused-test policy, and check evidence under its Inputs table when provided.

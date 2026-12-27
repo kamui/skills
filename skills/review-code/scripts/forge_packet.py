@@ -17,7 +17,7 @@ Usage:
     python3 scripts/forge_packet.py later-state packet.json --review ID
         [--after ISO-8601]
     python3 scripts/forge_packet.py shortcut packet.json --review ID
-        --merge-base SHA --supplied-inputs yes|no
+        --merge-base SHA --supplied-inputs yes|no --execution auto|none
 
 `fetch` runs the root query, then one continuation query per bounded
 connection whose `pageInfo.hasNextPage` is true, following each `endCursor`
@@ -73,7 +73,8 @@ reads the candidate's `review-run` trailer from its body and prints one
 `identity` line per mismatch: head, base ref and SHA against the packet,
 merge-base against `--merge-base`, workflow against `render_review.WORKFLOW`,
 `packet_context` against the digest this script computes from the packet, and
-`supplied_inputs=no` required of both the trailer and `--supplied-inputs`. A
+`supplied_inputs=no` required of both the trailer and `--supplied-inputs`, and
+`execution` against `--execution`, where a trailer without it counts as `auto`. A
 trailer without `packet_context` and `supplied_inputs`, such as an older one
 carrying only `context=`, names the absent marker and never qualifies. The
 `later-state` lines follow. Exit 0 permits the shortcut; exit 1 prints what
@@ -1321,7 +1322,12 @@ def run_trailer(body: str) -> Optional[dict[str, str]]:
     return dict(token.partition("=")[::2] for token in matches[-1].group(1).split())
 
 
-def shortcut(packet: dict[str, Any], review_id: str, merge_base: str, supplied_inputs: str) -> list[str]:
+def execution_of(fields: Mapping[str, Any]) -> Any:
+    """The execution setting in a run trailer, record or store. A missing setting counts as `auto`."""
+    return fields.get("execution", "auto")
+
+
+def shortcut(packet: dict[str, Any], review_id: str, merge_base: str, supplied_inputs: str, execution: str) -> list[str]:
     """Why the candidate review cannot stand in for this run, one line each; empty when the shortcut applies."""
     import render_review  # the workflow constant; imported late because render_review imports this module
 
@@ -1348,6 +1354,9 @@ def shortcut(packet: dict[str, Any], review_id: str, merge_base: str, supplied_i
         identity.append(f"identity supplied_inputs: review {review_id} used caller-supplied issues or specs")
     if supplied_inputs != "no":
         identity.append("identity supplied_inputs: this run has caller-supplied issues or specs")
+    if execution_of(fields) != execution:
+        identity.append(f"identity execution: review {review_id} used {execution_of(fields)} and this run uses {execution}, "
+                        "so review the full diff and omit `run.prior_head`")
     return identity + lines
 
 
@@ -1375,6 +1384,7 @@ def main() -> int:
     shortcut_parser.add_argument("--merge-base", required=True, help="this run's full merge-base SHA")
     shortcut_parser.add_argument("--supplied-inputs", required=True, choices=("yes", "no"),
                                  help="whether this run has caller-supplied issues or specs")
+    shortcut_parser.add_argument("--execution", required=True, choices=("auto", "none"), help="this run's execution setting")
     args = parser.parse_args()
 
     if args.command is None:
@@ -1405,7 +1415,7 @@ def main() -> int:
         if not isinstance(saved, dict):
             raise PageError(f"{args.packet}: packet must be a JSON object")
         if args.command == "shortcut":
-            lines = shortcut(saved, args.review, args.merge_base, args.supplied_inputs)
+            lines = shortcut(saved, args.review, args.merge_base, args.supplied_inputs, args.execution)
         else:
             lines = later_state(saved, args.review, args.after)
             for line in minor_lines(saved, args.review):

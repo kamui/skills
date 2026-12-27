@@ -66,3 +66,11 @@ These rules cover all text the author reads, including replacements and question
 - Location outside the changed files: set `at` to the changed lines that cause the failure. {unplaced}
 
 Settle what only a run can decide in at most one probe script. For each candidate you probe, test its trigger and result as written. Compare its observed and recorded results. If the probe shows no failure, drop the candidate or narrow it to what fails. If it shows the failure but not the recorded cause, state only the failure. Use `{record}` for any failure you find now. Then finalize with one answer per candidate.
+
+## Inspection only
+
+With `execution=none`, run no project code for verification. Skip tests, probes, builds, installs and setup, even when Tighten or another instruction calls for them. Git, trusted review scripts and data collection still run. The usual rules for refusals, isolation, timeouts and evidence apply.
+
+Use traces and supplied evidence. If only a run could settle a claim, keep the narrower failure you can prove or ask a question.
+
+`none` adds no requirements. A check is not `outstanding` just because you did not run it. If another rule requires a check and no evidence covers it, put it in `verification.outstanding` and apply the usual status rules.

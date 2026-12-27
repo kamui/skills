@@ -13,7 +13,8 @@ GraphQL queries and pin what issues #132 and #357 require of it:
   canonical order;
 - the duplicate-review shortcut refuses a deleted issue comment, an added or
   removed older linked issue, supplied specs in either run, a trailer without the
-  new markers or with only the older `context=`, and accepts equal complete inputs;
+  new markers or with only the older `context=`, another execution setting, and
+  accepts equal complete inputs;
 - two-page outer (reviews) and nested (issue comments, thread replies)
   connections merge to a complete packet;
 - duplicate items at a page boundary collapse by stable id, and a duplicate
@@ -829,13 +830,14 @@ def case_packet_context_sensitivity(directory: Path) -> None:
         if changed(mutate) != base:
             fail(case, f"{name} is outside the intent but changed the digest")
     result = run("shortcut", write(directory, "bad-packet.json", {"schema": "forge-packet/0"}), "--review", "900",
-                 "--merge-base", "c" * 40, "--supplied-inputs", "no")
+                 "--merge-base", "c" * 40, "--supplied-inputs", "no", "--execution", "auto")
     if result.returncode != 2:
         fail(case, f"a packet of another schema must exit 2, got {result.returncode}: {result.stdout!r}")
 
 
 def trailer(digest_value: Optional[str], supplied: Optional[str] = "no", *, workflow: Optional[str] = None,
-            context: Optional[str] = None, head: str = "a" * 40, merge_base: str = "c" * 40) -> str:
+            context: Optional[str] = None, head: str = "a" * 40, merge_base: str = "c" * 40,
+            execution: Optional[str] = None) -> str:
     fields = [f"head={head}", "base-ref=main", f"base-sha={'b' * 40}", f"merge-base={merge_base}",
               f"workflow={workflow or render_review.WORKFLOW}"]
     if context is not None:
@@ -844,6 +846,8 @@ def trailer(digest_value: Optional[str], supplied: Optional[str] = "no", *, work
         fields.append(f"packet_context={digest_value}")
     if supplied is not None:
         fields.append(f"supplied_inputs={supplied}")
+    if execution is not None:
+        fields.append(f"execution={execution}")
     return "**Approved (advisory)** — no findings.\n\n<!-- review-run " + " ".join(fields + ["issues=acme/payments#123", "coverage=complete"]) + " -->"
 
 
@@ -868,15 +872,20 @@ def case_shortcut(directory: Path) -> None:
     count = 0
 
     def shortcut(body: str, comments: list[int] = (42, 7), extra_issues: tuple[int, ...] = (), supplied: str = "no",
-                 merge_base: str = "c" * 40) -> subprocess.CompletedProcess[str]:
+                 merge_base: str = "c" * 40, execution: str = "auto") -> subprocess.CompletedProcess[str]:
         nonlocal count
         count += 1
         path = write(directory, f"shortcut-{count}.json", normalize(case, directory, {f"now-{count}.json": pages(list(comments), extra_issues, body)}))
-        return run("shortcut", path, "--review", "900", "--merge-base", merge_base, "--supplied-inputs", supplied)
+        return run("shortcut", path, "--review", "900", "--merge-base", merge_base, "--supplied-inputs", supplied, "--execution", execution)
 
     same = shortcut(trailer(prior))
     if same.returncode != 0 or same.stdout:
         fail(case, f"equal complete inputs must qualify, got {same.returncode}: {same.stdout!r}")
+    # A trailer without the field reviewed as `auto`. Repeating a setting keeps the shortcut.
+    for recorded, setting in ((None, "auto"), ("auto", "auto"), ("none", "none")):
+        again = shortcut(trailer(prior, execution=recorded), execution=setting)
+        if again.returncode != 0 or again.stdout:
+            fail(case, f"{recorded} then {setting} must qualify, got {again.returncode}: {again.stdout!r}")
     expectations = [
         ("deleted older issue comment", shortcut(trailer(prior), comments=[42]), "identity packet_context:"),
         ("added older linked issue", shortcut(trailer(prior), extra_issues=(124,)), "identity packet_context:"),
@@ -889,6 +898,10 @@ def case_shortcut(directory: Path) -> None:
         ("no trailer", shortcut("Looks fine."), "carries no review-run trailer"),
         ("other workflow", shortcut(trailer(prior, workflow="v5b-24")), "identity workflow:"),
         ("other merge-base", shortcut(trailer(prior), merge_base="d" * 40), "identity merge-base:"),
+        ("none after an unrecorded setting", shortcut(trailer(prior), execution="none"), "review the full diff"),
+        ("none after auto", shortcut(trailer(prior, execution="auto"), execution="none"), "review the full diff"),
+        ("auto after none", shortcut(trailer(prior, execution="none")), "review the full diff"),
+        ("auto after none at another head", shortcut(trailer(prior, execution="none", head="e" * 40)), "review the full diff"),
         ("other head", shortcut(trailer(prior, head="e" * 40)), "identity head:"),
     ]
     for name, result, needle in expectations:
@@ -900,7 +913,7 @@ def case_shortcut(directory: Path) -> None:
     edited = pages([42, 7], body=trailer(prior))
     edited["data"]["repository"]["pullRequest"]["closingIssuesReferences"]["nodes"][0]["lastEditedAt"] = AFTER
     path = write(directory, "edited.json", normalize(case, directory, {"edited-page.json": edited}))
-    result = run("shortcut", path, "--review", "900", "--merge-base", "c" * 40, "--supplied-inputs", "no")
+    result = run("shortcut", path, "--review", "900", "--merge-base", "c" * 40, "--supplied-inputs", "no", "--execution", "auto")
     if result.returncode != 1 or "issue acme/payments#123 edited" not in result.stdout:
         fail(case, f"a later issue edit must still defeat the shortcut, got {result.returncode}: {result.stdout!r}")
 
@@ -1128,7 +1141,7 @@ def case_fetch_failures(directory: Path) -> None:
         if f"gap " not in result.stdout or not any(needle in line for line in result.stdout.splitlines()):
             fail(case, f"stdout does not print the gap {needle!r}")
     single, whole, _ = fetch(directory, "whole", {"root": ok(complete)})
-    shortcut = ("shortcut", "--review", "900", "--merge-base", "c" * 40, "--supplied-inputs")
+    shortcut = ("shortcut", "--review", "900", "--merge-base", "c" * 40, "--execution", "auto", "--supplied-inputs")
     allowed = run(shortcut[0], str(whole / "packet.json"), *shortcut[1:], "no")
     refused = run(shortcut[0], str(private / "packet.json"), *shortcut[1:], "no")
     supplied = run(shortcut[0], str(whole / "packet.json"), *shortcut[1:], "yes")

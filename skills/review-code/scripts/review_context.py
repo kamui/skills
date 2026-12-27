@@ -138,6 +138,10 @@ batch. A chunk too large to fit with its label needs an explicit --chunk read.
 Reads that mark chunks hold a lock on FILE, so --next calls issued together each
 print a different batch.
 
+`--execution none` with --store saves the setting for the finalizer and prints the
+rules for a review that runs no project code, again with the tightening rules.
+Without it the store holds `auto`. Snapshots and data collection do not change.
+
 The search keeps its candidates in the store, as candidates.py describes.
 `--brief A` prints the first search brief and the command that records its list,
 and a build with --store can add it after the diff, inside the same bound.
@@ -222,6 +226,8 @@ NUMBERS_NOTE = "note: each line starts with its number at the head. `b` marks a 
 OUTPUT_LIMIT = 30000  # characters of command output Claude Code shows in full
 DiffSection = Literal["diff", "delta-diff"]
 BlobKind = Literal["text", "utf-16", "binary"]
+Execution = Literal["auto", "none"]
+EXECUTION: tuple[Execution, ...] = ("auto", "none")
 SECTIONS: tuple[DiffSection, ...] = ("diff", "delta-diff")
 
 
@@ -322,6 +328,7 @@ class TargetFields(TypedDict, total=False):
     base_sha: str
     target: str
     commit_messages: str
+    execution: Execution
     snapshot: Snapshot
     delta: Delta
 
@@ -1557,6 +1564,8 @@ def validate_context(context: Mapping[str, object]) -> None:
             or not all(isinstance(context[k], str) for k in ("repository", "target", "base_ref", "base_sha", "commit_messages")
                        if k in context)):
         raise InputError("invalid stored revision or target metadata")
+    if context.get("execution", "auto") not in EXECUTION:
+        raise InputError("invalid stored execution setting")
     history, ranges = context.get("history"), context.get("ranges")
     if not isinstance(history, list) or not all(isinstance(h, dict) and isinstance(h.get("path"), str)
                                                 and string_list(h.get("commits")) for h in history):
@@ -2000,6 +2009,11 @@ def store_view(
 # --- Search steps ------------------------------------------------------------
 
 
+def inspection_only(context: Mapping[str, object]) -> str:
+    """The inspection rules for `execution=none`, or an empty string for `auto`."""
+    return "\n" + candidates.section("Inspection only") if context.get("execution") == "none" else ""
+
+
 def step_command(path: str, section: DiffSection, letter: str, reader: bool) -> str:
     """The command that records list `letter`, ready to paste."""
     return " ".join(["python3", shlex.quote(os.path.abspath(__file__)), "--from", shlex.quote(os.path.abspath(path)),
@@ -2091,7 +2105,7 @@ def search_step(store: Store, path: str, section: DiffSection, reader: bool, bri
     if missing:
         raise OutOfOrder("\n".join(f"list {name} is not recorded; follow that brief yourself: run this script with "
                                    f"--from {shlex.quote(os.path.abspath(path))}{hint} --brief {name}" for name in missing[:1]))
-    return candidates.tighten(store, again), 0
+    return candidates.tighten(store, again) + inspection_only(context), 0
 
 
 # --- Command line ------------------------------------------------------------
@@ -2127,6 +2141,11 @@ def main() -> int:
         "--store",
         metavar="FILE",
         help="persist the complete context to this private file and bound the output",
+    )
+    parser.add_argument(
+        "--execution",
+        choices=EXECUTION,
+        help="with --store: `none` runs no project code (default auto)",
     )
     parser.add_argument(
         "--chunk-bytes",
@@ -2183,6 +2202,8 @@ def main() -> int:
         parser.error("--reader requires --from with --brief or --record")
     if arguments.chunk_bytes is not None and arguments.chunk_bytes < 1:
         parser.error("--chunk-bytes must be at least 1")
+    if arguments.execution and not arguments.store:
+        parser.error("Use --execution only with --store. --from reads the saved setting")
     if arguments.worktree and (arguments.head or arguments.store_from):
         parser.error("--worktree cannot be combined with --head or --from")
     if arguments.base and arguments.merge_base:
@@ -2277,6 +2298,8 @@ def main() -> int:
         )
         if snapshot is not None:
             context["snapshot"] = snapshot
+        if arguments.store:
+            context["execution"] = arguments.execution or "auto"
         if not arguments.path and not arguments.store:
             if arguments.json:
                 print(json.dumps(context, ensure_ascii=False, indent=2))
@@ -2291,6 +2314,8 @@ def main() -> int:
             sys.stdout.write(render_view(live_view(context, arguments.path, None, None, arguments.json), arguments.json))
             return 0
         tail = "" if "repository" in context or arguments.json else NO_REPOSITORY_NOTE
+        if not arguments.json:
+            tail += inspection_only(context)
         if arguments.brief:
             tail += "\n" + search_step(store, arguments.store, "diff", False, "A", None)[0]
         sys.stdout.write(bounded_output(store, arguments.json, lambda reserve: live_view(

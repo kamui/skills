@@ -19,6 +19,8 @@ Before implementing, set `<review-code root>` to the absolute directory the harn
 
 Work on a branch suitable as a pull-request head, never the base. Leave issue status, labels, and assignees alone.
 
+For `execution=auto|none`, use the caller's or user's explicit choice for this run, then trusted user-global instructions, then `auto`. This setting covers only the review. Still run the project's checks during implementation.
+
 ## Implement and keep evidence
 
 Complete the requested behavior and commit it. Run the repository's documented checks for affected behavior and its dependents. Choose further checks and acceptance exercises by the change's risks, verifying more broadly where impact is uncertain.
@@ -30,6 +32,8 @@ Keep a compact evidence summary under the Supplied checks section of `review-cod
 Everything stays local until the gate passes.
 
 Use a fresh-context reviewer that has not seen the implementation conversation. Honor a reviewer tier the caller names, and keep the selected tier for every continuation.
+
+Pass `execution` as a separate input to every reviewer, including on resumed, replacement and follow-up reviews.
 
 Before dispatching or continuing a review, choose a route that returns the completed result while you stay active: a foreground result, or a dispatch followed by a supported wait. An acknowledgment or agent identifier is not completion. With no such route, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to obtain one.
 
