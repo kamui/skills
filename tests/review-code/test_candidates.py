@@ -467,6 +467,22 @@ class Candidates(unittest.TestCase):
         self.assertEqual([(item["anchor"]["path"], item["anchor"]["start_line"]) for item in self.payload()],
                          [found or ("foo:1", 1) for found in wanted.values()])
 
+    def test_locations_are_literal_before_row_and_code_formatting(self):
+        names = ["|name", " name", "~~~guide", "```guide"]
+        self.commit({name: "one\n" for name in ["name", *names]}, "Literal paths")
+        self.both([line(f"{name}:1", "A caller passes `a | b`.") for name in names])
+        items = self.lists()["A"]["items"]
+        self.assertEqual([(i["path"], i["placed"]) for i in items], [(name, True) for name in names])
+        keep = {"keep": "P3 consider bug normal"}
+        for explicit in (False, True):
+            self.finalize({f"A{n}": {**keep, "at": f"{name}:1"} if explicit else keep for n, name in enumerate(names, 1)})
+            self.assertEqual([item["anchor"]["path"] for item in self.payload()], names)
+
+        self.both([line("|cart.py:7"), line(" cart.py:7")])
+        self.assertEqual([(i["path"], i["placed"]) for i in self.lists()["A"]["items"]], [("|cart.py:7", False), (" cart.py:7", False)])
+        out = self.finalize({"A1": keep, "A2": keep}, code=1)
+        self.assertEqual(out.count("add `at`"), 2)
+
     def test_a_row_with_the_fields_of_a_candidate_is_one(self):
         """The file a row names may look like list syntax, and may be changed or not. The row reads the same."""
         rows = [row for name in ("none", "A1") for row in (line(name), line(name, "Again.", "Wrong.", "Fix it.", "Is it?"))]
@@ -769,6 +785,16 @@ class Candidates(unittest.TestCase):
         self.both((line(), line(fix="Two."), line(fix="Three.")), (line(), line(fix="Five."), line(fix="Six.")))
         self.finalize(answers, status="Changes Requested")
         self.assertEqual([(item["priority"], item["action"]) for item in self.payload() if item["type"] == "finding"], [("P1", "must-fix"), ("P3", "consider")])
+
+    def test_question_text_that_opens_with_a_fence_stays_a_block(self):
+        self.both()
+        for fence in ("~~~", "```"):
+            block = f"{fence}\nIt always fails.\n{fence}"
+            self.finalize({"A1": {"question": "Is it meant?", "evidence": f"{block}\nThe log shows this.", "settled_by": f"{block}\nThe author."}},
+                          status="Needs Information")
+            markdown = self.payload()[0]["markdown"]
+            self.assertIn(f"**Evidence:**\n{block}\nThe log shows this.\n\n**Why it matters:** Possible failure:", markdown)
+            self.assertIn(f".**\n{block}\nThe author.", markdown)
 
     def test_unusable_repair_site_is_named(self):
         self.both((line(), line(fix="Two."), line(fix="Three.")))

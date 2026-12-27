@@ -1148,6 +1148,11 @@ def render_finding_prose(prose: dict[str, str | None]) -> str:
     return "\n\n".join([" ".join(words), *blocks])
 
 
+def after_label(label: str, text: str) -> str:
+    """The text after its label, on the next line when it opens with a fence, which is no fence in mid-line."""
+    return label + ("\n" if re.match(r" {0,3}(?:`{3}|~{3})", text) else " ") + text
+
+
 def after_title(change: str, title: str) -> str | None:
     """The change without a first sentence that the title already states, or None when nothing else is left."""
     rest = change[len(title):]
@@ -1276,9 +1281,9 @@ def compose_question(report: Report, location: str, question: Any, head: str) ->
     markdown = "\n\n".join(
         [
             f"**[Question] {title}**",
-            f"**Evidence:** {prose['evidence']}",
-            f"**Why it matters:** {prose['why_it_matters']}",
-            f"**{QUESTION_FRAMING}.** {prose['answer']}",
+            after_label("**Evidence:**", prose["evidence"]),
+            after_label("**Why it matters:**", prose["why_it_matters"]),
+            after_label(f"**{QUESTION_FRAMING}.**", prose["answer"]),
         ]
     )
     return {

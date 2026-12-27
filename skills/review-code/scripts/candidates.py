@@ -171,7 +171,7 @@ def changed_files(store: Any, blocks: Iterable[Any], section: str) -> dict[str, 
 
 def parse_place(text: str, files: dict[str, Any]) -> dict[str, Any]:
     """The one place a location's text names. No other file changes which one, but a changed file named like a line refuses it."""
-    match = PLACE.fullmatch(text.strip())
+    match = PLACE.fullmatch(text)
     row = files.get(match["path"]) if match else None
     if match is None or row is None:
         raise BadLine(f"`{match['path'] if match else text}` is not a changed file")
@@ -208,10 +208,18 @@ def place_text(item: dict[str, Any]) -> str:
 
 
 def split_fields(line: str) -> list[str]:
-    line = re.sub(r"^\|\s*|\s*\|$", "", line.strip())
-    cuts = [(match.start(), match.end()) for match in re.finditer(r"\s\|(?=\s|$)", mask(line))]
-    starts, ends = [0, *(end for _start, end in cuts)], [*(start for start, _end in cuts), len(line)]
-    return [line[start:end].strip() for start, end in zip(starts, ends)]
+    separator = re.compile(r"\s\|(?=\s|$)")
+    fields = separator.split(line, maxsplit=1)
+    if len(fields) == 1:
+        return fields
+    rest = re.sub(r"\s*\|$", "", fields.pop().rstrip())
+    masked = CODE_SPAN.sub(lambda match: "\0" * len(match[0]), rest)
+    start = 0
+    for cut in separator.finditer(masked):
+        fields.append(rest[start:cut.start()].strip())
+        start = cut.end()
+    fields.append(rest[start:].strip())
+    return fields
 
 
 def parse_lines(text: str, files: dict[str, Any]) -> tuple[list[dict[str, Any]], Optional[str], list[str]]:
@@ -451,7 +459,7 @@ def build(decisions: Any, store: Any, prior_items: Any, blocks: Iterable[Any], d
         place = item
         if "at" in answer or not item["placed"]:
             try:
-                place = parse_place(text_of(answer, "at", item["path"]), files)
+                place = parse_place(answer.get("at", item["path"]), files)
             except BadLine as error:
                 problem(name, f"{error}; add `at` with the changed lines that cause the failure, as `path:start-end`")
                 continue
