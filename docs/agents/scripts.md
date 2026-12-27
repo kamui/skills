@@ -42,7 +42,7 @@ A script does mechanical work: builds a prompt, validates a payload, hashes cont
 
 - It runs `openssl dgst -sha256 -sign <key>` as a subprocess for the RS256 JWT signature. The standard library has no RSA, so the skill declares `openssl` in place of `git` in its `compatibility` field.
 - It makes its own forge HTTPS calls through `urllib.request` instead of leaving forge calls to `gh` in `SKILL.md` steps: a JWT is not a `gh` credential. `curl` is not used, so no dependency is added. A TLS verification failure exits 2 with a one-line hint naming `Install Certificates.command` and `SSL_CERT_FILE`.
-- Its stdout carries only the token, and every failure reason, exit 1 or 2, goes to stderr. Consumers capture stdout as the token and discard it on failure, so a reason on stdout would be swallowed.
+- In token mode stdout carries only the token, and every failure reason, exit 1 or 2, goes to stderr. In identity handoff mode the JSON packet carries either the resolved app or the authenticated-user fallback and its reason. Consumers capture stdout as the token and discard it on failure, so a reason on stdout would be swallowed.
 
 A dependent reaches this script only through the review-token command returned by `review-bot`, which names the installed skill's own absolute path; no dependent writes a path to it.
 

@@ -17,7 +17,7 @@ Reuse the caller's recorded fallback, or its resolution explicitly obtained from
 
 For standalone resolution, invoke the installed `review-bot` Resolve entry point (`whoami --tracker`) with the base repository from the forge, including for fork PRs. Use only the login and command the helper returns. If the helper is absent or unavailable, record the reason and publish as the authenticated user with gating withheld (`COMMENT`). Once an app has resolved, a token refused at publication stops the write.
 
-Use `publication.base_repo` for `<base-repo>` and `publication.token_command` for `tok` in the write blocks.
+Confirm that the installed helper's configured API serves the target forge before using its app credential. If the configured API serves a different forge, record the unavailable provider and use the authenticated-user fallback. Use the hostname from the forge PR URL for `<forge-host>`, `publication.base_repo` for `<base-repo>` and `publication.token_command` for `tok` in the write blocks.
 
 Both shell blocks below carry that command in `tok`, which they assign empty: fill it in when a reviewing app publishes, and leave it empty to publish as the authenticated user. Each block runs it through `sh -c` and exports the token it prints, rather than expanding a command prefix in command position: an unquoted multiword expansion splits into words under `sh`, `bash`, and `dash` but not under `zsh`, where the whole string is read as one command name. Keeping the token in the environment also keeps it out of `argv`.
 
@@ -28,9 +28,9 @@ Every login comparison against this identity ignores a trailing `[bot]`: REST re
 A review published under a reviewing app is not a self-review, so the event table's gating events are available to it once the caller's packet carries that authorization. A gating event stands until a later review from the same identity replaces it or it is dismissed; a subsequent `COMMENT` leaves it standing. Dismiss a superseded gate with that token in the environment, as one `sh -c` command:
 
 ```sh
-GH_REPO=<base-repo> sh -c 'GH_TOKEN=$(<review-token command>) || { echo "the review-token command failed; nothing was dismissed"; exit 3; }
+GH_HOST=<forge-host> GH_REPO=<forge-host>/<base-repo> sh -c 'GH_TOKEN=$(<review-token command>) || { echo "the review-token command failed; nothing was dismissed"; exit 3; }
 [ -n "$GH_TOKEN" ] || { echo "the review-token command printed no token; nothing was dismissed"; exit 3; }
-export GH_TOKEN
+export GH_TOKEN GH_ENTERPRISE_TOKEN="$GH_TOKEN"
 gh api --method PUT "repos/{owner}/{repo}/pulls/<pr>/reviews/<review id>/dismissals" -f message="$1" -f event=DISMISS' _ '<why>'
 ```
 
@@ -73,7 +73,7 @@ Run the head re-fetch, the equality check, and the single review POST as one she
 
 ```sh
 d=<private-dir> pr=<pr> reviewed=<reviewed head>
-export GH_REPO=<base-repo>
+export GH_HOST=<forge-host> GH_REPO=<forge-host>/<base-repo>
 tok=  # the review-token command when a reviewing app publishes; empty publishes as the authenticated user
 a=$(mktemp -d "$d/post.XXXXXX") || { echo "preflight failed: no attempt directory under $d; nothing was written"; exit 3; }
 gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.sha > "$a/head.part" 2> "$a/head.stderr"
@@ -95,7 +95,7 @@ fi
 mv "$a/head.part" "$a/head.txt"
 if [ -n "$tok" ]; then
   GH_TOKEN=$(sh -c "$tok" 2> "$a/reviewer.stderr") || GH_TOKEN=
-  export GH_TOKEN
+  export GH_TOKEN GH_ENTERPRISE_TOKEN="$GH_TOKEN"
   if [ -z "$GH_TOKEN" ] || ! gh api "repos/{owner}/{repo}" --silent 2>> "$a/reviewer.stderr"; then
     echo "preflight failed: the review-token command yielded no usable token; nothing was written; attempt files in $a"; cat "$a/reviewer.stderr"; exit 3
   fi
@@ -114,10 +114,10 @@ A `preflight failed` line with exit 3 marks the freshness route. The block takes
 
 ## Authorized gating emission
 
-`review-code` returns the advisory `COMMENT` batch. Select the event with the reviewed status in `status`, the caller’s explicit authorization in `gating_authorized` (`yes` or `no`) and the identity packet’s `publication.source` in `source`:
+`review-code` returns the advisory `COMMENT` batch. Select the event with the reviewed status in `review_status`, the caller’s explicit authorization in `gating_authorized` (`yes` or `no`) and the identity packet’s `publication.source` in `source`:
 
 ```sh
-case "$source/$gating_authorized/$status" in
+case "$source/$gating_authorized/$review_status" in
   "installed-review-bot/yes/Approved") echo APPROVE ;;
   "installed-review-bot/yes/Changes Requested") echo REQUEST_CHANGES ;;
   *) echo COMMENT ;;
@@ -144,7 +144,7 @@ Write `<private-dir>/writes.jsonl` once, one JSON object per prior item per line
 
 ### Thread write loop
 
-Run as one shell invocation after replacing `<private-dir>` and `<pr>`:
+Run as one shell invocation after replacing `<private-dir>`, `<pr>`, `<forge-host>` and `<base-repo>`:
 
 ```sh
 d=<private-dir> pr=<pr>
@@ -434,11 +434,11 @@ while [ "$i" -lt "$n" ]; do
 done
 w summary
 SH
-export GH_REPO=<base-repo>
+export GH_HOST=<forge-host> GH_REPO=<forge-host>/<base-repo>
 tok=  # the review-token command when a reviewing app publishes; empty publishes as the authenticated user
 if [ -n "$tok" ]; then
   GH_TOKEN=$(sh -c "$tok" 2> "$d/reviewer.stderr") || GH_TOKEN=
-  export GH_TOKEN
+  export GH_TOKEN GH_ENTERPRISE_TOKEN="$GH_TOKEN"
   if [ -z "$GH_TOKEN" ] || ! gh api "repos/{owner}/{repo}" --silent 2>> "$d/reviewer.stderr"; then
     echo "the review-token command yielded no usable token; no reply or resolution was written"
     cat "$d/reviewer.stderr"; exit 3

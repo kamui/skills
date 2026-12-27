@@ -27,14 +27,17 @@ Exit 1: the forge answered and refused: the app is not installed on the
 Exit 2: no answer or no local input: key missing or unreadable, openssl absent
         or refusing the key, network or TLS failure, naming the failing
         command on stderr.
-Every failure reason goes to stderr; a token never reaches the argv of any
-command this script runs.
+With `whoami --handoff AUTHENTICATED_LOGIN`, stdout carries the JSON identity
+packet. Provider failures also exit 0 with the authenticated login, an empty
+token command and the failure reason in publication.fallback_reason.
+Other modes print failures on stderr. Tokens stay out of subprocess arguments.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import datetime as dt
+import http.client
 import json
 import os
 import re
@@ -108,8 +111,8 @@ def tracker_client_id(path: Path) -> str:
             continue
         heading = re.fullmatch(r" {0,3}(#{1,2})(?:[ \t]+(.*)|$)", line)
         if heading:
-            title = re.sub(r"[ \t]+#+[ \t]*$", "", heading[2] or "").strip()
-            section = heading[1] == "##" and title == "Reviewing identity"
+            title = (heading[2] or "").strip()
+            section = heading[1] == "##" and re.fullmatch(r"Reviewing identity(?:[ \t]+#+)?", title) is not None
         if section:
             field = re.fullmatch(r" {0,3}- \*\*(Reviewing app|Client id)\*\*:[ \t]*(.*)", line.rstrip())
             if field:
@@ -197,14 +200,14 @@ def request(url: str, bearer: str, body: dict | None = None) -> dict:
     except urllib.error.HTTPError as error:
         try:
             message = json.loads(error.read().decode("utf-8", "replace")).get("message", "")
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, OSError, http.client.HTTPException):
             message = ""
         raise Refused(f"forge refused {req.get_method()} {url}: HTTP {error.code}: {message or error.reason}") from error
     except urllib.error.URLError as error:
         if isinstance(error.reason, ssl.SSLCertVerificationError):
             raise Unavailable(f"{req.get_method()} {url}: {TLS_HINT}") from error
         raise Unavailable(f"{req.get_method()} {url}: network failure: {error.reason}") from error
-    except (OSError, ssl.SSLError) as error:
+    except (OSError, http.client.HTTPException) as error:
         raise Unavailable(f"{req.get_method()} {url}: network failure: {error}") from error
     try:
         document = json.loads(payload)

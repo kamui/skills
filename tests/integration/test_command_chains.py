@@ -66,7 +66,9 @@ if os.environ.get("GH_TOKEN_LOG"):
         if "POST" in args and "--input" in args:
             with open(args[args.index("--input") + 1], encoding="utf-8") as payload:
                 event = json.load(payload)["event"]
-        tokens.write(json.dumps({"args": args, "token": os.environ.get("GH_TOKEN"),
+        host = os.environ.get("GH_HOST")
+        token = os.environ.get("GH_ENTERPRISE_TOKEN" if host == "forge.example" else "GH_TOKEN")
+        tokens.write(json.dumps({"args": args, "token": token, "host": host,
                                  "repo": os.environ.get("GH_REPO"), "event": event}) + "\n")
 if "graphql" in args and any(arg.startswith("after=") for arg in args):  # a continuation query
     sys.stderr.write("gh: HTTP 502: Bad Gateway\n")
@@ -397,7 +399,7 @@ class Chains(unittest.TestCase):
         return binary
 
     def submission(self, shell, head_mode="match", post_rc=0, batch_head=fixtures.HEAD, tok="", silent_rc=0,
-                   private=None, event="COMMENT", base_repo="acme/payments"):
+                   private=None, event="COMMENT", base_repo="acme/payments", forge_host="github.com"):
         private = private or Path(tempfile.mkdtemp(dir=self.root))
         (private / "batch.json").write_text(json.dumps({"commit_id": batch_head, "event": event, "body": "b",
                                                         "comments": []}), encoding="utf-8")
@@ -405,10 +407,11 @@ class Chains(unittest.TestCase):
         log = private / "gh.log"
         env = dict(os.environ, PATH=f"{binary}{os.pathsep}{os.environ['PATH']}", GH_LOG=str(log),
                    GH_HEAD=fixtures.HEAD, GH_HEAD_MODE=head_mode, GH_POST_RC=str(post_rc),
-                   GH_TOKEN_LOG=str(private / "token.log"), GH_SILENT_RC=str(silent_rc))
+                   GH_TOKEN_LOG=str(private / "token.log"), GH_SILENT_RC=str(silent_rc), GH_ENTERPRISE_TOKEN="human-token")
         env.pop("GH_TOKEN", None)  # only the block's own acquisition may supply one
         text = (block(PUBLICATION.read_text(encoding="utf-8"), "preflight failed")
                 .replace("<private-dir>", shlex.quote(str(private)))
+                .replace("<forge-host>", shlex.quote(forge_host))
                 .replace("<pr>", "7").replace("<reviewed head>", fixtures.HEAD).replace("<base-repo>", shlex.quote(base_repo)))
         if tok:  # the block assigns `tok=` empty; a reviewing app fills it in
             marker = "tok=  #"
@@ -472,14 +475,16 @@ class Chains(unittest.TestCase):
                     self.assertEqual(self.posts(calls), [])
                     self.assertEqual(self.written(private, "review-response.json"), [])
 
-    def dismissal(self, shell, tok="printf %s dismissal-token", why="superseded"):
+    def dismissal(self, shell, tok="printf %s dismissal-token", why="superseded", forge_host="github.com",
+                  base_repo="acme/payments"):
         private = Path(tempfile.mkdtemp(dir=self.root))
         log = private / "gh.log"
         env = dict(os.environ, PATH=f"{self.gh_binary()}{os.pathsep}{os.environ['PATH']}", GH_LOG=str(log),
-                   GH_TOKEN_LOG=str(private / "token.log"))
+                   GH_TOKEN_LOG=str(private / "token.log"), GH_ENTERPRISE_TOKEN="human-token")
         env.pop("GH_TOKEN", None)
         text = (block(PUBLICATION.read_text(encoding="utf-8"), "dismissals")
-                .replace("<review-token command>", tok).replace("<base-repo>", "acme/payments")
+                .replace("<forge-host>", shlex.quote(forge_host)).replace("<base-repo>", shlex.quote(base_repo))
+                .replace("<review-token command>", tok.replace("'", "'\\''"))
                 .replace("<pr>", "7").replace("<review id>", "2").replace("<why>", why))
         result = self.sh(shell, text.strip(), env=env, cwd=self.root)
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
