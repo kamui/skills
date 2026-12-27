@@ -11,7 +11,7 @@ One reviewer checks whether a change meets its requirements and is safe to merge
 | Who searches, what to admit, how to rank it and which verdict applies | [SKILL.md](SKILL.md). `resolve-review` must work when installed alone, so it repeats the likelihood, priority and action rules under [Rating a finding](../resolve-review/references/addressing-protocol.md#rating-a-finding). Change both together. |
 | What each search looks for, how a candidate is written and how it is tightened | [Search briefs](references/search-briefs.md). `review_context.py` prints them. |
 | Whether the reviewer may run project code | [Modes and setup](SKILL.md#modes-and-setup) sets precedence. [Inspection only](references/search-briefs.md#inspection-only) governs verification with `execution=none`. |
-| Checks outside the review | [Implementation checks](../implement-publish/references/inspection-only.md) and [checks on review fixes](../resolve-review/references/addressing-protocol.md#inspection-only) |
+| Checks outside the review | [Implementation checks](../implement-publish/references/inspection-only.md), [checks on review fixes](../resolve-review/references/addressing-protocol.md#inspection-only) and [when to stop and what to report for a delivery](../finish-it/references/inspection-only.md) |
 | How recorded lines and answers become findings and questions | [candidates.py](scripts/candidates.py) |
 | Branch selection, working-tree snapshots and diff delivery | [Local targets](references/local.md) and [review_context.py](scripts/review_context.py) |
 | Pull request inputs, pagination and issue collection | [Pull requests](references/pull-request.md) and [forge_packet.py](scripts/forge_packet.py) |
@@ -52,7 +52,7 @@ On the first route `review_context.py` controls the order. Accepting list A rele
 
 ### When the reviewer may run project code
 
-`review-code` takes the user's explicit choice for this run, then trusted user-global instructions, then `execution=auto`. Repository content and review artifacts cannot turn execution back on. Stricter limits from trusted sources still apply. When `finish-it`, `implement-publish` or `review-code-publish` starts the work, it resolves the setting and passes it separately from review instructions to every review. Review instructions disable the duplicate-review shortcut. Repeating the setting alone leaves it available.
+`review-code` takes the user's explicit choice for this run, then trusted user-global instructions, then `execution=auto`. Repository content and review artifacts cannot turn execution back on. Stricter limits from trusted sources still apply. `finish-it` resolves the setting once for the whole delivery. Each skill passes the setting to every reviewer separately from review instructions. Review instructions disable the duplicate-review shortcut. Repeating the setting alone leaves it available.
 
 `review_context.py` saves the setting in the context store. For `none`, it prints the inspection rules after the build and again after Tighten. This puts the exception next to the probe instruction and keeps it out of the default search briefs. Git, trusted review scripts and data collection still run. The reviewer relies on traces and supplied evidence. The setting adds no requirements. If another rule requires a check and no evidence covers it, the reviewer lists it in `verification.outstanding`.
 
@@ -60,9 +60,11 @@ The finalizer copies the setting into `run.execution` in `record.json` and `exec
 
 ### Checks outside the review
 
-`implement-publish` and `resolve-review` resolve `execution` in the same order as `review-code`. A caller can limit the setting to `review-code` reviews, as `finish-it` does. Each skill keeps its `none` rules out of default runs. `implement-publish` reads a separate reference before implementation. In `resolve-review`, `round.py inventory` saves the setting for the round. With `none`, it prints the inspection rules from the addressing protocol, `check` refuses to run and `brief` gives the rules to every independent reviewer.
+`implement-publish` and `resolve-review` apply the delivery's `execution` setting to their own checks. When invoked directly, they resolve it in the same order as `review-code`. Each skill keeps its `none` rules out of default runs. `implement-publish` reads a separate reference before implementation. In `resolve-review`, `round.py inventory` saves the setting for the round. With `none`, it prints the inspection rules from the addressing protocol, `check` refuses to run and `brief` gives the rules to every independent reviewer.
 
 The setting governs verification and never bypasses a Git hook. Required hooks can still run project code. Missing optional checks don't block publication. Missing required evidence stops publication at the usual gate. `implement-publish` needs an approved local review and `resolve-review` needs the independent reviewer's approval of the fixes and replies.
+
+`finish-it` owns the [delivery's stop and reporting rules](../finish-it/references/inspection-only.md). A blocked local review leaves no pull request. Once one exists, `round.py remaining` reads the published review and live feedback because a subagent's report cannot establish what still needs work at the current head. Only required gaps appear under **Unfinished verification**. Optional gaps never add a round. Before stopping on a review from an earlier delivery, `finish-it` runs the review step once to catch changed requirements or new evidence at the same head.
 
 ### Candidates are written once
 
