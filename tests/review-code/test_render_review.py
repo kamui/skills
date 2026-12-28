@@ -313,6 +313,27 @@ class Finalize(unittest.TestCase):
         for body_carried in ("payments/retry-span", "docs/notes-scope", "queue/legacy-callers", "queue/unknown-origin", "queue/retry-order"):
             self.assertNotIn(f"### `{body_carried}`", report)
 
+    def test_skipped_command_in_inline_finding_or_reply_blocks_finalization(self):
+        private = self.directory()
+        store = self.store(private)
+        composition = self.composition(private, store)
+        composition["record"]["check_evidence"].append({
+            "check": "billing", "head": HEAD, "outcome": "skipped", "command": "make bill",
+            "unverified": "charge retries", "reason": "Uses a live service.", "rerun": "Use a stub."})
+        composition["findings"][0]["trigger"] = "A caller runs `make  bill`."
+        composition["run"]["prior_head"] = fixtures.PRIOR
+        composition["run"].pop("packet_context")
+        composition["prior_items"] = [
+            {"id": "queue/old-fixed", "classification": "fixed", "action": "must-fix", "note": "Fixed at the head.",
+             "reply": "Fixed for `make bill`.", "thread_id": "PRRT_fixed", "comment_id": 101}]
+        (private / "packet.json").write_text(json.dumps(packet({"PRRT_fixed": [101]})), encoding="utf-8")
+        self.write(private, composition)
+        refused = self.finalize(private, store, "--packet", private / "packet.json")
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        for location in ("findings[0]", "prior_items[0].reply"):
+            self.assertIn(f"{location}: check-evidence:", refused.stdout)
+        self.assertEqual(self.consumables(private), [])
+
     def test_prior_items_persist_replies_with_trailers_privately(self):
         private = self.directory("prior")
         store = self.store(private)

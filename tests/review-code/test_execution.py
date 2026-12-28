@@ -144,6 +144,43 @@ class Execution(unittest.TestCase):
                     for private in ("make migrate", "/private/", "Configure a disposable"):
                         self.assertNotIn(private, public)
 
+    def test_each_distinct_skip_notice_appears_once_alongside_other_checks(self):
+        self.build()
+        notice = f"Skipped verification of {SKIPPED['unverified']}. {SKIPPED['reason']}"
+        other = "The migration tests passed with `make test-local` and `make tests`."
+        summary = {"status": "Approved", "intent": "Change f0.", "issue_fit": "Matches.", "coverage": "Full diff.",
+                   "check_details": [other, notice]}
+        checks = [dict(SKIPPED, command="make migrate"), dict(SKIPPED, command="make migrate-all"),
+                  dict(SKIPPED, command="make test", unverified="live migration")]
+        self.finalize(record=self.record(checks), summary=summary)
+        body = self.saved()["summary"]["body"]
+        self.assertEqual(body.count(notice), 1)
+        self.assertEqual(body.count("Skipped verification of live migration."), 1)
+        self.assertIn(other, body)
+        self.assertEqual(len(self.saved()["record"]["check_evidence"]), 3)
+
+    def test_skipped_commands_and_rerun_advice_cannot_be_copied_into_public_text(self):
+        self.build()
+        for key in ("command", "rerun"):
+            copy = f"See `{SKIPPED[key]}`."
+            for field in ("reason", "unverified", "check_details", "settled_by"):
+                with self.subTest(key=key, field=field):
+                    check = dict(SKIPPED)
+                    gaps, details = [], []
+                    if field == "settled_by":
+                        gaps.append({"id": "migration", "claim": "Rollback needs verification.", "settled_by": copy})
+                    elif field == "check_details":
+                        details.append(copy)
+                    else:
+                        check[field] = copy
+                    summary = {"status": "Incomplete" if gaps else "Approved", "intent": "Change f0.",
+                               "issue_fit": "Matches.", "coverage": "Full diff.", "check_details": details}
+                    error = self.finalize(record=self.record([check], gaps), summary=summary, code=1)
+                    self.assertIn(f"private `{key}`", error)
+                    self.assertNotIn(SKIPPED[key], error)
+                    for name in ("batch.json", "payload.json"):
+                        self.assertFalse((self.review.private / name).exists())
+
     def test_skips_need_complete_details_and_cannot_settle_prior_work(self):
         self.build()
         for key in ("command", "reason", "unverified", "rerun"):

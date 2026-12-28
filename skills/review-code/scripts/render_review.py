@@ -2291,6 +2291,15 @@ def read_record(
     return fields
 
 
+def check_skip_privacy(report: Report, skipped: list[dict[str, Any]], location: str, prose: str) -> None:
+    public = " ".join(prose.split())
+    for row in skipped:
+        for key in ("command", "rerun"):
+            value = re.escape(" ".join(row[key].split()))
+            if re.search(rf"(?<![\w-]){value}(?![\w-])", public):
+                report.add(location, "check-evidence", f"remove the skipped check's private `{key}` from public text")
+
+
 def compose(composition: Any, store: dict[str, Any] | None = None,
             prior: PriorState | None = None) -> tuple[ReviewPayload | None, list[str]]:
     """Return ``(payload, violations)``: the validated payload, or ``None`` unless the composition validated with zero
@@ -2376,8 +2385,9 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
         return None, {}, report.lines
 
     skipped = [row for row in (record or {}).get("check_evidence", []) if row["outcome"] == "skipped"]
-    summary["check_details"] = summary["check_details"] + [
-        f"Skipped verification of {row['unverified']}. {row['reason']}" for row in skipped]
+    if skipped:
+        notices = dict.fromkeys(f"Skipped verification of {row['unverified']}. {row['reason']}" for row in skipped)
+        summary["check_details"] = [line for line in summary["check_details"] if line.strip() not in notices] + list(notices)
     trailer = (
         f"<!-- review-run head={run['head']} base-ref={run['base_ref']} base-sha={run['base_sha']} "
         f"merge-base={run['merge_base']} workflow={WORKFLOW} packet_context={run['packet_context']} "
@@ -2401,6 +2411,15 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     for location, item in observations:
         payload["items"].append(item)
         locations.append(location)
+    if skipped:
+        check_skip_privacy(report, skipped, "summary", body.removesuffix(trailer + "\n"))
+        for location, item in zip(locations, payload["items"]):
+            check_skip_privacy(report, skipped, location, item["markdown"])
+        for index, row in enumerate(composition.get("prior_items", [])):
+            if isinstance(row.get("reply"), str):
+                check_skip_privacy(report, skipped, f"prior_items[{index}].reply", row["reply"])
+        if report.lines:
+            return None, {}, report.lines
     violations = [translate(line, locations) for line in validate(payload)]
     if violations:
         return None, {}, violations
