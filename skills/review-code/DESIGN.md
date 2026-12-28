@@ -10,7 +10,7 @@ One reviewer checks whether a change meets its requirements and is safe to merge
 | --- | --- |
 | Who searches, what to admit, how to rank it and which verdict applies | [SKILL.md](SKILL.md). `resolve-review` must work when installed alone, so it repeats the likelihood, priority and action rules under [Rating a finding](../resolve-review/references/addressing-protocol.md#rating-a-finding). Change both together. |
 | What each search looks for, how a candidate is written and how it is tightened | [Search briefs](references/search-briefs.md). `review_context.py` prints them. |
-| Whether the reviewer may run project code | [Modes and setup](SKILL.md#modes-and-setup) sets precedence. [Inspection only](references/search-briefs.md#inspection-only) governs verification with `execution=none`. |
+| Whether the reviewer may run project code | [Modes and setup](SKILL.md#modes-and-setup) sets precedence. [Execution rules](SKILL.md#execution-rules) govern checks with `auto` and [Inspection only](references/search-briefs.md#inspection-only) governs `none`. |
 | Checks outside the review | [Implementation checks](../implement-publish/references/inspection-only.md), [checks on review fixes](../resolve-review/references/addressing-protocol.md#inspection-only) and [when to stop and what to report for a delivery](../finish-it/references/inspection-only.md) |
 | How recorded lines and answers become findings and questions | [candidates.py](scripts/candidates.py) |
 | Branch selection, working-tree snapshots and diff delivery | [Local targets](references/local.md) and [review_context.py](scripts/review_context.py) |
@@ -131,6 +131,8 @@ The skill asks reviewers to examine failover. The renderer accepts only the area
 ## Coverage and verdict
 
 The reviewer cites a matching pass at the reviewed head and skips the repeat. That pass covers only the inputs, environment and behavior it exercised. For a failed job, the reviewer reads the log and reruns only the failing test when permitted. The forge enforces pending merge checks. Earlier results keep their original revisions.
+
+With `auto`, the reviewer records [skipped checks](references/skipped-checks.md) and decides which gaps require evidence. A skip settles nothing. The finalizer publishes the gap and safe reason under Checks. It includes the command and rerun guidance only in private artifacts. `review-code-publish` returns the report path to the caller.
 
 If the environment refuses a command, the reviewer records the command and refusal as `unavailable` and continues without retrying. If the finalizer rejects the input, the reviewer corrects `decisions.json`, preserves verified findings and reruns without `--stdin`.
 

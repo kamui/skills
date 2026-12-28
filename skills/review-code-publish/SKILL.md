@@ -65,6 +65,7 @@ On a malformed-comment rejection, an ambiguous write, or a refused review, follo
 
 ## Report
 
+Return the private `report.md` path to the caller. Keep it off the forge.
 Read the published review back.
 Report the posted status, reviewed head, coverage, review URL, finding URLs, open questions, disputed findings, and anything that failed to publish.
 Use the posted form from `batch.json` after gating emission, not the advisory `payload.json` body.

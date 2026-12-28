@@ -99,7 +99,8 @@ verification`.
 
 A check with only `ran_at_head` and `result` records the reviewer's command
 and observation as `reviewer-executed` at the pinned head. Other checks
-use `check`, `head`, `outcome` and `reason`.
+use `check`, `head`, `outcome` and `reason`. A `skipped` check adds `command`,
+`unverified` and `rerun`. Only `unverified` and `reason` go in the summary.
 
 A settled premise is a `holds` safety-premise task, settled at this head, or
 a `carried_premises` entry (`id`, `area`, `premise`, and the `head` that
@@ -177,7 +178,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-63"
+WORKFLOW = "v5b-64"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -1043,7 +1044,7 @@ PREMISE_RULINGS = ("holds",)
 FILE_STATES = ("reviewed", "ignored", "unreviewed")
 OUTSTANDING_KEYS = ("id", "claim", "settled_by")
 CARRIED_PREMISE_KEYS = ("id", "area", "premise", "head")
-EVIDENCE_OUTCOMES = ("accepted", "historical", "reviewer-executed", "pending", "failed", "unavailable")
+EVIDENCE_OUTCOMES = ("accepted", "historical", "reviewer-executed", "pending", "failed", "unavailable", "skipped")
 SETTLING_OUTCOMES = ("accepted", "reviewer-executed", "pending", "failed")  # a check with a result at the reviewed head
 
 
@@ -2279,7 +2280,10 @@ def read_record(
         else:
             if row["head"] != run.get("head"):
                 report.add(where, "check-evidence", f"`{row['outcome']}` evidence is attributed to the reviewed head; a result from another head is `historical` and is never relabelled")
-            if row["outcome"] in ("reviewer-executed", "pending"):
+            if row["outcome"] == "skipped":
+                for key in ("command", "unverified", "reason", "rerun"):
+                    read_line(report, where, row, key)
+            elif row["outcome"] in ("reviewer-executed", "pending"):
                 read_line(report, where, row, "reason")
     fields["check_evidence"] = [r for _w, r in evidence]
 
@@ -2371,6 +2375,9 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     if report.lines or run is None or summary is None:
         return None, {}, report.lines
 
+    skipped = [row for row in (record or {}).get("check_evidence", []) if row["outcome"] == "skipped"]
+    summary["check_details"] = summary["check_details"] + [
+        f"Skipped verification of {row['unverified']}. {row['reason']}" for row in skipped]
     trailer = (
         f"<!-- review-run head={run['head']} base-ref={run['base_ref']} base-sha={run['base_sha']} "
         f"merge-base={run['merge_base']} workflow={WORKFLOW} packet_context={run['packet_context']} "
@@ -2980,8 +2987,13 @@ def ledger_sections(record: dict[str, Any]) -> list[str]:
     rows = [f"- {code(f['path'])}: {f['state']}" + (f", {f['reason']}" if f.get("reason") else "") for f in record["files"]]
     parts.append("## File coverage\n\n" + ("\n".join(rows) or "No changed file."))
     rows = [f"- {code(e['check'])} at `{e['head']}`: {e['outcome']}" + (f", {e['reason']}" if e.get("reason") else "")
-            for e in record["check_evidence"]]
+            for e in record["check_evidence"] if e["outcome"] != "skipped"]
     parts.append("## Check evidence\n\n" + ("\n".join(rows) or "None used."))
+    skipped = [f"- {code(e['command'])} at `{e['head']}`\n  - Unverified: {e['unverified']}\n"
+               f"  - Reason: {e['reason']}\n  - Rerun: {e['rerun']}"
+               for e in record["check_evidence"] if e["outcome"] == "skipped"]
+    if skipped:
+        parts.append("## ⚠️ Skipped verification\n\n" + "\n".join(skipped))
 
     verification = record["verification"]
     lines = []

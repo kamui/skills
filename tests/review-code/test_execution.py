@@ -16,6 +16,9 @@ from test_render_review import packet
 RULES = "## Inspection only\n"
 SAID = "This review ran no project code."
 RAN = {"ran_at_head": "python3 -m unittest", "result": "exit 0"}
+SKIPPED = {"check": "migration", "head": "head", "outcome": "skipped", "command": "make migrate DB=/private/db",
+           "unverified": "migration rollback", "reason": "Setup needs a live database.",
+           "rerun": "Configure a disposable database in /private/config first."}
 REVIEWED = [{"path": path, "state": "reviewed"} for path in ("cart.py", "notes.md", "old.py")]
 
 
@@ -116,6 +119,43 @@ class Execution(unittest.TestCase):
         self.assertIn("status-consistency", self.finalize(record=self.record(outstanding=[required]), code=1))
         self.assertIn("status Incomplete\ncoverage incomplete", self.finalize(record=self.record(outstanding=[required]), status="Incomplete"))
         self.assertIn("`migration-check`", self.saved()["summary"]["body"])
+
+    def test_skips_publish_only_the_gap_and_reason_and_block_only_required_work(self):
+        required = {"id": "migration", "claim": "Rollback needs verification.", "settled_by": "Evidence of a clean rollback."}
+        for gaps, status, coverage in (([], "Approved", "complete"), ([required], "Incomplete", "incomplete")):
+            with self.subTest(status):
+                self.build()
+                record = self.record([RAN, SKIPPED], gaps)
+                if gaps:
+                    self.assertIn("status-consistency", self.finalize(record=record, code=1))
+                self.assertIn(f"status {status}\ncoverage {coverage}", self.finalize(record=record, status=status))
+                saved = self.saved()
+                self.assertEqual(saved["record"]["check_evidence"][1], dict(SKIPPED, head=saved["run"]["head"]))
+                report = (self.review.private / "report.md").read_text(encoding="utf-8")
+                section = report.split("## ⚠️ Skipped verification\n", 1)[1].split("\n## ", 1)[0]
+                for key in ("command", "reason", "unverified", "rerun"):
+                    self.assertIn(SKIPPED[key], section)
+                for name in ("batch.json", "payload.json"):
+                    body = json.loads((self.review.private / name).read_text(encoding="utf-8"))
+                    public = json.dumps(body)
+                    self.assertIn(SKIPPED["unverified"], public)
+                    self.assertIn(SKIPPED["reason"], public)
+                    self.assertEqual(required["settled_by"] in public, bool(gaps))
+                    for private in ("make migrate", "/private/", "Configure a disposable"):
+                        self.assertNotIn(private, public)
+
+    def test_skips_need_complete_details_and_cannot_settle_prior_work(self):
+        self.build()
+        for key in ("command", "reason", "unverified", "rerun"):
+            with self.subTest(key):
+                check = {k: v for k, v in SKIPPED.items() if k != key}
+                self.assertIn(f"`{key}` is required", self.finalize(record=self.record([check]), code=1))
+        gap = {"id": "migration", "claim": "Rollback needs verification.", "settled_by": "Evidence of a clean rollback."}
+        self.finalize(record=self.record(outstanding=[gap]), status="Incomplete")
+        prior = self.review.private / "record.json"
+        self.build()
+        refused = self.finalize("--prior-record", prior, record=self.record([SKIPPED]), code=1)
+        self.assertIn("drops `migration`", refused)
 
     # --- a follow-up at the same or a later head ---------------------------------
 
