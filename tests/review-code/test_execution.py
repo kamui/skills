@@ -181,6 +181,25 @@ class Execution(unittest.TestCase):
                     for name in ("batch.json", "payload.json"):
                         self.assertFalse((self.review.private / name).exists())
 
+    def test_skip_privacy_allows_anchors_coverage_paths_warnings_and_narrower_tests(self):
+        self.build()
+        self.review.record("A", tc.line(fix="Do not run this hook."), reader=True)
+        self.review.record("B", "none | the callers", reader=True)
+        files = [dict(row, state="unreviewed") if row["path"] == "notes.md" else row for row in REVIEWED]
+        checks = [dict(SKIPPED, command=name, rerun="Do not run") for name in ("cart.py", "notes.md", "pytest")]
+        checks.append({"ran_at_head": "pytest tests/unit", "result": "exit 0"})
+        record = self.record(checks, files=files)
+        summary = {"status": "Incomplete", "intent": "Change f0.", "issue_fit": "Matches.", "coverage": "Partial diff.",
+                   "check_details": ["`pytest tests/unit` passed."]}
+        decisions = {"A1": {"keep": "P3 consider bug normal"}}
+        self.review.finalize(decisions, record=record, summary=summary)
+        body = self.saved()["summary"]["body"]
+        for public in ("cart.py:7", "`notes.md`", "Do not run this hook", "`pytest tests/unit` passed."):
+            self.assertIn(public, body)
+        summary["check_details"].append("Skipped `pytest`.")
+        error = self.review.finalize(decisions, record=record, summary=summary, code=1)
+        self.assertIn("summary.check_details: check-evidence:", error)
+
     def test_skips_need_complete_details_and_cannot_settle_prior_work(self):
         self.build()
         for key in ("command", "reason", "unverified", "rerun"):

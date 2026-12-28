@@ -2291,13 +2291,52 @@ def read_record(
     return fields
 
 
-def check_skip_privacy(report: Report, skipped: list[dict[str, Any]], location: str, prose: str) -> None:
-    public = " ".join(prose.split())
+def add_skipped_checks(report: Report, composition: dict[str, Any], record: dict[str, Any],
+                       summary: dict[str, Any], premises: list[dict[str, Any]]) -> None:
+    skipped = [row for row in record["check_evidence"] if row["outcome"] == "skipped"]
+    if not skipped:
+        return
+
+    def check(location: str, *prose: str) -> None:
+        public = "\n".join(" ".join(text.split()) for text in prose)
+        for row in skipped:
+            for key in ("command", "rerun"):
+                value = " ".join(row[key].split())
+                if key == "rerun":
+                    value = value.rstrip(".")
+                    if not value or value == "Do not run":
+                        continue
+                text = public
+                if location == "summary.check_details" and key == "command" and re.fullmatch(r"[\w.-]+", value):
+                    text = re.sub(rf"`{re.escape(value)} (?=[\w./-][^`\n]*`)", "` ", text)
+                if re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", text):
+                    report.add(location, "check-evidence", f"remove the skipped check's private `{key}` from public text")
+
+    check("summary", summary["intent"], summary["issue_fit"], summary["coverage"])
+    check("summary.check_details", *summary["check_details"])
     for row in skipped:
-        for key in ("command", "rerun"):
-            value = re.escape(" ".join(row[key].split()))
-            if re.search(rf"(?<![\w-]){value}(?![\w-])", public):
-                report.add(location, "check-evidence", f"remove the skipped check's private `{key}` from public text")
+        check("record.check_evidence", row["unverified"], row["reason"])
+    for entry in summary["ambiguities"]:
+        check("summary.ambiguities", entry["term"], entry["applied"], *entry["readings"])
+    for row in record["files"]:
+        if row["state"] == "unreviewed" and row.get("reason"):
+            check("record.files", row["reason"])
+    for gap in record["verification"]["outstanding"]:
+        check("record.verification.outstanding", gap["id"], gap["claim"], gap["settled_by"])
+    for premise in premises:
+        check("record.verification", premise["id"], premise["premise"])
+    for index, row in enumerate(composition.get("prior_items", [])):
+        check(f"prior_items[{index}]", row["id"], row["note"])
+        if isinstance(row.get("reply"), str):
+            check(f"prior_items[{index}].reply", row["reply"])
+    for section, keys in (("findings", ("id", "title", "trigger", "impact", "change", "source")),
+                          ("questions", ("id", "title", "evidence", "why_it_matters", "answer")),
+                          ("observations", ("fact", "evidence"))):
+        for index, row in enumerate(composition.get(section, [])):
+            check(f"{section}[{index}]", *(row[key] for key in keys if row.get(key)))
+
+    notices = dict.fromkeys(f"Skipped verification of {row['unverified']}. {row['reason']}" for row in skipped)
+    summary["check_details"] = [line for line in summary["check_details"] if line.strip() not in notices] + list(notices)
 
 
 def compose(composition: Any, store: dict[str, Any] | None = None,
@@ -2384,21 +2423,18 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     if report.lines or run is None or summary is None:
         return None, {}, report.lines
 
-    skipped = [row for row in (record or {}).get("check_evidence", []) if row["outcome"] == "skipped"]
-    if skipped:
-        notices = dict.fromkeys(f"Skipped verification of {row['unverified']}. {row['reason']}" for row in skipped)
-        summary["check_details"] = [line for line in summary["check_details"] if line.strip() not in notices] + list(notices)
+    verification = (record or {}).get("verification") or {}
+    premises = settled_premises(run["head"], verification.get("tasks", []), verification.get("carried_premises", []))
+    if record is not None:
+        add_skipped_checks(report, composition, record, summary, premises)
     trailer = (
         f"<!-- review-run head={run['head']} base-ref={run['base_ref']} base-sha={run['base_sha']} "
         f"merge-base={run['merge_base']} workflow={WORKFLOW} packet_context={run['packet_context']} "
         f"supplied_inputs={run['supplied_inputs']} execution={run['execution']} issues={run['issues']} files={run['files']} "
         f"verification={run['verification']} coverage={run['coverage']} -->"
     )
-    verification = (record or {}).get("verification") or {}
     body = compose_body(report, run, summary, findings, questions, [o for _l, o in observations], [p for _l, p in priors],
-                        verification.get("outstanding", []),
-                        settled_premises(run["head"], verification.get("tasks", []), verification.get("carried_premises", [])),
-                        trailer, minor_priors)
+                        verification.get("outstanding", []), premises, trailer, minor_priors)
     if report.lines:
         return None, {}, report.lines
     payload: ReviewPayload = {"summary": {"body": body, "trailer": trailer}, "items": []}
@@ -2411,15 +2447,6 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     for location, item in observations:
         payload["items"].append(item)
         locations.append(location)
-    if skipped:
-        check_skip_privacy(report, skipped, "summary", body.removesuffix(trailer + "\n"))
-        for location, item in zip(locations, payload["items"]):
-            check_skip_privacy(report, skipped, location, item["markdown"])
-        for index, row in enumerate(composition.get("prior_items", [])):
-            if isinstance(row.get("reply"), str):
-                check_skip_privacy(report, skipped, f"prior_items[{index}].reply", row["reply"])
-        if report.lines:
-            return None, {}, report.lines
     violations = [translate(line, locations) for line in validate(payload)]
     if violations:
         return None, {}, violations
