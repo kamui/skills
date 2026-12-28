@@ -99,7 +99,8 @@ verification`.
 
 A check with only `ran_at_head` and `result` records the reviewer's command
 and observation as `reviewer-executed` at the pinned head. Other checks
-use `check`, `head`, `outcome` and `reason`.
+use `check`, `head`, `outcome` and `reason`. A `skipped` check adds `command`,
+`unverified` and `rerun`. Only `unverified` and `reason` go in the summary.
 
 A settled premise is a `holds` safety-premise task, settled at this head, or
 a `carried_premises` entry (`id`, `area`, `premise`, and the `head` that
@@ -177,7 +178,7 @@ import review_context as rc
 
 # --- payload validation ----------------------------------------------------
 
-WORKFLOW = "v5b-63"
+WORKFLOW = "v5b-64"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 ACTIONS = ("must-fix", "consider")
 KINDS = (
@@ -1043,7 +1044,7 @@ PREMISE_RULINGS = ("holds",)
 FILE_STATES = ("reviewed", "ignored", "unreviewed")
 OUTSTANDING_KEYS = ("id", "claim", "settled_by")
 CARRIED_PREMISE_KEYS = ("id", "area", "premise", "head")
-EVIDENCE_OUTCOMES = ("accepted", "historical", "reviewer-executed", "pending", "failed", "unavailable")
+EVIDENCE_OUTCOMES = ("accepted", "historical", "reviewer-executed", "pending", "failed", "unavailable", "skipped")
 SETTLING_OUTCOMES = ("accepted", "reviewer-executed", "pending", "failed")  # a check with a result at the reviewed head
 
 
@@ -2279,12 +2280,69 @@ def read_record(
         else:
             if row["head"] != run.get("head"):
                 report.add(where, "check-evidence", f"`{row['outcome']}` evidence is attributed to the reviewed head; a result from another head is `historical` and is never relabelled")
-            if row["outcome"] in ("reviewer-executed", "pending"):
+            if row["outcome"] == "skipped":
+                for key in ("command", "unverified", "reason", "rerun"):
+                    read_line(report, where, row, key)
+            elif row["outcome"] in ("reviewer-executed", "pending"):
                 read_line(report, where, row, "reason")
     fields["check_evidence"] = [r for _w, r in evidence]
 
     fields["verification"] = read_verification(report, record.get("verification"), run, findings, prior)
     return fields
+
+
+def add_skipped_checks(report: Report, composition: dict[str, Any], record: dict[str, Any],
+                       summary: dict[str, Any], premises: list[dict[str, Any]]) -> None:
+    skipped = [row for row in record["check_evidence"] if row["outcome"] == "skipped"]
+    if not skipped:
+        return
+    executed = {" ".join(row["check"].split()) for row in record["check_evidence"] if row["outcome"] == "reviewer-executed"}
+
+    def check(location: str, *prose: str) -> None:
+        public = "\n".join(" ".join(text.split()) for text in prose)
+        for row in skipped:
+            for key in ("command", "rerun"):
+                value = " ".join(row[key].split())
+                if key == "rerun":
+                    value = value.rstrip(".")
+                    if not value or value == "Do not run":
+                        continue
+                text = public
+                if location == "summary.check_details" and key == "command":
+                    if re.fullmatch(r"[\w.-]+", value):
+                        text = re.sub(rf"`{re.escape(value)} (?=[\w./-][^`\n]*`)", "` ", text)
+                    elif re.fullmatch(r"[\w.-]+(?: [\w.-]+)+", value):
+                        for command in executed:
+                            if command.startswith(value + " "):
+                                text = text.replace(f"`{command}`", f"`{command[len(value):]}`")
+                if re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", text):
+                    report.add(location, "check-evidence", f"remove the skipped check's private `{key}` from public text")
+
+    check("summary", summary["intent"], summary["issue_fit"], summary["coverage"])
+    check("summary.check_details", *summary["check_details"])
+    for row in skipped:
+        check("record.check_evidence", row["unverified"], row["reason"])
+    for entry in summary["ambiguities"]:
+        check("summary.ambiguities", entry["term"], entry["applied"], *entry["readings"])
+    for row in record["files"]:
+        if row["state"] == "unreviewed" and row.get("reason"):
+            check("record.files", row["reason"])
+    for gap in record["verification"]["outstanding"]:
+        check("record.verification.outstanding", gap["id"], gap["claim"], gap["settled_by"])
+    for premise in premises:
+        check("record.verification", premise["id"], premise["premise"])
+    for index, row in enumerate(composition.get("prior_items", [])):
+        check(f"prior_items[{index}]", row["id"], row["note"])
+        if isinstance(row.get("reply"), str):
+            check(f"prior_items[{index}].reply", row["reply"])
+    for section, keys in (("findings", ("id", "title", "trigger", "impact", "change", "source")),
+                          ("questions", ("id", "title", "evidence", "why_it_matters", "answer")),
+                          ("observations", ("fact", "evidence"))):
+        for index, row in enumerate(composition.get(section, [])):
+            check(f"{section}[{index}]", *(row[key] for key in keys if row.get(key)))
+
+    notices = dict.fromkeys(f"Skipped verification of {row['unverified'].rstrip('.')}. {row['reason']}" for row in skipped)
+    summary["check_details"] = [line for line in summary["check_details"] if line.strip() not in notices] + list(notices)
 
 
 def compose(composition: Any, store: dict[str, Any] | None = None,
@@ -2371,17 +2429,18 @@ def compose_record(composition: Any, store: dict[str, Any] | None = None, prior:
     if report.lines or run is None or summary is None:
         return None, {}, report.lines
 
+    verification = (record or {}).get("verification") or {}
+    premises = settled_premises(run["head"], verification.get("tasks", []), verification.get("carried_premises", []))
+    if record is not None:
+        add_skipped_checks(report, composition, record, summary, premises)
     trailer = (
         f"<!-- review-run head={run['head']} base-ref={run['base_ref']} base-sha={run['base_sha']} "
         f"merge-base={run['merge_base']} workflow={WORKFLOW} packet_context={run['packet_context']} "
         f"supplied_inputs={run['supplied_inputs']} execution={run['execution']} issues={run['issues']} files={run['files']} "
         f"verification={run['verification']} coverage={run['coverage']} -->"
     )
-    verification = (record or {}).get("verification") or {}
     body = compose_body(report, run, summary, findings, questions, [o for _l, o in observations], [p for _l, p in priors],
-                        verification.get("outstanding", []),
-                        settled_premises(run["head"], verification.get("tasks", []), verification.get("carried_premises", [])),
-                        trailer, minor_priors)
+                        verification.get("outstanding", []), premises, trailer, minor_priors)
     if report.lines:
         return None, {}, report.lines
     payload: ReviewPayload = {"summary": {"body": body, "trailer": trailer}, "items": []}
@@ -2980,8 +3039,13 @@ def ledger_sections(record: dict[str, Any]) -> list[str]:
     rows = [f"- {code(f['path'])}: {f['state']}" + (f", {f['reason']}" if f.get("reason") else "") for f in record["files"]]
     parts.append("## File coverage\n\n" + ("\n".join(rows) or "No changed file."))
     rows = [f"- {code(e['check'])} at `{e['head']}`: {e['outcome']}" + (f", {e['reason']}" if e.get("reason") else "")
-            for e in record["check_evidence"]]
+            for e in record["check_evidence"] if e["outcome"] != "skipped"]
     parts.append("## Check evidence\n\n" + ("\n".join(rows) or "None used."))
+    skipped = [f"- {code(e['command'])} at `{e['head']}`\n  - Unverified: {e['unverified']}\n"
+               f"  - Reason: {e['reason']}\n  - Rerun: {e['rerun']}"
+               for e in record["check_evidence"] if e["outcome"] == "skipped"]
+    if skipped:
+        parts.append("## ⚠️ Skipped verification\n\n" + "\n".join(skipped))
 
     verification = record["verification"]
     lines = []

@@ -35,7 +35,7 @@ Account for each supplied check in `summary.check_details`. Give its identity, o
 
 Trace the setup, assertion and cleanup even after a green run. Identify the failure that would turn the test red.
 
-When the change can affect an uncovered check, run the smallest relevant test group once at the head if a disposable environment permits it. Use at most one suite and the shorter of two minutes or the caller's limit. Avoid live services, credentials and destructive operations. Never expand to a suite to reproduce a focused failure. For `reviewer-executed` checks, give the command, commit, exit status and decisive output. Explain any check you could not run.
+When the change can affect an uncovered check, run the smallest relevant test group once at the head if a disposable environment permits it. Use at most one suite and the shorter of two minutes or the caller's limit. Never expand to a suite to reproduce a focused failure. For `reviewer-executed` checks, give the command, commit, exit status and decisive output. Explain any check you could not run.
 
 ## What remains open?
 
