@@ -2296,6 +2296,7 @@ def add_skipped_checks(report: Report, composition: dict[str, Any], record: dict
     skipped = [row for row in record["check_evidence"] if row["outcome"] == "skipped"]
     if not skipped:
         return
+    executed = {" ".join(row["check"].split()) for row in record["check_evidence"] if row["outcome"] == "reviewer-executed"}
 
     def check(location: str, *prose: str) -> None:
         public = "\n".join(" ".join(text.split()) for text in prose)
@@ -2307,8 +2308,13 @@ def add_skipped_checks(report: Report, composition: dict[str, Any], record: dict
                     if not value or value == "Do not run":
                         continue
                 text = public
-                if location == "summary.check_details" and key == "command" and re.fullmatch(r"[\w.-]+", value):
-                    text = re.sub(rf"`{re.escape(value)} (?=[\w./-][^`\n]*`)", "` ", text)
+                if location == "summary.check_details" and key == "command":
+                    if re.fullmatch(r"[\w.-]+", value):
+                        text = re.sub(rf"`{re.escape(value)} (?=[\w./-][^`\n]*`)", "` ", text)
+                    elif re.fullmatch(r"[\w.-]+(?: [\w.-]+)+", value):
+                        for command in executed:
+                            if command.startswith(value + " "):
+                                text = text.replace(f"`{command}`", f"`{command[len(value):]}`")
                 if re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", text):
                     report.add(location, "check-evidence", f"remove the skipped check's private `{key}` from public text")
 
@@ -2335,7 +2341,7 @@ def add_skipped_checks(report: Report, composition: dict[str, Any], record: dict
         for index, row in enumerate(composition.get(section, [])):
             check(f"{section}[{index}]", *(row[key] for key in keys if row.get(key)))
 
-    notices = dict.fromkeys(f"Skipped verification of {row['unverified']}. {row['reason']}" for row in skipped)
+    notices = dict.fromkeys(f"Skipped verification of {row['unverified'].rstrip('.')}. {row['reason']}" for row in skipped)
     summary["check_details"] = [line for line in summary["check_details"] if line.strip() not in notices] + list(notices)
 
 

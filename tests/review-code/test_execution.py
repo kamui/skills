@@ -150,14 +150,29 @@ class Execution(unittest.TestCase):
         other = "The migration tests passed with `make test-local` and `make tests`."
         summary = {"status": "Approved", "intent": "Change f0.", "issue_fit": "Matches.", "coverage": "Full diff.",
                    "check_details": [other, notice]}
-        checks = [dict(SKIPPED, command="make migrate"), dict(SKIPPED, command="make migrate-all"),
+        checks = [dict(SKIPPED, command="make migrate"), dict(SKIPPED, command="make migrate-all", unverified="migration rollback."),
                   dict(SKIPPED, command="make test", unverified="live migration")]
         self.finalize(record=self.record(checks), summary=summary)
         body = self.saved()["summary"]["body"]
         self.assertEqual(body.count(notice), 1)
+        self.assertNotIn("migration rollback..", body)
         self.assertEqual(body.count("Skipped verification of live migration."), 1)
         self.assertIn(other, body)
         self.assertEqual(len(self.saved()["record"]["check_evidence"]), 3)
+
+    def test_only_the_recorded_narrower_run_can_quote_a_skipped_multiword_command(self):
+        self.build()
+        checks = [dict(SKIPPED, command="pnpm test"), {"ran_at_head": "pnpm test -- unit", "result": "exit 0"}]
+        passed = "`pnpm test -- unit` passed."
+        summary = {"status": "Approved", "intent": "Change f0.", "issue_fit": "Matches.", "coverage": "Full diff.",
+                   "check_details": [passed]}
+        self.finalize(record=self.record(checks), summary=summary)
+        self.assertIn(passed, self.saved()["summary"]["body"])
+        for copy in ("`pnpm test`", "`pnpm test -- other`", "pnpm test"):
+            with self.subTest(copy):
+                summary["check_details"] = [f"{passed} Skipped {copy}."]
+                error = self.finalize(record=self.record(checks), summary=summary, code=1)
+                self.assertIn("private `command`", error)
 
     def test_skipped_commands_and_rerun_advice_cannot_be_copied_into_public_text(self):
         self.build()
