@@ -75,7 +75,7 @@ The shared review core returns a validated record, emitted batch, and complete w
 
 A manual prompt or built-in reviewer can use the same review abilities. Choose `review-code` when the result needs to satisfy a standing contract: check promised outcomes beyond the diff, prove every blocking claim, disclose coverage and uncertainty, and preserve findings in a validated record across fixes. The model chooses the investigation and proof strategy. This is a workflow commitment, not a claim of higher recall or precision.
 
-Add `execution=none` to a `review-code` or `review-code-publish` request to review a change without running project code for verification. The reviewer uses traces and supplied evidence. `implement-publish` and `resolve-review` also accept `execution=none` for their own checks. Required Git hooks still run and can run project code. `finish-it` applies the setting only to its `review-code` reviews.
+Add `execution=none` to a `review-code` or `review-code-publish` request to review a change without running project code for verification. The reviewer uses traces and supplied evidence. `implement-publish` and `resolve-review` also accept `execution=none` for their own checks. `finish-it` applies it to every step of the delivery. Required Git hooks still run and can run project code.
 
 ### `review-code-publish`
 
@@ -128,6 +128,8 @@ The host agent needs access to the forge to create the pull request.
 ### `finish-it`
 
 Runs one delivery: a spec, issue, branch, or pull request goes through `implement-publish`, one `review-code-publish` review, and rounds of `resolve-review` followed by `review-code-publish`, each step in its own fresh-context subagent that receives a fixed handoff packet and reads everything else from the pull request. After each review it resolves the threads that review settled, which a reviewing app often can't do itself. It resumes from wherever the pull request already is: given a pull request with one round done it has two rounds remaining, and given one with many it still has at least one. The round total defaults to 3 and is set in the invocation text (`rounds: 5`). When the delivery's own first review approves with nothing to address, it runs no rounds. Otherwise the first round always runs, a pull request that entered already approved included. After any completed round it stops early on `Approved` at the current head when the skill's empty ledger check holds; from the second round on it also stops when a round makes no progress. A prose spec becomes an issue first, so every step has one stable spec source. It never merges.
+
+With `execution=none`, the delivery stops before or between rounds if only required verification remains and another round cannot supply it. It can also stop after the first round without progress if verification is still missing. The private report separates required and optional gaps from checks later satisfied. Changing the setting on a rerun triggers a full review even at an unchanged, approved head.
 
 The model invokes it only when the user says the explicit phrase "Finish it"; it also runs when invoked by name:
 

@@ -3,6 +3,7 @@
 
 Usage: python3 scripts/round.py inventory [--execution auto|none] OWNER REPO NUMBER
        python3 scripts/round.py pending OWNER REPO NUMBER
+       python3 scripts/round.py remaining --reviewer LOGIN OWNER REPO NUMBER
        python3 scripts/round.py check [--before PATH ...] DIR COMMAND [ARG ...]
        python3 scripts/round.py evidence DIR
        python3 scripts/round.py brief DIR
@@ -50,6 +51,7 @@ DRAFT_WAIT = 90  # seconds, below the usual two-minute tool limit
 COLLECTIONS = ("inline-comments", "reviews", "general-comments", "threads")
 PENDING = "minor findings without a disposition"
 MINOR_DISPOSITIONS = ("implemented", "already-addressed", "declined", "needs-info", "blocked")
+PROTOCOL = re.compile(r"^<!-- (?:review-run|finding|question|prior-item|reply|addressed) ", re.MULTILINE)
 CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[`~]*\s*$", re.DOTALL | re.MULTILINE)
 SUMMARY_ANCHOR = re.compile(r"^anchor \[?`([^`\n]+):(\d+)(?:-\d+)?`", re.MULTILINE)
 HIDDEN_PATCH = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+).*\n(?=Binary files .* differ$)", re.MULTILINE)
@@ -222,6 +224,64 @@ git push origin HEAD:{branch} && {script} publish {directory} <digest>""")
 
 def pending(args):
     emit({PENDING: pending_minor(collect(args.owner, args.repo, args.number))})
+
+
+def login(user):
+    """Match app logins across REST and GraphQL, which omits the [bot] suffix."""
+    return ((user or {}).get("login") or "").lower().removesuffix("[bot]")
+
+
+def stamp(row):
+    return max(row.get(name) or "" for name in ("submitted_at", "created_at", "updated_at"))
+
+
+def bullets(body, heading):
+    """Read the bullets under a published review heading."""
+    found = re.search(rf"^## {heading}\n\n((?:- .*(?:\n|\Z))+)", body, re.MULTILINE)
+    return [line[2:] for line in found[1].splitlines()] if found else []
+
+
+def remaining(args):
+    directory = collect(args.owner, args.repo, args.number)
+    pr, reviewer = read(directory / "pr.json"), login({"login": args.reviewer})
+    rows = {name: read(directory / (name + ".json")) for name in COLLECTIONS}
+    reviews = [row for row in rows["reviews"] if login(row.get("user")) == reviewer and any(trailers(row, "review-run"))]
+    if not reviews:
+        raise ValueError(f"no review by {args.reviewer} has a review-run trailer")
+    review = max(reviews, key=stamp)
+    body, run = review["body"], list(trailers(review, "review-run"))[-1]
+    status = re.match(r"\*\*([^*(]+?)(?: \(advisory\))?\*\*", body)
+    summaries = [row for row in rows["general-comments"]
+                 if any(trailers(row, "addressed")) or (row.get("body") or "").startswith("**Addressed** at")]
+    summary = max(summaries, key=stamp, default={})
+    # Feedback can arrive after the round reads the pull request but before it posts its summary.
+    covered = max((stamp(row) for row in reviews if stamp(row) < stamp(summary)), default="")
+
+    left = []
+    if run.get("head") != pr["headRefOid"]:
+        left.append({"review covers another head": run.get("head")})
+    if stamp(summary) > stamp(review):
+        left.append({"summary newer than the review": summary.get("html_url")})
+    if run.get("files") != "complete":
+        left.append({"files not fully reviewed": bullets(body, "Coverage gaps")})
+    left += [{kind: fields["id"]} for kind in ("finding", "question") for fields in trailers(review, kind)]
+    left += [{"prior finding": item} for heading in ("Disputed", "Prior findings") for item in bullets(body, heading)]
+    comments = {row["id"]: row for row in rows["inline-comments"]}
+    left += [{"unresolved thread": compact(comments.get(thread["firstCommentId"], thread))}
+             for thread in rows["threads"] if not thread["isResolved"]]
+    author = login(pr["author"])
+    for name in ("reviews", "inline-comments", "general-comments"):
+        for row in rows[name]:
+            text = row.get("body") or ""
+            parties = (reviewer,) if any(trailers(row, "review-run")) else (reviewer, author)
+            protocol = login(row.get("user")) in parties and PROTOCOL.search(text)
+            if text.strip() and stamp(row) >= covered and not protocol and row not in summaries:
+                left.append({"feedback": compact(row)})
+    emit({"head": pr["headRefOid"], "review": {
+        "url": review.get("html_url"), "status": status and status[1], "head": run.get("head"),
+        "execution": run.get("execution", "auto"), "submitted_at": review.get("submitted_at")}, "latest summary": summary.get("html_url")})
+    emit({"missing verification": bullets(body, "Unfinished verification")})
+    emit({"other open items": left})
 
 
 def change(*options):
@@ -638,12 +698,14 @@ def carry_late_feedback(directory, packet, summary, journal):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
-    for action in (inventory, pending):
+    for action in (inventory, pending, remaining):
         start = commands.add_parser(action.__name__)
         start.add_argument("owner")
         start.add_argument("repo")
         start.add_argument("number", type=int)
         start.set_defaults(run=action)
+        if action is remaining:
+            start.add_argument("--reviewer", required=True, metavar="LOGIN", help="read this reviewer's latest review with a review-run trailer")
         if action is inventory:
             start.add_argument("--execution", choices=("auto", "none"), default="auto",
                                help="choose none to print the inspection rules and refuse checks for this round")

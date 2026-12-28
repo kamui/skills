@@ -1833,4 +1833,8 @@ Users can ask for `execution=none` to review a change before they trust it enoug
 
 ## Inspection during implementation and review fixes
 
-`execution=none` used to cover only reviews. `implement-publish` still ran project checks before review and `resolve-review` ran them on fixes. The setting now covers both skills' own checks. `finish-it` still limits it to `review-code` reviews. [Issue #506](https://github.com/kamui/skills/issues/506)
+`execution=none` used to cover only reviews. `implement-publish` still ran project checks before review and `resolve-review` ran them on fixes. The setting then covered both skills' own checks. `finish-it` still limited it to `review-code` reviews. [Issue #506](https://github.com/kamui/skills/issues/506)
+
+## Inspection throughout a delivery
+
+`finish-it` now applies one setting to every step. Another round cannot supply a required result when only running project code would settle the check. The delivery stops once nothing else can progress and reports the missing evidence privately. It checks the review again on entry because a requirement can change without a new commit. [Issue #507](https://github.com/kamui/skills/issues/507)

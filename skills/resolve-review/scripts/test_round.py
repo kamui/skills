@@ -441,6 +441,42 @@ class Round(unittest.TestCase):
                                  self.minor_review(id=13, submitted="2026-09-05T00:00:00Z", body=quoted + serious)]
         self.assertEqual(self.pending(), [])
 
+    def remaining(self, *args, **kwargs):
+        lines = self.run_cli("remaining", "--reviewer", "reader", "demo", "repo", "17", *args, **kwargs).splitlines()
+        return [json.loads(line) for line in lines]
+
+    def test_remaining_reads_the_named_reviewers_latest_review(self):
+        self.data.update(head=self.git("rev-parse", "HEAD"), inline=[{"id": 1, "body": ""}], resolved=True)
+        body = ("**Incomplete (advisory)** — no findings.\n\n## Unfinished verification\n\n- `migrate` — Not run. Settled by: a run.\n\n"
+                f"<!-- review-run head={self.data['head']} workflow=v5b-63 execution=none files=complete verification=incomplete -->")
+        self.data["reviews"] = [self.minor_review(body=body, html_url="review-9")]
+        state, missing, others = self.remaining()
+        self.assertEqual(state, {"head": self.data["head"], "review": {
+            "url": "review-9", "status": "Incomplete", "head": self.data["head"], "execution": "none", "submitted_at": "2026-09-02T00:00:00Z"},
+            "latest summary": None})
+        self.assertEqual((missing, others), ({"missing verification": ["`migrate` — Not run. Settled by: a run."]}, {"other open items": []}))
+        self.data["resolved"] = False
+        self.assertEqual([list(item) for item in self.remaining()[2]["other open items"]], [["unresolved thread"]])
+        self.run_cli("remaining", "demo", "repo", "17", status=2)
+        self.run_cli("remaining", "--reviewer", "stranger", "demo", "repo", "17", status=2)
+        self.data["fail"] = "reviews"
+        self.assertIn("incomplete", self.run_cli("remaining", "--reviewer", "reader", "demo", "repo", "17", status=1))
+
+    def test_remaining_lists_feedback_that_arrived_while_the_round_published(self):
+        """`publish` replies on threads before it posts the summary, so a comment can predate the summary and still be unread."""
+        directory, digest = self.prepare_packet()
+        self.data["arriving"] = {"general": {"id": 40, "html_url": "late", "body": "The export drops a column.", "user": {"login": "human", "type": "User"},
+                                             "created_at": "2026-09-02T02:00:00Z", "updated_at": "2026-09-02T02:00:00Z"}}
+        self.run_cli("publish", directory, digest)
+        for created in ("2026-09-02T01:59:59Z", "2026-09-02T02:00:00Z", "2026-09-02T02:00:01Z"):
+            with self.subTest(created):
+                next(row for row in self.data["general"] if row["id"] == 88).update(created_at=created, updated_at="2026-09-02T02:00:05Z")
+                self.data["reviews"] = [self.minor_review(submitted="2026-09-02T01:00:00Z"),
+                                        self.minor_review(id=10, submitted="2026-09-02T03:00:00Z")]
+                state, _, others = self.remaining()
+                self.assertEqual(state["latest summary"], "summary")
+                self.assertIn(40, [item["feedback"]["id"] for item in others["other open items"] if "feedback" in item])
+
     def test_the_summary_answers_every_minor_finding_once(self):
         directory, _ = self.prepare_packet()
         head = self.packet["head"]
