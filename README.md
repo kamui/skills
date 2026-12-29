@@ -75,7 +75,7 @@ The shared review core returns a validated record, emitted batch, and complete w
 
 A manual prompt or built-in reviewer can use the same review abilities. Choose `review-code` when the result needs to satisfy a standing contract: check promised outcomes beyond the diff, prove every blocking claim, disclose coverage and uncertainty, and preserve findings in a validated record across fixes. The model chooses the investigation and proof strategy. This is a workflow commitment, not a claim of higher recall or precision.
 
-Add `execution=none` to a `review-code` or `review-code-publish` request to review a change without running project code for verification. The reviewer uses traces and supplied evidence. `implement-publish` and `resolve-review` also accept `execution=none` for their own checks. `finish-it` applies it to every step of the delivery. Required Git hooks still run and can run project code.
+By default, `execution=auto` runs ordinary checks and skips checks whose setup or execution would use real credentials or a live service, destroy data, write outside allowed locations or run changed code the agent can't read. Disposable local servers and generated test keys are fine. Use `execution=none` to verify by inspection and supplied evidence without running project code. Both settings cover `review-code`, `review-code-publish`, `implement-publish` and `resolve-review`. `finish-it` applies one setting to every step. Required Git hooks can still run project code.
 
 ### `review-code-publish`
 
@@ -101,6 +101,8 @@ Addresses every review comment on a pull request, makes warranted changes, repli
 
 Before pushing fixes or posting disposition replies, a fresh-context subagent reviews the addressing round for incomplete fixes and regressions, then checks the proposed replies against the code. It receives the original feedback and repository evidence without the implementation conversation. Unresolved feedback keeps its protocol disposition and remains open for the original reviewer.
 
+With `auto`, the addresser checks whether a regression test is safe both on the fix and with the original files restored. If either run is unsafe, it skips the pair. A pass on the fix alone doesn't prove the test caught the regression. Missing required evidence stops the round before pushes, replies or thread resolutions.
+
 The skill is deliberately independent of a particular code-review or implementation skill. It follows an implementation skill the user names; otherwise the model chooses how to investigate, implement, and verify the work.
 
 It activates when review feedback on a pull request needs working through, including as the fix step of a review loop. You can also invoke it directly:
@@ -117,6 +119,8 @@ Implements the work described by a spec, issue, or set of tickets, then opens on
 
 Before pushing or opening the pull request, it has a fresh-context subagent invoke `review-code` in one-shot mode on the local base-to-head range. It publishes only when that review is `Approved` with complete coverage at the commit it pushes. `Needs Information`, `Changes Requested`, and `Incomplete` all keep the work local: it fixes warranted findings or supplies what the reviewer asked for, then continues the review from its latest accepted record, resuming the same reviewer or handing the phase to another isolated one. Every phase runs on a route that returns the result while the step is still active. `review-code-publish` handles the published review afterward.
 
+Review starts once safe checks finish, even with gaps. A check the reviewer skipped stays skipped until a relevant input changes. If a required check still lacks evidence after other work finishes, the private report names the gap and the unpushed commit. Optional gaps don't block publication.
+
 It activates when a caller asks to implement work from a spec or issue and publish the result as a pull request. You can also invoke it directly:
 
 ```text
@@ -127,9 +131,11 @@ The host agent needs access to the forge to create the pull request.
 
 ### `finish-it`
 
-Runs one delivery: a spec, issue, branch, or pull request goes through `implement-publish`, one `review-code-publish` review, and rounds of `resolve-review` followed by `review-code-publish`, each step in its own fresh-context subagent that receives a fixed handoff packet and reads everything else from the pull request. After each review it resolves the threads that review settled, which a reviewing app often can't do itself. It resumes from wherever the pull request already is: given a pull request with one round done it has two rounds remaining, and given one with many it still has at least one. The round total defaults to 3 and is set in the invocation text (`rounds: 5`). When the delivery's own first review approves with nothing to address, it runs no rounds. Otherwise the first round always runs, a pull request that entered already approved included. After any completed round it stops early on `Approved` at the current head when the skill's empty ledger check holds; from the second round on it also stops when a round makes no progress. A prose spec becomes an issue first, so every step has one stable spec source. It never merges.
+Runs one delivery: a spec, issue, branch, or pull request goes through `implement-publish`, one `review-code-publish` review, and rounds of `resolve-review` followed by `review-code-publish`, each step in its own fresh-context subagent that receives a fixed handoff packet and reads everything else from the pull request. After each review it resolves the threads that review settled, which a reviewing app often can't do itself. It resumes from wherever the pull request already is: given a pull request with one round done it has two rounds remaining, and given one with many it still has at least one. The round total defaults to 3 and is set in the invocation text (`rounds: 5`). When the delivery's own first review approves with nothing to address, it runs no rounds. Otherwise the first round runs even if the pull request was already approved, unless missing required evidence stops delivery first. After any completed round it stops early on `Approved` at the current head when the skill's empty ledger check holds; from the second round on it also stops when a round makes no progress. A prose spec becomes an issue first, so every step has one stable spec source. It never merges.
 
-With `execution=none`, the delivery stops before or between rounds if only required verification remains and another round cannot supply it. It can also stop after the first round without progress if verification is still missing. The private report separates required and optional gaps from checks later satisfied. Changing the setting on a rerun triggers a full review even at an unchanged, approved head.
+In either mode, delivery can stop before the first round or after any round if no step can supply missing required evidence and nothing else can progress. On entry, if that appears to be the only obstacle, `finish-it` refreshes the review once without counting a round. With `auto`, the live pull request and current private review report must confirm that unchanged required skips explain every verification gap. When this live check finds unanswered actionable feedback, `finish-it` runs another round if one remains, even after approval.
+
+The private report groups repeated skips by check and inputs and separates required and optional gaps from checks later satisfied. You can supply a result with its commit ID. Changing the setting on a rerun triggers a full review even at an unchanged, approved head.
 
 The model invokes it only when the user says the explicit phrase "Finish it"; it also runs when invoked by name:
 

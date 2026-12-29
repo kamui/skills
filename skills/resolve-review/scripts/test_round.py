@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -107,9 +108,9 @@ class Round(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                         TMPDIR=str(self.root), FIXTURE=str(self.fixture))
 
-    def run_cli(self, *args, status=0, stdin=""):
+    def run_cli(self, *args, status=0, stdin="", cwd=None):
         self.fixture.write_text(json.dumps(self.data), encoding="utf-8")
-        result = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo, env=self.env, input=stdin,
+        result = subprocess.run([sys.executable, SCRIPT, *args], cwd=cwd or self.repo, env=self.env, input=stdin,
                                 capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         self.data = json.loads(self.fixture.read_text(encoding="utf-8"))
@@ -221,8 +222,8 @@ class Round(unittest.TestCase):
         self.data["reviews"] = [self.minor_review("big/a", body="anchor [`big.py:700-702`](url)\n<!-- review-run head=a -->")]
         self.assertIn("700\tline700 = 700", self.run_cli("inventory", "demo", "repo", "17"))
         self.data["reviews"][0]["body"] = self.data["reviews"][0]["body"].replace("big.py", "../outside.txt")
-        (self.root / "outside.txt").write_text("private\n", encoding="utf-8")
-        self.assertNotIn("private", self.run_cli("inventory", "demo", "repo", "17"))
+        (self.root / "outside.txt").write_text("outside the checkout\n", encoding="utf-8")
+        self.assertNotIn("outside the checkout", self.run_cli("inventory", "demo", "repo", "17"))
         self.data["reviews"] = []
         self.assertIn('{"repository instructions":["README.md"]}', output)
         self.assertIn('{"not shown":["huge.py"]}', output)
@@ -600,6 +601,25 @@ class Round(unittest.TestCase):
         self.run_cli("check", "--before", "source.py", directory, *cmd, status=2)
         self.assertEqual((self.repo / "source.py").read_text(encoding="utf-8"), "value = 3\n")
 
+    def test_check_before_takes_repository_paths_in_a_subdirectory(self):
+        package = self.repo / "pkg"
+        package.mkdir()
+        self.data["head"] = self.commit(**{"config": "value = 'old root'\n", "pkg/config": "value = 'old package'\n"})
+        output = self.run_cli("inventory", "demo", "repo", "17")
+        directory = Path(output.splitlines()[-1].removeprefix("inventory "))
+        for printed in (output.partition("\n## ")[0], output.partition("Next commands:\n")[2].partition(" brief ")[0]):
+            self.assertIn("repository-relative", printed)
+        self.commit(**{"config": "value = 'new root'\n", "pkg/config": "value = 'new package'\n"})
+        show = [sys.executable, "-c", "import pathlib; seen = [pathlib.Path(p).read_text() for p in ('config.py', '../config.py')]; "
+                                      "print(seen); assert 'old' not in str(seen)"]
+        for path, restored in (("pkg/config.py", ("old package", "new root")), ("config.py", ("new package", "old root"))):
+            with self.subTest(path):
+                shown = self.run_cli("check", "--before", path, directory, *show, cwd=package)
+                compared = [json.loads(line) for line in shown.splitlines() if line.startswith('{"head"')][1]
+                seen = Path(compared["output"]).read_text(encoding="utf-8")
+                self.assertTrue(all(text in seen for text in restored), seen)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
     def test_check_before_ignores_existing_bytecode(self):
         self.data["head"] = self.commit(source="value = 1\n")
         directory = self.inventory()
@@ -621,13 +641,19 @@ class Round(unittest.TestCase):
         private = Path(default.splitlines()[-1].removeprefix("inventory "))
         self.assertEqual(default.replace(str(private), "DIR"),
                          explicit.replace(explicit.splitlines()[-1].removeprefix("inventory "), "DIR"))
-        self.assertIn("round.py check --before", default)
-        self.assertNotRegex(default + self.run_cli("brief", private), "Inspection only|execution=none")
+        self.assertRegex(default, r"\n# .*[Ss]kip.*\npython3 " + re.escape(str(SCRIPT)) + " check --before <")
+        brief = self.run_cli("brief", private)
+        self.assertNotRegex(default + brief, "Inspection only|execution=none")
+        self.assertTrue(default.startswith("## Skipped checks\n"), default[:80])
+        self.assertEqual(default.count("\n## Skipped checks\n"), 0, "the rule prints once")
+        for rules in ("## Skipped checks\n", "## Reused and CI evidence\n"):
+            self.assertEqual(brief.count("\n" + rules), 1, rules)
         output, directory = self.inspect()
         self.assertRegex(output, r"\AThis round uses execution=none\..+\n\n## Inspection only\n")
         self.assertIn("\n## Reused and CI evidence\n", output)
         self.assertNotIn("round.py check", output)
         brief = self.run_cli("brief", directory)
+        self.assertNotIn("Skipped checks", output + brief)
         for rules in ("\n## Inspection only\n", "\n## Reused and CI evidence\n", "\n## Independent review\n"):
             self.assertIn(rules, brief)
         notice = brief.splitlines()[0]
@@ -653,6 +679,10 @@ class Round(unittest.TestCase):
         output, directory = self.inspect(status=1)
         self.assertIn("## Inspection only\n", output)
         self.run_cli("check", directory, sys.executable, "-c", "pass", status=2)
+
+    def test_the_skip_rule_survives_an_incomplete_inventory(self):
+        self.data["fail"] = "reviews"
+        self.assertIn("## Skipped checks\n", self.run_cli("inventory", "demo", "repo", "17", status=1))
 
     def test_none_holds_with_a_relative_temporary_directory(self):
         self.env["TMPDIR"] = "../"

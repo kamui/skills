@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Follow missing verification through a `finish-it` delivery with `execution=none`.
+"""Follow missing verification through a `finish-it` delivery in both execution modes.
 
 Usage: python3 tests/integration/test_delivery_verification.py
 Inputs: reviews rendered from local fixture compositions and the skills' instructions; no forge access.
@@ -33,10 +33,11 @@ APP, AUTHOR, PERSON = {"login": "app[bot]", "type": "Bot"}, {"login": "author", 
 REQUIRED = fixtures.pending_work("migration-check", "a run of the migration check")
 SHOWN = ["`migration-check` — Nothing has settled `migration-check`. Settled by: a run of the migration check"]
 GATE = ["status Approved", "coverage complete"]
+SKIPPED = dict(test_execution.SKIPPED, head=HEAD)
 OPTIONAL_GAP = "The unit tests were not run; no rule requires them."
 
 
-def published(status, *, missing=(), findings=(), questions=(), priors=(), execution="none", head=HEAD, files="complete"):
+def published(status, *, missing=(), findings=(), questions=(), priors=(), checks=(), execution="none", head=HEAD, files="complete"):
     """The review body review-code publishes for this outcome."""
     value = fixtures.base_composition()
     record = fixtures.gate_composition()["record"]
@@ -45,7 +46,7 @@ def published(status, *, missing=(), findings=(), questions=(), priors=(), execu
     value["findings"], value["questions"], value["observations"] = list(findings), list(questions), []
     value["prior_items"] = list(priors)
     value["summary"].update(status=status, coverage=OPTIONAL_GAP)
-    record.update(repository="acme/payments", check_evidence=[], verification=fixtures.verification([], list(missing)))
+    record.update(repository="acme/payments", check_evidence=list(checks), verification=fixtures.verification([], list(missing)))
     if files != "complete":
         record["files"][0] = {"path": "src/payments.ts", "state": "unreviewed", "reason": "omitted text"}
     value["record"] = record
@@ -76,6 +77,19 @@ class BeforeThePullRequest(unittest.TestCase):
         supplied = {"check": "migration check", "head": "head", "outcome": "accepted", "reason": "The user's run at this head passed."}
         self.assertEqual(gate(status="Approved", checks=[supplied]), GATE)
         self.assertEqual(gate(status="Approved"), GATE, "a missing optional check does not block")
+
+    def test_a_skipped_check_blocks_the_gate_only_when_required(self):
+        local = test_execution.Execution()
+        local.setUp()
+        self.addCleanup(local.doCleanups)
+        local.build()
+        for status, missing, shown in (("Incomplete", [REQUIRED], ["status Incomplete", "coverage incomplete"]), ("Approved", [], GATE)):
+            with self.subTest(status):
+                local.finalize(record=local.record([test_execution.SKIPPED], missing), status=status)
+                head = local.review.git("rev-parse", "topic")
+                record = local.review.private / "record.json"
+                checked = local.review.script(render_review.__file__, "--check", "--head", head, "--lineage", record, local.review.private)
+                self.assertEqual(checked.splitlines()[:2], shown)
 
 
 class Delivery(unittest.TestCase):
@@ -122,6 +136,55 @@ class Delivery(unittest.TestCase):
         review, missing, others = self.remaining()
         self.assertEqual((review["status"], review["head"], review["execution"]), ("Incomplete", HEAD, "none"))
         self.assertEqual((missing, others), (SHOWN, []))
+
+    def test_a_skip_reaches_the_forge_as_a_gap_and_extends_a_delivery_only_when_required(self):
+        for status, missing, shown in (("Approved", [], []), ("Incomplete", [REQUIRED], SHOWN)):
+            with self.subTest(status):
+                self.setUp()
+                self.review(published(status, missing=missing, checks=[SKIPPED], execution="auto"), 1)
+                review, verification, others = self.remaining()
+                self.assertEqual((review["status"], review["execution"], verification, others), (status, "auto", shown, []))
+                body = self.forge["reviews"][0]["body"]
+                notice = f"- Skipped verification of {SKIPPED['unverified']}. {SKIPPED['reason']}"
+                self.assertEqual(body.count(notice), 1)
+                self.assertIn(notice, body.partition("**Checks:**\n")[2], "the entry rule looks under Checks")
+                for private in ("make migrate", "/private/", "Configure a disposable"):
+                    self.assertNotIn(private, body)
+
+    def test_a_public_skip_notice_cannot_tell_two_similar_checks_apart(self):
+        """The entry rule refreshes on an uncertain match because the notice omits the check's name and id."""
+        similar = fixtures.pending_work("migration-replay", "a replay of the migration")
+        self.review(published("Incomplete", missing=[REQUIRED, similar], checks=[SKIPPED], execution="auto"), 1)
+        review, missing, others = self.remaining()
+        self.assertEqual((review["status"], len(missing), others), ("Incomplete", 2, []))
+        notices = [line for line in self.forge["reviews"][0]["body"].splitlines() if line.startswith("- Skipped verification of ")]
+        self.assertEqual(len(notices), 1)
+        for name in ("migration-check", "migration-replay", SKIPPED["command"]):
+            self.assertNotIn(name, notices[0])
+
+    def test_a_comment_during_an_approving_re_review_stays_visible(self):
+        self.comment("Please rename the flag.", 0)
+        self.review(published("Incomplete", missing=[REQUIRED], checks=[SKIPPED], execution="auto"), 1)
+        self.summary(2)
+        approved = published("Approved", checks=[SKIPPED], execution="auto")
+        self.review(approved, 4)
+        self.assertEqual(self.remaining()[1:], ([], []))
+        self.comment("Please document the flag.", 3)
+        review, missing, others = self.remaining()
+        self.assertEqual((review["status"], missing, others), ("Approved", [], ["feedback"]))
+
+    def test_other_work_stays_visible_beside_a_required_skip(self):
+        blocked = dict(missing=[REQUIRED], checks=[SKIPPED], execution="auto")
+        self.review(published("Incomplete", files="incomplete", **blocked), 1)
+        self.assertEqual(self.remaining()[1:], (SHOWN, ["files not fully reviewed"]))
+        ordinary = fixtures.pending_work("unit-tests", "a run of the unit tests")
+        self.review(published("Incomplete", **dict(blocked, missing=[REQUIRED, ordinary])), 2)
+        self.assertEqual(len(self.remaining()[1]), 2, "work nobody skipped is still listed")
+        self.review(published("Incomplete", **blocked), 3)
+        self.comment("Please rename the flag.", 4)
+        self.assertEqual(self.remaining()[1:], (SHOWN, ["feedback"]))
+        self.head = FIXED
+        self.assertEqual(self.remaining()[2], ["review covers another head", "feedback"])
 
     def test_actionable_feedback_keeps_the_delivery_going(self):
         incomplete = published("Incomplete", missing=[REQUIRED])

@@ -39,7 +39,9 @@ REVIEWER_SECTIONS = ("Independent review", "Reading a finding", "Rating a findin
 RECOVERY_SECTIONS = ("Independent review", "Reused and CI evidence", "GitHub verbs", "Collecting review activity",
                      "Reading check runs", "Manual steps", "Thread write loop")
 INSPECTION_SECTIONS = ("Inspection only", "Reused and CI evidence")
+SKIP_SECTIONS = ("Skipped checks",)
 INSPECTING = "This round uses execution=none. Run no project code for verification. Skip tests, probes and imports of project modules, even in a temporary copy. The Inspection only rules override instructions here to run checks or probes."
+ASSESS_PAIR = "# Apply Skipped checks to both runs, their setup and the files the comparison restores. Skip the pair if either run is unsafe."
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/agents/issue-tracker.md")
 # Without these, a repository's or user's Git setup can empty, reorder, recolor or drop what a diff shows.
 RAW_DIFF = ("-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--ignore-submodules=none")
@@ -199,11 +201,11 @@ def inventory(args):
     inspecting = args.execution == "none"
     if inspecting:
         print(INSPECTING + "\n")
-        print_sections(INSPECTION_SECTIONS)
+    print_sections(INSPECTION_SECTIONS if inspecting else SKIP_SECTIONS)
     directory = collect(args.owner, args.repo, args.number, args.execution)
     target = [args.owner, args.repo, args.number]
     (directory / "target.json").write_text(json.dumps(target), encoding="utf-8")
-    print_sections(sections().keys() - set(RECOVERY_SECTIONS) - set(INSPECTION_SECTIONS))
+    print_sections(sections().keys() - set(RECOVERY_SECTIONS) - set(INSPECTION_SECTIONS) - set(SKIP_SECTIONS))
     omitted = [name for name in RECOVERY_SECTIONS if not (inspecting and name in INSPECTION_SECTIONS)]
     print(f"Omitted from {REFERENCE}: {', '.join(omitted)}\n")
     root = Path(git("rev-parse", "--show-toplevel"))
@@ -215,7 +217,7 @@ def inventory(args):
     if local["head"] != expected or not local["clean"]:
         emit({"checkout differs": local})
     script, branch = f"python3 {Path(__file__).resolve()}", read(directory / "pr.json").get("headRefName")
-    checking = "" if inspecting else f"{script} check --before <fixed source file> {directory} <command>\n"
+    checking = "" if inspecting else f"{ASSESS_PAIR}\n{script} check --before <repository-relative path to fixed source file> {directory} <command>\n"
     print(f"""Next commands:
 {checking}{script} brief {directory}
 git push origin HEAD:{branch} && {script} publish {directory} <digest>""")
@@ -335,7 +337,7 @@ def brief(args):
     first, inspecting = read(directory / "pr.json")["headRefOid"], inspection_only(directory)
     if inspecting:
         print(INSPECTING + "\n")
-    print_sections(REVIEWER_SECTIONS + (INSPECTION_SECTIONS if inspecting else ()))
+    print_sections(REVIEWER_SECTIONS + (INSPECTION_SECTIONS if inspecting else SKIP_SECTIONS + ("Reused and CI evidence",)))
     print_feedback(directory)
     for entry in records(directory / "checks.jsonl"):
         if entry["exit"] is not None:
@@ -714,7 +716,7 @@ def main():
         sub.set_defaults(run=action)
         if action is check:
             sub.add_argument("--before", action="append", default=[], metavar="PATH",
-                             help="also run with this path as it was at the inventoried head, expecting failure")
+                             help="also run with this repository-relative path as it was at the inventoried head, expecting failure")
         if action is drafts:
             sub.add_argument("--assess", action="store_true", help="record the assessment given on stdin first")
         sub.add_argument("directory", type=Path)

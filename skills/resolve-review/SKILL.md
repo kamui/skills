@@ -26,7 +26,7 @@ Track every concern by finding id or comment id through its confirmed reply. Inc
 
 Investigate shared causes together. Check each concern against intent, code and callers. Rate each confirmed finding under Rating a finding before choosing its disposition. Choose the smallest sound fix, even if it differs from the proposal. Add a test that fails without the fix where feasible. Follow any user-named implementation skill. Optional suggestions, disputes and unanswerable items follow Questions and Verdicts. Ask only after the available evidence fails, in session or on the PR as permitted.
 
-Edit, commit and verify in one turn. `check --before <fixed source file> DIR COMMAND` runs the check on the commit and again without the fix. Select, reuse and invalidate results under the protocol's Check evidence section.
+Edit, commit and verify in one turn. Use `check --before <repository-relative path to fixed source file> DIR COMMAND` only when the rules printed by `inventory` allow both runs. Select, reuse and invalidate results under the protocol's Check evidence section.
 
 Hold pushes, disposition replies and thread actions until review passes. Unblocking questions may go earlier.
 
@@ -34,7 +34,7 @@ Hold pushes, disposition replies and thread actions until review passes. Unblock
 
 Every round needs an isolated read-only review, even without code changes. Before dispatch confirm the host can wait for it, or stop with `review-wait-unavailable`, the missing operation and pending work. Honor caller tier and repository rules.
 
-Dispatch a fresh reviewer as soon as the checks pass. Tell it only to run `brief DIR` from the checkout and follow the result, plus the location of the spec and repository instructions. `brief` supplies the concerns, both heads, evidence, code, diff and procedure. Do not describe the fix or your reasoning.
+Dispatch a fresh reviewer once safe checks finish, even with gaps. Tell each reviewer to run `brief DIR` from the checkout and follow the result. Name the required checks and gaps and say where to find the spec, repository instructions and any evidence missing from `brief`. It supplies the concerns, both heads, recorded evidence, code, diff and procedure. Do not describe the fix or your reasoning.
 
 Run it in the background and, in the same turn, write `round.json` with the exact replies, summary and any title or description correction (see Writing review activity). Then wait for its result. Where the host cannot run it in the background, write the file before dispatch. The drafts open only after it submits an assessment, and `publish` refuses a packet without one.
 
@@ -47,5 +47,7 @@ In one call push to the existing branch and run `publish DIR DIGEST` with the ap
 On any other failure follow Manual steps. Never repeat confirmed writes. For ambiguous non-thread writes confirm absence before at most one retry. Manual steps also cover a rerun at the same head and feedback without a thread. After manual writes run `reconcile DIR [--created ID ...]` and mark new feedback unaddressed in the summary.
 
 ## 5. Report
+
+Return your skips and your reviewers' skips privately under the rules printed by `inventory`, even on an early stop.
 
 The summary holds the detail, so keep this short: head, summary link, disposition counts, each check with the head and input state it establishes, review outcome and wait operation, re-review route, and links to open work, permission gaps and unresolved writes. Say the round is waiting when items are blocked, unanswered or newly arrived. For requested costs separate measured runs, reuse and unavailable metrics.
