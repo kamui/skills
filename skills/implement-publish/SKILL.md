@@ -113,19 +113,29 @@ Check prior record eligibility under Local `prior_record` in `review-code`'s `re
 
 ## Gate
 
-Validate each returned record against the committed head it reviewed, every accepted record in order, and itself:
+Validate each returned record against its reviewed commit, all accepted records in order, and itself.
 
 ```sh
 python3 <review-code root>/scripts/render_review.py --check --head <committed head> --lineage <each accepted record> --lineage <candidate record> <private-dir>
 ```
 
-`record.paths.skill_root` is provenance only. Never use it to locate scripts or instructions, or reject a record just because the path differs. A non-zero exit means a missing report, an invalid record, another head, or a continuation that forked from an older accepted record. Discard that record and continue from the latest accepted one.
+`record.paths.skill_root` records provenance only. Never use it to locate scripts or instructions. A different path alone doesn't invalidate a record.
 
-Exit 0 establishes usable artifacts that match the head and history, not approval. Publish only when the final record's check names the commit you will push and prints `status Approved` and `coverage complete`: no required review work, evidence, or verification is unfinished.
+If validation fails, discard the record and continue from the latest accepted one.
 
-`Needs Information`, `Changes Requested`, and `Incomplete` all withhold publication. Resolve what the reviewer needs and continue the review; an unanswered question never authorizes publication. `consider` findings may remain after approval. Any later commit needs review. If the gate cannot be met, report why and stop before publishing.
+### Publication requirements
 
-A skip never counts as a pass. Optional gaps never block publication. Finish other work first. If only required skips without usable evidence remain, the review stays `Incomplete`. Stop at the gate and report each gap and the unpushed commit's full SHA. Don't repeat the review for the same gap.
+Publish only when all three conditions hold:
+
+- Validation succeeds for the exact commit you will push.
+- The result includes `status Approved` and `coverage complete`.
+- All required review work, evidence, and verification are complete.
+
+Optional gaps and `consider` findings may remain. Every subsequent commit requires review.
+
+Resolve outstanding work and continue the review. If you cannot meet the requirements, stop and explain why.
+
+A skipped check never counts as a pass. If only required checks without usable evidence remain, the review stays `Incomplete`. Report each gap and the unpushed commit's full SHA. Don't repeat the review for the same gap.
 
 ## Publish
 
