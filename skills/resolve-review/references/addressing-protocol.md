@@ -57,7 +57,7 @@ The bold word is the disposition:
 
 | Disposition | Means | The reply carries |
 | --- | --- | --- |
-| `implemented` | change made | what changed, the check and the head it passed at, the commit. If no applicable check could run or the check lacks usable evidence, give the verification gap in place of a pass. |
+| `implemented` | change made | what changed, the check and the head it passed at, the commit. If no applicable check could run or the check lacks usable evidence, give the verification gap in place of a pass. For a shared gap, point to the addressing summary instead. |
 | `already-addressed` | the code already satisfied it | where |
 | `answered` | a question resolved, no code change | the answer |
 | `declined` | correct to leave as-is, or not this change's job | for a blocking finding, a technical case such as evidence for a lower rating. For an optional finding, scope or preference |

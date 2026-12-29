@@ -214,7 +214,8 @@ class CheckRuns(unittest.TestCase):
         for shared in ("**Implemented** in `9f1e0aa` — extracted `assertOrderShape`; both call sites use it. "
                        "`pnpm test` green at `9f1e0aa`.",
                        "| `implemented` | change made | what changed, the check and the head it passed at, the commit. "
-                       "If no applicable check could run or the check lacks usable evidence, give the verification gap in place of a pass. |",
+                       "If no applicable check could run or the check lacks usable evidence, give the verification gap in place of a pass. "
+                       "For a shared gap, point to the addressing summary instead. |",
                        "`pnpm test` green at `5844a3c`."):
             self.assertIn(shared, protocol)
 
