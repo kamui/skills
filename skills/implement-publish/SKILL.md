@@ -5,11 +5,11 @@ description: Use when the caller wants you to implement work from a spec, issue,
 
 # Implement and publish
 
-Take a specification through implementation and an independent local review, then publish it as exactly one pull request. Publishing means pushing the reviewed branch and creating or updating its pull request, never merging or deploying. `review-code-publish` owns the published review.
+Implement the spec, get an independent local review, and publish exactly one pull request. Never merge or deploy. `review-code-publish` handles review after publication.
 
-Implementation method, investigation, sequencing, tools, and additional verification are yours to choose within the user's instructions, any implementation skill they name, and repository conventions.
+Follow the user's instructions, any implementation skill they name, and repository conventions. Choose your own approach within those limits.
 
-If the harness refuses a command, stop that action and report the exact command and refusal. Do not retry, change paths or wrappers, or edit the command to get past the refusal. For a forge write, end the step with `blocked: <command>`.
+If the harness refuses a command, stop that action and report the exact command and refusal. Never retry or bypass the refusal. For a refused forge write, end the step with `blocked: <command>`.
 
 ## Resolve the delivery
 
