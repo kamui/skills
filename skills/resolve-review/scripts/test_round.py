@@ -108,9 +108,9 @@ class Round(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                         TMPDIR=str(self.root), FIXTURE=str(self.fixture))
 
-    def run_cli(self, *args, status=0, stdin=""):
+    def run_cli(self, *args, status=0, stdin="", cwd=None):
         self.fixture.write_text(json.dumps(self.data), encoding="utf-8")
-        result = subprocess.run([sys.executable, SCRIPT, *args], cwd=self.repo, env=self.env, input=stdin,
+        result = subprocess.run([sys.executable, SCRIPT, *args], cwd=cwd or self.repo, env=self.env, input=stdin,
                                 capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         self.data = json.loads(self.fixture.read_text(encoding="utf-8"))
@@ -600,6 +600,25 @@ class Round(unittest.TestCase):
         (self.repo / "source.py").write_text("value = 3\n", encoding="utf-8")
         self.run_cli("check", "--before", "source.py", directory, *cmd, status=2)
         self.assertEqual((self.repo / "source.py").read_text(encoding="utf-8"), "value = 3\n")
+
+    def test_check_before_takes_repository_paths_in_a_subdirectory(self):
+        package = self.repo / "pkg"
+        package.mkdir()
+        self.data["head"] = self.commit(**{"config": "value = 'old root'\n", "pkg/config": "value = 'old package'\n"})
+        output = self.run_cli("inventory", "demo", "repo", "17")
+        directory = Path(output.splitlines()[-1].removeprefix("inventory "))
+        for printed in (output.partition("\n## ")[0], output.partition("Next commands:\n")[2].partition(" brief ")[0]):
+            self.assertIn("repository-relative", printed)
+        self.commit(**{"config": "value = 'new root'\n", "pkg/config": "value = 'new package'\n"})
+        show = [sys.executable, "-c", "import pathlib; seen = [pathlib.Path(p).read_text() for p in ('config.py', '../config.py')]; "
+                                      "print(seen); assert 'old' not in str(seen)"]
+        for path, restored in (("pkg/config.py", ("old package", "new root")), ("config.py", ("new package", "old root"))):
+            with self.subTest(path):
+                shown = self.run_cli("check", "--before", path, directory, *show, cwd=package)
+                compared = [json.loads(line) for line in shown.splitlines() if line.startswith('{"head"')][1]
+                seen = Path(compared["output"]).read_text(encoding="utf-8")
+                self.assertTrue(all(text in seen for text in restored), seen)
+        self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_check_before_ignores_existing_bytecode(self):
         self.data["head"] = self.commit(source="value = 1\n")

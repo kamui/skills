@@ -86,8 +86,9 @@ class ExecutionHandoffs(unittest.TestCase):
         self.assertIn("python3 scripts/round.py remaining --reviewer <reviewer login> OWNER REPO NUMBER", stop)
         for rule in ("`Incomplete` at the live head with this delivery's `execution` setting", "With `none`, each requires running project code",
                      "match every gap to a required skip in the current private `report.md`", "confirm the inputs haven't changed",
-                     "A missing check nobody skipped is still work", "still require a matching skip for every gap", "in the packet's **review instructions** field", "This overrides step 6's no-rounds shortcut even if the refreshed review is `Approved`",
-                     'lacks a matching "Skipped verification of ..." entry', "lists only required checks", "Optional gaps allow `Approved` and never block",
+                     "A missing check nobody skipped is still work", "still require a matching skip for every gap", "in the packet's **review instructions** field",
+                     "With `auto`, after the entry refresh and after every round, apply the feedback rule", "no-rounds shortcut and early stop on `Approved`",
+                     'has no "Skipped verification of ..." entry', "private report to settle uncertain matches", "record a skip and the current safety reason", "lists only required checks", "Optional gaps allow `Approved` and never block",
                      "`other open items` is empty", "run step 5 once, uncounted", "even the first, also stop", "anything else is actionable", "Never retry"):
             with self.subTest(stop=rule):
                 self.assertIn(rule, stop)
@@ -136,6 +137,7 @@ class ExecutionHandoffs(unittest.TestCase):
                 with self.subTest(name, rule=rule):
                     self.assertIn(rule, text)
         self.assertIn("restores only the named paths from the head `inventory` recorded", skips)
+        self.assertIn("give the verification gap in place of a pass", section(protocol, "## Reply comments"))
         self.assertIn('write "Do not run" in `rerun`', skips)
         self.assertNotIn("Skipped checks", section(protocol, "### Inspection only"))
         self.assertEqual(len(lines(DELIVERY, "Ask each step to return its own and its reviewers' skips privately, even on an early stop")), 1)

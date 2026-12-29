@@ -66,7 +66,7 @@ With `none`, `implement-publish` reads [Inspection only](../implement-publish/re
 
 Independent review starts even with gaps. Missing required evidence blocks publication at the usual gate. `implement-publish` needs an approved local review and `resolve-review` needs the independent reviewer's approval of the fixes and replies. Optional gaps never block publication or add a round.
 
-`finish-it` owns the [delivery's stop and reporting rules](../finish-it/references/verification-gaps.md). It combines skips across steps in one private report. Before stopping on a review from an earlier delivery, it runs the review step once to catch changed requirements or new evidence at the same head. `round.py remaining` reads the published review and live feedback. With `auto`, the current private review report must also show that unchanged required skips account for every remaining verification gap.
+`finish-it` owns the [delivery's stop and reporting rules](../finish-it/references/verification-gaps.md). It combines skips across steps in one private report. Before stopping on a review from an earlier delivery, it runs the review step once to catch changed requirements or new evidence at the same head. `round.py remaining` reads the published review and live feedback. With `auto`, the current private review report must also show that unchanged required skips account for every remaining verification gap. In that mode, unanswered actionable feedback can trigger another round even after approval.
 
 ### Candidates are written once
 

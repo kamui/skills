@@ -64,7 +64,7 @@ A dependent reaches this script only through the review-token command returned b
 - `remaining --reviewer LOGIN` reads the live pull request and prints the head and that reviewer's latest review, its missing verification and other open items. `finish-it` uses them to decide whether another round can help in either mode.
 - `publish` refuses a packet without a recorded assessment, a moved head or changed feedback. It runs the collection and thread blocks through the installed launcher, and uses `gh` to post the exact reviewed summary and any title or description correction, then to request re-review.
 - `publish` writes two texts no reviewer saw: a notice above the summary and a reply that reopens a thread. Both are fixed wording about feedback that arrived after the inventory. They link that feedback, quote it only when it is plain sentences, and make no claim about the code.
-- `check --before` runs the check on the fixed tree. If it passes, the second run uses code from the inventoried head for the named paths only, then the script restores them. The caller assesses both runs and their setup before starting either. The script refuses a dirty checkout.
+- `check --before` runs the check on the fixed tree. If it passes, the second run uses code from the inventoried head for the named repository-relative paths only, then the script restores them. The caller assesses both runs and their setup before starting either. The script refuses a dirty checkout.
 
 The caller handles pushes, reruns at the same head, feedback without a thread and recovery of uncertain writes. The model decides dispositions, actions and coverage.
 

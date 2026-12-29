@@ -151,6 +151,28 @@ class Delivery(unittest.TestCase):
                 for private in ("make migrate", "/private/", "Configure a disposable"):
                     self.assertNotIn(private, body)
 
+    def test_a_public_skip_notice_cannot_tell_two_similar_checks_apart(self):
+        """The entry rule refreshes on an uncertain match because the notice omits the check's name and id."""
+        similar = fixtures.pending_work("migration-replay", "a replay of the migration")
+        self.review(published("Incomplete", missing=[REQUIRED, similar], checks=[SKIPPED], execution="auto"), 1)
+        review, missing, others = self.remaining()
+        self.assertEqual((review["status"], len(missing), others), ("Incomplete", 2, []))
+        notices = [line for line in self.forge["reviews"][0]["body"].splitlines() if line.startswith("- Skipped verification of ")]
+        self.assertEqual(len(notices), 1)
+        for name in ("migration-check", "migration-replay", SKIPPED["command"]):
+            self.assertNotIn(name, notices[0])
+
+    def test_a_comment_during_an_approving_re_review_stays_visible(self):
+        self.comment("Please rename the flag.", 0)
+        self.review(published("Incomplete", missing=[REQUIRED], checks=[SKIPPED], execution="auto"), 1)
+        self.summary(2)
+        approved = published("Approved", checks=[SKIPPED], execution="auto")
+        self.review(approved, 4)
+        self.assertEqual(self.remaining()[1:], ([], []))
+        self.comment("Please document the flag.", 3)
+        review, missing, others = self.remaining()
+        self.assertEqual((review["status"], missing, others), ("Approved", [], ["feedback"]))
+
     def test_other_work_stays_visible_beside_a_required_skip(self):
         blocked = dict(missing=[REQUIRED], checks=[SKIPPED], execution="auto")
         self.review(published("Incomplete", files="incomplete", **blocked), 1)

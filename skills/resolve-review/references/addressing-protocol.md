@@ -57,7 +57,7 @@ The bold word is the disposition:
 
 | Disposition | Means | The reply carries |
 | --- | --- | --- |
-| `implemented` | change made | what changed, the check and the head it passed at, the commit |
+| `implemented` | change made | what changed, the check and the head it passed at, the commit. If no applicable check could run or the check lacks usable evidence, give the verification gap in place of a pass. |
 | `already-addressed` | the code already satisfied it | where |
 | `answered` | a question resolved, no code change | the answer |
 | `declined` | correct to leave as-is, or not this change's job | for a blocking finding, a technical case such as evidence for a lower rating. For an optional finding, scope or preference |
@@ -112,7 +112,7 @@ Include the addressed full SHA in the final trailer, commits, counts, linked thr
 
 **Selecting.** Follow caller and repository policy. Choose documented checks for changed behavior and dependencies through callers, fixtures and configuration. Test docs only where covered. Run shared checks once after related edits.
 
-Run commands as `check [--before PATH ...] DIR COMMAND [ARG ...]`, which records the command, directory, head, Git cleanliness and exit. Each `--before PATH` names a source file the fix changed. Once the check passes it runs again with those files as they were at the inventoried head, must fail there, and restores them. Exit 1 means the check failed, or also passed without the fix. On exit 2 report the error and stop the step.
+Run commands as `check [--before PATH ...] DIR COMMAND [ARG ...]`, which records the command, directory, head, Git cleanliness and exit. Each `--before PATH` names a source file the fix changed, relative to the repository root even when you run `check` from a subdirectory. Once the check passes it runs again with those files as they were at the inventoried head, must fail there, and restores them. Exit 1 means the check failed, or also passed without the fix. On exit 2 report the error and stop the step.
 
 **Invalidating.** After changes list invalidated evidence and rerun checks covering affected inputs and behavior. Rerun the broader affected suite for shared dependencies, config, cross-module effects or uncertain reach. Unaffected results stand only for their original head and inputs. Neither reviewer nor future CI substitutes for pre-publication verification.
 
@@ -126,7 +126,7 @@ The addresser can write to the checkout, build outputs, temporary directories an
 
 Never run a check on a reviewer's behalf after they skipped it, including a skip published on the forge. Reassess only when a relevant input changes, such as source, fixtures, setup, generated files, dependencies, configuration or environment. A new commit alone doesn't qualify.
 
-Before `check --before`, assess both runs and their setup. The first uses the fixed tree. The second restores only the named paths from the head `inventory` recorded. If either is unsafe, skip the pair. A useful, safe check on the fixed commit can run separately with plain `check`. Claim a verified regression only if the fixed version passes and the comparison fails for the expected reason.
+Before `check --before`, assess both runs and their setup. The first uses the fixed tree. The second restores only the named paths from the head `inventory` recorded. Assess the files it restores at those repository-relative paths. If either run is unsafe, skip the pair. A useful, safe check on the fixed commit can run separately with plain `check`. Claim a verified regression only if the fixed version passes and the comparison fails for the expected reason.
 
 Only a check the safety rule stopped counts as a skip. If a check couldn't run for another reason, leave it off the skip list and report any missing required evidence.
 
@@ -138,7 +138,7 @@ A skip never counts as a pass. Matching user-supplied results can settle a gap u
 
 Report your skips and your reviewers' skips privately, even on an early stop. Separate required gaps, optional gaps and checks later satisfied. For each skip give the check, full commit SHA, command, unverified behavior, reason and rerun guidance. Mark unpushed commits. Redact sensitive values even in private. If the code looks malicious, write "Do not run" in `rerun`.
 
-In `round.json`, replies, the summary and pull request text, state only the gap and a safe reason, once. Omit commands, private paths and rerun guidance.
+In `round.json`, replies, the summary and pull request text, state only the gap and a safe reason, once. If the gap concerns a single finding with a thread, put it in that reply. Otherwise put it in the addressing summary. Omit commands, private paths and rerun guidance.
 
 ### Inspection only
 

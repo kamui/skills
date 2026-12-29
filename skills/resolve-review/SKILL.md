@@ -26,7 +26,7 @@ Track every concern by finding id or comment id through its confirmed reply. Inc
 
 Investigate shared causes together. Check each concern against intent, code and callers. Rate each confirmed finding under Rating a finding before choosing its disposition. Choose the smallest sound fix, even if it differs from the proposal. Add a test that fails without the fix where feasible. Follow any user-named implementation skill. Optional suggestions, disputes and unanswerable items follow Questions and Verdicts. Ask only after the available evidence fails, in session or on the PR as permitted.
 
-Edit, commit and verify in one turn. Use `check --before <fixed source file> DIR COMMAND` only when the rules printed by `inventory` allow both runs. Select, reuse and invalidate results under the protocol's Check evidence section.
+Edit, commit and verify in one turn. Use `check --before <repository-relative path to fixed source file> DIR COMMAND` only when the rules printed by `inventory` allow both runs. Select, reuse and invalidate results under the protocol's Check evidence section.
 
 Hold pushes, disposition replies and thread actions until review passes. Unblocking questions may go earlier.
 
