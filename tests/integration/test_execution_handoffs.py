@@ -60,18 +60,25 @@ class ExecutionHandoffs(unittest.TestCase):
                     self.assertIn(requirement, brief)
                 if skill == IMPLEMENT:
                     self.assertIn("pass `execution` separately", brief)
-        self.assertEqual(len(lines(DELIVERY, "the review instructions or none, the resolved `execution` setting,")), 1)
-        for skill in (IMPLEMENT, PUBLISHER, ADDRESSER):
+        delivery = SKILLS / DELIVERY / "SKILL.md"
+        handoff = flat(section(delivery, "## Run each step"))
+        for rule in ("review instructions or `none`", "the separate `execution` setting",
+                     "pass `execution` separately from review instructions to every reviewer",
+                     "including on resume and in later rounds"):
+            self.assertIn(rule, handoff)
+        for skill, heading in ((IMPLEMENT, "## Implement"), (PUBLISHER, "## Review"), (ADDRESSER, "### Run a round")):
             with self.subTest(handoff=skill):
-                self.assertEqual(len(lines(DELIVERY, f"Brief the subagent to invoke `{skill}`", "`execution`", "separately", "on resume")), 1)
+                self.assertRegex(flat(section(delivery, heading)), rf"invoke `{skill}`[^.]*`execution`")
 
     def test_a_delivery_applies_one_setting_to_every_step(self):
         for skill in (DELIVERY, IMPLEMENT, ADDRESSER):
             with self.subTest(skill):
                 self.assertEqual(lines(skill, "If the caller limits the setting to") + lines(skill, "applies only to `review-code`"), [])
-        artifact = lines(DELIVERY, "Artifact: a review by the reviewer identity", "`execution`", "`auto`")
-        self.assertEqual(len(artifact), 1, "an older approval under another setting is not this step's review")
-        rows = [line for line in lines(DELIVERY, "| ") if line.startswith("|")]
+        review = flat(section(SKILLS / DELIVERY / "SKILL.md", "## Review"))
+        for rule in ("by the chosen reviewer at the live head", "require a `review-run` trailer with matching `execution`",
+                     "a missing `execution=` field inside the trailer means `auto`"):
+            self.assertIn(rule, review)
+        rows = [line.lower() for line in lines(DELIVERY, "| ") if line.startswith("|")]
         changed = [n for n, row in enumerate(rows) if "`execution`" in row]
         self.assertEqual(len(changed), 1, rows)
         self.assertIn("review, then rounds", rows[changed[0]])
@@ -92,7 +99,7 @@ class ExecutionHandoffs(unittest.TestCase):
                      "A missing check nobody skipped is still work", "still require a matching skip for every gap", "in the packet's **review instructions** field",
                      "With `auto`, after the entry refresh and after every round, apply the feedback rule", "no-rounds shortcut and early stop on `Approved`",
                      'has no "Skipped verification of ..." entry', "private report to settle uncertain matches", "record a skip and the current safety reason", "lists only required checks", "Optional gaps allow `Approved` and never block",
-                     "`other open items` is empty", "run step 5 once, uncounted", "even the first, also stop", "anything else is actionable", "Never retry"):
+                     "`other open items` is empty", "run [Review](../SKILL.md#review) once without counting a round", "even the first, also stop", "anything else is actionable", "Never retry"):
             with self.subTest(stop=rule):
                 self.assertIn(rule, stop)
         for rule in ("on every exit, even before a pull request exists", "Under one **⚠️ Skipped verification** heading", "including unpushed commits",
