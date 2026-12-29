@@ -7,7 +7,7 @@ description: 'Take a spec, issue, branch, or pull request through implementation
 
 Resume from the forge and deliver a pull request with a published review of its current head. Each round addresses feedback and reviews the result. A failed step or missing verification can stop delivery early.
 
-Run unattended. The invocation authorizes all writes required by this skill and its steps, including issues for prose specs, commits, pull requests, reviews, replies, summaries and thread resolutions. Once the pull request exists, post questions for the user there. Never merge a pull request or close an issue. Leave labels and assignees alone.
+Run unattended. The invocation authorizes all writes required by this skill and its steps, including issues for prose specs, commits, pull requests, reviews, replies, summaries and thread resolutions. Once the pull request exists, the step subagents post their questions for the user there. Report those questions without posting them again. Never merge a pull request or close an issue. Leave labels and assignees alone.
 
 Before any write, confirm these four skills are installed: `implement-publish`, `review-code-publish`, `resolve-review` and `review-code`. If any is missing, stop with `missing-dependency: <name>`.
 
@@ -129,7 +129,7 @@ Check all four conditions before you conclude there's nothing to address:
 - The latest review approves the current head (`Approved`) without open questions or disputed findings.
 - All review threads are resolved and the pull request author has replied to all feedback on them.
 - From the installed `resolve-review` directory, `python3 scripts/round.py pending OWNER REPO NUMBER` lists no minor findings. A nonzero exit fails the step.
-- No action is due under the [feedback rule](references/verification-gaps.md#feedback) for `auto`.
+- When [Verification gaps](references/verification-gaps.md) applies and execution is `auto`, no action is due under its [feedback rule](references/verification-gaps.md#feedback).
 
 Skip all rounds when this delivery's own [review](#review) approved the current head and nothing remains to address. An approval you found at entry isn't enough.
 

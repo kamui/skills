@@ -117,6 +117,8 @@ class ExecutionHandoffs(unittest.TestCase):
                      "`other open items` is empty", "run [Review](../SKILL.md#review) once without counting a round", "Never retry"):
             with self.subTest(stop=rule):
                 self.assertIn(rule, stop)
+        self.assertEqual(len(lines(DELIVERY, "- When [Verification gaps](references/verification-gaps.md) applies and execution is `auto`, no action is due")), 1)
+        self.assertIn('lists "Rounds" as the starting step', section(gaps, "### Refresh at entry"))
         no_commits = flat(section(gaps, "### After a round without commits"))
         self.assertIn("even after the first round, stop", no_commits)
         self.assertIn("anything else is actionable", no_commits)

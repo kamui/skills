@@ -41,7 +41,7 @@ At entry, check [whether to refresh](#refresh-at-entry) before stopping. Stop fo
 
 ### Refresh at entry
 
-When the [entry table](../SKILL.md#where-to-start) sends you to rounds:
+When the [entry table](../SKILL.md#where-to-start) lists "Rounds" as the starting step:
 
 1. Start the round if relevant CI is running at this head. With `auto`, also start if a missing check has no plausible "Skipped verification of ..." entry under **Checks** in the published review.
 2. Otherwise refresh if the published review and `remaining` suggest all stop conditions hold, or only user results or newly finished CI prevent stopping.
