@@ -1,4 +1,4 @@
 interface:
   display_name: "Finish It"
-  short_description: "Take a change through review and address feedback"
-  default_prompt: "Finish it. Use $finish-it to take the linked issue or current pull request through review and address feedback."
+  short_description: "Implement changes, review them and address feedback"
+  default_prompt: "Finish it. Use $finish-it to implement the linked issue or resume the current pull request, then review and address feedback."

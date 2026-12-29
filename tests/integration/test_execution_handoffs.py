@@ -70,6 +70,17 @@ class ExecutionHandoffs(unittest.TestCase):
             with self.subTest(handoff=skill):
                 self.assertRegex(flat(section(delivery, heading)), rf"invoke `{skill}`[^.]*`execution`")
 
+    def test_delivery_isolates_steps_and_resolves_settled_threads_as_author(self):
+        delivery = SKILLS / DELIVERY / "SKILL.md"
+        handoff = flat(section(delivery, "## Run each step"))
+        self.assertIn("disable conversation inheritance", handoff)
+        self.assertIn("never pass earlier reports between steps", handoff)
+        review = flat(section(delivery, "## Review"))
+        self.assertIn("the packet's review instructions verbatim", review)
+        self.assertIn("as the author, resolve every open thread where this review settled at least one item "
+                      "and every concern is settled", review)
+        self.assertIn("only the reviewer's own reply on that thread", review)
+
     def test_a_delivery_applies_one_setting_to_every_step(self):
         for skill in (DELIVERY, IMPLEMENT, ADDRESSER):
             with self.subTest(skill):
@@ -91,17 +102,24 @@ class ExecutionHandoffs(unittest.TestCase):
         self.assertEqual(len(lines(DELIVERY, "(references/verification-gaps.md) with `none`", "With `auto`", "supplies a result", "`Incomplete` review", "reports a skip")), 1)
         references = SKILLS / DELIVERY / "references"
         inspection = (references / "inspection-only.md").read_text(encoding="utf-8")
-        text = (references / "verification-gaps.md").read_text(encoding="utf-8")
-        stop, _, report = text.partition("## When to stop\n")[2].partition("## Reporting\n")
+        gaps = references / "verification-gaps.md"
+        stop = " ".join(section(gaps, "## When to stop").split())
+        report = " ".join(section(gaps, "## Reporting").split())
         self.assertIn("python3 scripts/round.py remaining --reviewer <reviewer login> OWNER REPO NUMBER", stop)
         for rule in ("`Incomplete` at the live head with this delivery's `execution` setting", "With `none`, each requires running project code",
                      "match every gap to a required skip in the current private `report.md`", "confirm the inputs haven't changed",
                      "A missing check nobody skipped is still work", "still require a matching skip for every gap", "in the packet's **review instructions** field",
-                     "With `auto`, after the entry refresh and after every round, apply the feedback rule", "no-rounds shortcut and early stop on `Approved`",
-                     'has no "Skipped verification of ..." entry', "private report to settle uncertain matches", "record a skip and the current safety reason", "lists only required checks", "Optional gaps allow `Approved` and never block",
-                     "`other open items` is empty", "run [Review](../SKILL.md#review) once without counting a round", "even the first, also stop", "anything else is actionable", "Never retry"):
+                     "With `auto`, apply this rule after the entry refresh and every round",
+                     "run the next round with `resolve-review` even after `Approved`",
+                     'has no plausible "Skipped verification of ..." entry under **Checks** in the published review',
+                     "private report to settle uncertain matches", "record a skip and the current safety reason",
+                     "lists only required checks", "Optional gaps allow `Approved` and never block",
+                     "`other open items` is empty", "run [Review](../SKILL.md#review) once without counting a round", "Never retry"):
             with self.subTest(stop=rule):
                 self.assertIn(rule, stop)
+        no_commits = flat(section(gaps, "### After a round without commits"))
+        self.assertIn("even after the first round, stop", no_commits)
+        self.assertIn("anything else is actionable", no_commits)
         for rule in ("on every exit, even before a pull request exists", "Under one **⚠️ Skipped verification** heading", "including unpushed commits",
                      "keep private skip details out of their packets", "name the unresolved gate, reason",
                      "required checks that still lack evidence separately from optional gaps", "Combine repeats across steps by check and inputs", "each affected pull request head or local commit",
@@ -110,8 +128,11 @@ class ExecutionHandoffs(unittest.TestCase):
                 self.assertIn(rule, report)
         for rule in ("Never switch to `auto` or ask on the pull request for permission", "used `execution=none`", "(verification-gaps.md)"):
             self.assertIn(rule, inspection)
-        self.assertIn("results with their commit IDs in the packet from the start", text)
-        self.assertIn("Missing evidence never counts as approval", text)
+        evidence = flat(section(gaps, "## Evidence"))
+        self.assertIn("results with their commit ids in the packet from the start", evidence)
+        self.assertIn("missing evidence never counts as approval", evidence)
+        self.assertIn("disable the `duplicate-review` shortcut", evidence)
+        self.assertIn("publish only the gap and a safe reason once", report)
 
     def test_none_loads_the_rules_each_skill_keeps_out_of_a_default_run(self):
         for skill in (IMPLEMENT, DELIVERY):

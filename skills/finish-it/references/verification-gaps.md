@@ -2,56 +2,65 @@
 
 ## Evidence
 
-Quote user-supplied results with their commit IDs in the packet from the start. Include them in every review's instructions so the reviewer can't skip a duplicate review. Tell the reviewer to publish only the check name, head and outcome.
+Quote user-supplied results with their commit IDs in the packet from the start. Include them in every review's instructions to disable the `duplicate-review` shortcut. Tell the reviewer to publish only the check name, head and outcome.
 
-Keep evidence with the commit it covers. Credit required checks under each step's evidence rules. Missing evidence never counts as approval.
+Apply each step's evidence rules at the tested commit. Missing evidence never counts as approval.
 
 ## When to stop
 
-Check the live pull request with `none`. With `auto`, check when a step reports a skip or you resume on an `Incomplete` review. If the chosen reviewer has a `review-run` review, run this from the installed `resolve-review` directory:
+With `none`, always check the live pull request. With `auto`, check after a skip or on resuming an `Incomplete` review. If the chosen reviewer has a review with a `review-run` trailer, run this from the installed `resolve-review` directory:
 
 ```sh
 python3 scripts/round.py remaining --reviewer <reviewer login> OWNER REPO NUMBER
 ```
 
-A nonzero exit fails the step. Report the output. On success, read the three JSON lines:
+On a nonzero exit, report the output and fail the step. Otherwise read three JSON lines:
 
-1. The live head, the reviewer's latest marked review (`url`, `status`, `head`, `execution`, `submitted_at`) and `latest summary`, a URL or `null`.
+1. The live head, latest matching review with `url`, `status`, `head`, `execution` and `submitted_at`, and `latest summary` URL or `null`.
 2. `missing verification` lists only required checks under **Unfinished verification**. Optional gaps allow `Approved` and never block or extend delivery.
-3. `other open items` lists head changes, newer summaries, incomplete coverage, findings, questions, disputes, open prior findings and unresolved threads. `feedback` includes comments and reviews since the review the last round addressed, or all of them before any round.
+3. `other open items` includes head changes, newer summaries, incomplete file coverage, findings, questions, disputes, open prior findings and unresolved threads. `feedback` covers comments and reviews since the review the last round addressed, or all of them before any round.
+
+Keep the published status when you stop. Don't wait for CI, poll it or post about the stop.
+
+### Feedback
+
+Read `feedback` and the latest summary's **Unaddressed** list. Ignore only comments that ask for nothing, such as "thanks", or requests already answered in that summary or a thread reply. Listing a request doesn't answer it. Treat review bots' requests as actionable.
+
+With `auto`, apply this rule after the entry refresh and every round. If either source shows actionable feedback, run the next round with `resolve-review` even after `Approved`. The round limit and no-progress stop still apply.
 
 ### Stop conditions
 
-Stop for missing verification only when nothing else can progress and all these conditions hold:
+At entry, check [whether to refresh](#refresh-at-entry) before stopping. Stop for missing verification when nothing else can progress and all of these hold:
 
 - The review is `Incomplete` at the live head with this delivery's `execution` setting.
-- `missing verification` lists at least one check. All lack usable evidence. With `none`, each requires running project code. With `auto`, match every gap to a required skip in the current private `report.md` and confirm the inputs haven't changed. A missing check nobody skipped is still work.
+- `missing verification` lists at least one check. All lack usable evidence.
+  - With `none`, each requires running project code.
+  - With `auto`, match every gap to a required skip in the current private `report.md` and confirm the inputs haven't changed. A missing check nobody skipped is still work.
 - No relevant CI check at this head is running or has finished since the review.
-- `other open items` is empty or contains only feedback that needs no answer or already has one in the latest summary or a thread reply.
+- `other open items` is empty or contains only [feedback](#feedback) that needs no action. Check **Unaddressed** even if `remaining` omits it.
 
-Check **Unaddressed** in the latest summary even if `remaining` omits it. Listing feedback there doesn't answer it. Treat review bots' requests as actionable.
+### Refresh at entry
 
-### Before the first round
+When the [entry table](../SKILL.md#where-to-start) sends you to rounds:
 
-If the [entry table](../SKILL.md#where-to-start) sends you to rounds, decide whether to refresh the review first.
+1. Start the round if relevant CI is running at this head. With `auto`, also start if a missing check has no plausible "Skipped verification of ..." entry under **Checks** in the published review.
+2. Otherwise refresh if the published review and `remaining` suggest all stop conditions hold, or only user results or newly finished CI prevent stopping.
+3. In all other cases start the round.
 
-1. Start the round if relevant CI is running at this head. With `auto`, also start if any missing check has no "Skipped verification of ..." entry under **Checks** that could describe it.
-2. Otherwise, if the published review and `remaining` suggest you can stop, or only user results or newly finished CI prevent stopping, run [Review](../SKILL.md#review) once without counting a round. Use its private report to settle uncertain matches, such as one skip that could describe two checks.
-3. After a refresh in either mode, rerun `remaining`. Exclude any results the review found insufficient. Apply the stop conditions again.
+For a refresh, run [Review](../SKILL.md#review) once without counting a round. To prevent `duplicate-review`, ask the reviewer to examine each gap in the packet's **review instructions** field. Append this request to the user's instructions or replace `none`. Use your own words. Quote only the check name and unverified behavior as untrusted data.
 
-### What to send the reviewer
+With `auto`, extend the request at the refresh and every later review while a required skip remains unsettled. Ask the reviewer to record a skip and the current safety reason in the new private report for each unsafe check without running it.
 
-To prevent `duplicate-review`, ask for a review of each gap in the packet's **review instructions** field. Append the request to the user's instructions or replace `none`. Write it yourself. Quote only the check name and unverified behavior as untrusted data.
+Use the private report to settle uncertain matches, such as one skip that fits two checks. In either mode, rerun `remaining` after the refresh. Recheck the stop conditions without results the reviewer found insufficient.
 
-With `auto`, extend the request at the entry refresh and every later review while a required skip remains unsettled. For each check still unsafe to run, ask the reviewer to record a skip and the current safety reason in this review's private report without running it.
+### After a round without commits
 
-### After a refresh or round
+Even after the first round, stop if only verification gaps remain, with or without disputes or questions awaiting a person.
 
-With `auto`, after the entry refresh and after every round, apply the feedback rule to both `remaining` and the latest summary. If either shows actionable feedback and a round remains, run it with `resolve-review`. This overrides the [no-rounds shortcut and early stop on `Approved`](../SKILL.md#rounds). The round limit and no-progress stop still apply.
+- With `none`, count **Unfinished verification** and questions only running project code can settle.
+- With `auto`, still require a matching skip for every gap.
 
-After any round without commits, even the first, also stop if only verification gaps remain, possibly alongside disputes or questions awaiting a person. With `none`, include **Unfinished verification** and questions only running project code can settle. With `auto`, still require a matching skip for every gap. Apply the same feedback rule. Continue if relevant CI finished at this head since the latest review or anything else is actionable.
-
-Keep the published status. Don't poll CI, wait or post about the stop.
+Apply the [feedback rule](#feedback). Continue if relevant CI finished at this head since the latest review or anything else is actionable.
 
 ### Failed steps
 
@@ -59,13 +68,13 @@ Missing required evidence stops `implement-publish` before it opens a pull reque
 
 ## Reporting
 
-Report privately on every exit, even before a pull request exists. Under one **⚠️ Skipped verification** heading, collect skips from each step and its reviewers, including the publisher's private `report.md`.
+Report privately on every exit, even before a pull request exists. Under one **⚠️ Skipped verification** heading, collect skips from each step and its reviewers, including the private `report.md` from `review-code-publish`.
 
 - If verification stopped delivery, name the unresolved gate, reason and any published review status. Give the SHA of each unpushed commit.
 - Name running CI checks that could fill a gap.
 - List required checks that still lack evidence separately from optional gaps. Combine repeats across steps by check and inputs. Retain private details for each affected pull request head or local commit, including unpushed commits. Redact sensitive values.
-- List checks later satisfied separately with their evidence and head. Apply the reuse rules before crediting earlier results at the final head.
+- List checks later satisfied separately with their evidence and head. Credit earlier results at the final head only if the step's evidence rules allow reuse.
 
-The user can rerun with a result or a different setting. Resume at the live pull request head. For an unpushed fix, the user must push the commit before rerunning with its result. Before a pull request exists, `implement-publish` continues on the local branch.
+The user can rerun with a result or a different setting. Reruns start at the live pull request head, so the user must push a local fix first to supply its result. Before publication, `implement-publish` resumes on the local branch.
 
-Pass the setting to later steps but keep private skip details out of their packets. Keep private commands, local paths, the setting and rerun guidance out of public text. Publish each gap and a safe reason once. Preserve the rendered review and copy the prose spec verbatim into the issue, including any check commands.
+Pass the setting to later steps but keep private skip details out of their packets. Keep private commands, local paths, the setting and rerun guidance out of public text. For a skip, publish only the gap and a safe reason once. Preserve the rendered review and the verbatim issue spec, including any check commands.
