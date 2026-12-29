@@ -1,6 +1,6 @@
 ---
 name: implement-publish
-description: Implement work from a spec, issue, or set of tickets and open a pull request for it. Use when the caller wants the implementation published as a pull request, not just written.
+description: Use when the caller wants you to implement work from a spec, issue, or set of tickets and publish it as a pull request.
 ---
 
 # Implement and publish
