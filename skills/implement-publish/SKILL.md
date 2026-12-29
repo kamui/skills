@@ -139,14 +139,28 @@ A skipped check never counts as a pass. If only required checks without usable e
 
 ## Publish
 
-Push the reviewed head. Find an open pull request matching both source and target repositories and branches, and update its body or create one. Confirm exactly one matching open pull request at the reviewed head.
+Push the reviewed commit. Find an open pull request matching the source and target repositories and branches. Update its body or create one if none exists. Confirm exactly one matching open pull request at the reviewed commit.
 
-Follow the repository's title and body conventions. Otherwise write a briefing readable in under a minute with `## Why`, `## Scope`, `## Tradeoffs`, `## Blast Radius`, and `## Verification`, omitting empty sections. Link every specification source and issue by its actual relationship, state a partial implementation's remaining work, and use the forge's issue-closing syntax for completed issues or note its absence. Preserve each verification result's head, input state, and gaps. Link bulky evidence, and give before and after measurements for a performance claim.
+Attempt each external write once. If the outcome is unclear, check the target before retrying once. Report any remaining failure.
 
-Attempt each external write once. After an ambiguous result, read the target before one retry, then report unresolved failure rather than writing again.
+### Pull request
 
-Finish with the pull request URL, head commit, branch, specification sources, review outcome, remaining optional findings or questions, and anything that failed.
+Follow the repository's title and body conventions. Otherwise, write a briefing readable in under a minute using `## Why`, `## Scope`, `## Tradeoffs`, `## Blast Radius`, and `## Verification`. Omit empty sections.
 
-With `auto`, return your skips and your reviewers' skips privately on every exit. Only a check the safety rule stopped counts as a skip. If a check couldn't run for another reason, leave it off the skip list and report any missing required evidence.
+- Link every spec and issue according to its relationship to the change.
+- Use the forge's closing syntax for completed issues. Note when the forge lacks one.
+- Describe remaining work for partial implementations.
+- Preserve each verification result's commit, input state, and gaps.
+- Link bulky evidence. Include before and after measurements for performance claims.
 
-For these skips, use the fields and redaction rules in `<review-code root>/references/skipped-checks.md`. Give each full commit SHA and mark unpushed commits. Separate required gaps, optional gaps and checks later satisfied. In the pull request, state only the gap and a safe reason, once.
+## Final report
+
+Return the pull request URL, commit, branch, spec sources, review outcome, remaining optional findings or questions, and any failures.
+
+### Skipped checks
+
+With `auto`, privately report your skipped checks and the reviewers' on every exit. Count only checks blocked by the safety rules. Report other missing required evidence separately.
+
+Follow the fields and redaction rules in `<review-code root>/references/skipped-checks.md`. Include full commit SHAs and identify unpushed commits.
+
+Separate required gaps, optional gaps, and checks later satisfied. In the pull request, mention each gap once with a safe explanation.
