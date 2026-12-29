@@ -13,7 +13,7 @@ If the harness refuses a command, stop that action and report the exact command 
 
 ## Before implementation
 
-Identify the forge, source and target repositories, and base branch. Check the request, branch, commits, and repository tracker configuration for every relevant issue, ticket, and spec.
+Identify the forge, source and target repositories, and base branch. Use the repository's tracker configuration, if present, to identify the tracker and interpret issue references. Check the request, branch, and commits for every issue, ticket, and spec the change addresses.
 
 Resolve consequential ambiguity before writing externally. Continue independent local work meanwhile.
 
@@ -21,7 +21,7 @@ Work on a pull request branch, never the base. Leave issue status, labels, and a
 
 ### Locate `review-code`
 
-Set `<review-code root>` to the installed skill's absolute path as reported by the harness. Preserve symlinks.
+Set `<review-code root>` to the absolute directory of the installed `review-code` skill. Use only the path the harness reports. If it names `SKILL.md`, use its parent directory. Preserve symlinks.
 
 - If several copies exist, use one outside the reviewed checkout.
 - If the path is missing, load `review-code` in your session solely to obtain its path. Don't start a review.
@@ -57,7 +57,7 @@ Disposable local servers and generated test keys are allowed. These rules apply 
 
 Write only to permitted checkout paths, build outputs, temporary directories, and tool caches. Never bypass hooks.
 
-Don't run checks on a reviewer's behalf after they skip them. Reassess only when relevant inputs change, such as code, dependencies, or environment. A new commit alone doesn't qualify.
+Don't run checks on a reviewer's behalf after they skip them. Reassess only when relevant inputs change, such as code, test setup, dependencies, or environment. A new commit alone doesn't qualify.
 
 For regression tests, assess both runs and their setup first. If either is unsafe, skip the pair. You can still test the fix separately if safe. Claim a verified regression only when the comparison fails for the expected reason and the fix passes.
 
@@ -73,11 +73,11 @@ Start review once safe checks finish, even with gaps. Keep everything local unti
 
 Use an independent reviewer who hasn't seen the implementation conversation. Honor the caller's requested reviewer tier and keep the same tier throughout.
 
-Before starting or continuing a review, confirm you can wait for the completed result while staying active. Otherwise, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to enable waiting.
+Before starting or continuing a review, confirm you can wait for the completed result while staying active. An acknowledgment or agent ID doesn't count. If you can't wait, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to enable waiting.
 
 ### Brief the reviewer
 
-Have every reviewer run `review-code` from `<review-code root>` with `mode: one-shot` on the local base-to-head range. Pass `execution` separately.
+Give every reviewer `<review-code root>` and have them run only that copy of `review-code` with `mode: one-shot` on the local base-to-head range. Pass `execution` separately from the review instructions on every review, including resumed, replacement, and follow-up reviews.
 
 Supply:
 
@@ -85,7 +85,7 @@ Supply:
 - Every specification source.
 - The evidence summary, including gaps, observations, and artifacts. Omit implementation rationale and correctness claims.
 
-Identify each required check and its source. Only the user, caller, issue, spec, or an existing base-branch rule can require a check.
+In the evidence summary, name each required check and what requires it. Only the user, caller, issue, spec, or an existing base-branch rule can require a check.
 
 Require the final status, coverage, and paths to `record.json`, `payload.json`, `batch.json`, and `report.md`.
 
@@ -93,7 +93,7 @@ Require the final status, coverage, and paths to `record.json`, `payload.json`, 
 
 Read `report.md` and validate the record against the [gate](#gate). Keep the absolute paths of accepted records in order.
 
-Evaluate findings against the code and spec. Fix warranted defects, verify, and commit. Decline findings only with evidence. A disputed `must-fix` blocks publication until resolved.
+Evaluate findings against the code and spec. Fix warranted defects, verify, and commit. Decline findings only with evidence. If a `must-fix` remains disputed after re-review, it blocks publication until a human settles it.
 
 ### Continue the review
 
@@ -135,7 +135,7 @@ Optional gaps and `consider` findings may remain. Every subsequent commit requir
 
 Resolve outstanding work and continue the review. If you cannot meet the requirements, stop and explain why.
 
-A skipped check never counts as a pass. If only required checks without usable evidence remain, the review stays `Incomplete`. Report each gap and the unpushed commit's full SHA. Don't repeat the review for the same gap.
+A skipped check never counts as a pass. Finish all other work first. Run any remaining checks the execution rules permit. If required checks still lack usable evidence and cannot run, stop before publishing with `Incomplete`. Report each gap and the unpushed commit's full SHA. Don't repeat the review for the same gap.
 
 ## Publish
 

@@ -10,7 +10,7 @@ Use Git, trusted review scripts, and existing CI results. Never bypass a Git hoo
 
 Trace the code. Reuse evidence according to the Supplied checks section of `review-code`'s `references/review-evidence.md`.
 
-Record each check you would have run as a gap unless existing evidence covers it. Pass `execution=none` and the gaps to every reviewer.
+In the evidence summary, list each check you would have run as a gap unless usable evidence covers it. Pass `execution=none` and the gaps to every reviewer.
 
 Continue without asking. Follow the [publication gate](../SKILL.md#gate).
 
