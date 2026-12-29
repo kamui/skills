@@ -67,21 +67,49 @@ Keep a brief evidence summary following the Supplied checks section of `review-c
 
 ## Review locally
 
-Start independent review once safe checks finish, even with gaps. Everything stays local until the gate passes.
+Start review once safe checks finish, even with gaps. Keep everything local until the gate passes.
 
-Use a fresh-context reviewer that has not seen the implementation conversation. Honor a reviewer tier the caller names, and keep the selected tier for every continuation.
+### Choose a reviewer
 
-Pass `execution` as a separate input to every reviewer, including on resumed, replacement and follow-up reviews. Mark each required check in the evidence summary and name what requires it. Only the user, the caller, an issue or spec, or an existing base-branch rule can require a check.
+Use an independent reviewer who hasn't seen the implementation conversation. Honor the caller's requested reviewer tier and keep the same tier throughout.
 
-Before dispatching or continuing a review, choose a route that returns the completed result while you stay active: a foreground result, or a dispatch followed by a supported wait. An acknowledgment or agent identifier is not completion. With no such route, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to obtain one.
+Before starting or continuing a review, confirm you can wait for the completed result while staying active. Otherwise, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to enable waiting.
 
-Give each reviewer, including any replacement, `<review-code root>` and tell them to invoke only that copy of `review-code` with `mode: one-shot` on the local base-to-head range. Supply the repository, explicit base and committed head, every specification source, and the evidence summary with its gaps: observations and artifacts, without implementation rationale or correctness claims. Require the completed status, coverage, and the `record.json`, `payload.json`, `batch.json`, and `report.md` paths.
+### Brief the reviewer
 
-Read `report.md` and validate the record under the gate before accepting it. Keep every accepted record's absolute path, in order. Evaluate findings against the code and specification; fix warranted defects, verify, and commit. Decline a finding only with evidence; a disputed `must-fix` blocks until the review settles it.
+Instruct every reviewer to use only `<review-code root>` with `mode: one-shot`. Pass `execution` separately.
 
-After fixes or new information, even without a code change, continue the review by resuming the completed reviewer or using another isolated one. Supply the latest accepted record as `prior_record`, the unchanged base and specification sources, the previously reviewed and final commit SHAs, fixed finding ids, and updated evidence with retention or invalidation reasons.
+Supply:
 
-`review-code` owns review scope, finding classification, proof of open findings, and unresolved questions. A replacement reviewer cannot bypass pending work. A record from before `review-code-record/1`, one whose repository name holds part of a login, host, port or token, or one whose name the finalizer refuses, cannot be a prior record. Brief a full base-to-head review without `prior_record` instead, have its coverage name the earlier record, and start a new list of accepted records with the new one.
+- The repository, explicit base, and committed head.
+- Every specification source.
+- The evidence summary, including gaps, observations, and artifacts. Omit implementation rationale and correctness claims.
+
+Identify each required check and its source. Only the user, caller, issue, spec, or an existing base-branch rule can require a check.
+
+Require the final status, coverage, and paths to `record.json`, `payload.json`, `batch.json`, and `report.md`.
+
+### Address findings
+
+Read `report.md` and validate the record against the [gate](#gate). Keep the absolute paths of accepted records in order.
+
+Evaluate findings against the code and spec. Fix warranted defects, verify, and commit. Decline findings only with evidence. A disputed `must-fix` blocks publication until resolved.
+
+### Continue the review
+
+Resume the reviewer or use another independent reviewer after fixes or new information, even if the code hasn't changed.
+
+Supply:
+
+- The latest accepted record as `prior_record`.
+- The original base and specification sources.
+- The previously reviewed and final commit SHAs.
+- Fixed finding IDs.
+- Updated evidence explaining which results remain valid and why.
+
+`review-code` determines review scope, finding classification, outstanding proof, and unresolved questions. Changing reviewers never clears pending work.
+
+Check prior record eligibility under Local `prior_record` in `review-code`'s `references/prior-state.md`. If ineligible, request a full base-to-head review without `prior_record`. Require coverage to identify the earlier record and start a new history with the accepted replacement.
 
 ## Gate
 
