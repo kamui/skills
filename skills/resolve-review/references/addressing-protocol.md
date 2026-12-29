@@ -118,6 +118,26 @@ Run commands as `check [--before PATH ...] DIR COMMAND [ARG ...]`, which records
 
 **Reporting.** In replies and summary give each check's result, head and input state, deciding failures and gaps.
 
+### Skipped checks
+
+With `auto`, apply this rule before setup, implementation checks, checks after each fix and reviewer probes. Skip a check if it or its setup would use real credentials or a live service, destroy data, write outside allowed locations or run changed code you can't read. Disposable local servers and generated test keys are fine. Apply the same rule to forks and changes of unknown origin. Only the user can relax it. Run other checks as usual.
+
+The addresser can write to the checkout, build outputs, temporary directories and tool caches already allowed for the task. The independent reviewer writes only in its temporary directory. Never bypass hooks or harness refusals.
+
+Never run a check on a reviewer's behalf after they skipped it, including a skip published on the forge. Reassess only when a relevant input changes, such as source, fixtures, setup, generated files, dependencies, configuration or environment. A new commit alone doesn't qualify.
+
+Before `check --before`, assess both runs and their setup. The first uses the fixed tree. The second restores only the named paths from the head `inventory` recorded. If either is unsafe, skip the pair. A useful, safe check on the fixed commit can run separately with plain `check`. Claim a verified regression only if the fixed version passes and the comparison fails for the expected reason.
+
+A skip never counts as a pass. Matching user-supplied results can settle a gap under Reused and CI evidence. A check is required only if the user, the caller, an issue or spec, or an existing base-branch rule calls for it. Optional gaps never block publication.
+
+- As addresser, start independent review once safe checks finish, even with gaps. Give fresh, resumed and replacement reviewers the requirements, gaps and evidence.
+- As reviewer, block publication over a gap only if a required check lacks usable evidence. Name each such check.
+- As addresser, finish all other work first. If only required evidence is missing, stop before pushing, replying or resolving threads. Don't repeat the review for the same missing evidence.
+
+Report your skips and your reviewers' skips privately, even on an early stop. Separate required gaps, optional gaps and checks later satisfied. For each skip give the check, full commit SHA, command, unverified behavior, reason and rerun guidance. Mark unpushed commits. Redact sensitive values even in private. If the code looks malicious, write "Do not run" in `rerun`.
+
+In `round.json`, replies, the summary and pull request text, state only the gap and a safe reason, once. Omit commands, private paths and rerun guidance.
+
 ### Inspection only
 
 With `execution=none`, the addresser and independent reviewer run no project code for verification. These rules override conflicting instructions in this protocol and `SKILL.md`, including the probes in Independent review. Skip tests, probes, builds, linters, installs and setup. Don't import the project's modules. The same limits apply to a copy in a temporary directory. Don't run `check` with or without `--before`. Don't retry checks after corrections or run them by another route, including through a subagent.

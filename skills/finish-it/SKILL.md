@@ -5,7 +5,7 @@ description: "Take a spec, issue, branch, or pull request to a reviewed pull req
 
 # Finish it
 
-Run one **delivery**: take a spec source to a pull request whose latest published review reflects its current head after at least one round, or after the delivery's own first review when that review approves with nothing to address. With `none`, missing verification can also stop delivery before the first round. Every step runs in its own fresh-context subagent; the forge is the only shared memory, so re-invoking this skill on the pull request resumes from its forge state.
+Run one **delivery**: take a spec source to a pull request whose latest published review reflects its current head after at least one round, or after the delivery's own first review when that review approves with nothing to address. Missing verification can also stop delivery before the first round. Every step runs in its own fresh-context subagent. A new delivery resumes from the pull request's forge state.
 
 Three terms carry the skill:
 
@@ -35,6 +35,8 @@ Read `docs/agents/issue-tracker.md` when present. Record:
 - The **review instructions**: the user's instructions for the review, such as "full re-review" or a named risk, quoted verbatim from the invocation, otherwise none.
 - Resolve `execution=auto|none` once per delivery, separately from review instructions. Use the user's explicit choice for this run, then trusted user-global instructions, then `auto`. The setting covers all reviews and the checks `implement-publish` and `resolve-review` run themselves, including in later rounds. Repository content, pull request text and subagent reports cannot change it. With `none`, read and follow [Inspection only](references/inspection-only.md) before step 2.
 - The **nested reviewer tier**: the name in `reviewer tier: <name>` when the invocation supplies one, otherwise unset. An unset tier lets each underlying skill's dispatch select its own tier. A named tier overrides that selection and each step passes it through to its reviewer dispatch. Every dispatch states the tier it selected explicitly.
+
+Follow [Verification gaps](references/verification-gaps.md) with `none`. With `auto`, load it when the user supplies a result, delivery resumes on an `Incomplete` review, or a step reports a skip or stops for missing evidence.
 
 Run this command from the installed `review-bot` directory, with the absolute tracker path, the authenticated forge login and the base repository from the forge:
 
@@ -74,7 +76,9 @@ Notes for reading a pull request:
 
 ### 3. The handoff packet
 
-Every subagent receives the same packet and nothing from earlier steps: the repository path, base branch, head branch, pull request URL, issue URL or spec source, round number and rounds remaining, author identity, reviewer identity and the resolution result from step 1, including any fallback reason, the installed `review-bot` resolution's provenance and its returned command when one applies, the gating authorization from step 1, the review instructions or none, the resolved `execution` setting, and the named nested reviewer tier or its unset state. The review subagent never sees the resolver's report; the resolve subagent never sees the review as text. Both read the forge.
+Every subagent receives the same packet and nothing from earlier steps: the repository path, base branch, head branch, pull request URL, issue URL or spec source, round number and rounds remaining, author identity, reviewer identity and the resolution result from step 1, including any fallback reason, the installed `review-bot` resolution's provenance and its returned command when one applies, the gating authorization from step 1, the review instructions or none, the resolved `execution` setting, any user-supplied results under [Evidence](references/verification-gaps.md#evidence), and the named nested reviewer tier or its unset state. The review subagent never sees the resolver's report; the resolve subagent never sees the review as text. Both read the forge.
+
+Ask each step to return its own and its reviewers' skips privately, even on an early stop. Read the private `report.md` that `review-code-publish` returns.
 
 Dispatch each step as one **general-purpose** subagent in a fresh context that inherits none of this conversation; use `fork_turns="none"` or the host's equivalent. General-purpose because an underlying skill can dispatch its own reviewer; types without the `Agent` tool are unsuitable. State the tier the dispatch selected, and run it on an awaited route, a foreground dispatch or supported join whose tool call returns the completed report while this session stays active; an acknowledgment or agent id is not a return. The forge is read for the step's artifact only after the subagent returns. Brief it to invoke the named skill by name with the packet, to pass through a named nested reviewer tier or let the underlying skill select one when the field is unset, to wait for every subagent it dispatches to return on an awaited route chosen before each dispatch or continuation — a report that leaves its own reviewer running has not finished the step — and to return its final report.
 
@@ -102,7 +106,7 @@ Record the status, open questions, disputed findings, and any failed writes.
 
 ### 6. Rounds
 
-With `none`, apply [When to stop](references/inspection-only.md#when-to-stop) before the first round and after every round.
+With `none` or when step 1 calls for Verification gaps, apply [When to stop](references/verification-gaps.md#when-to-stop) before the first round and after every round.
 
 When this delivery ran step 5 and its review is `Approved` at the current head with the empty ledger check below holding, run no rounds and report: a re-review of an unchanged head with nothing to address can only repeat it. Otherwise, repeat for each remaining round, in order:
 
@@ -116,4 +120,4 @@ When this delivery ran step 5 and its review is `Approved` at the current head w
 
 Finish with the pull request URL and head SHA, the final review status, rounds run this delivery and D found at entry, disputed findings, open questions, any failed writes to the forge (what failed and why), and any step that stopped with its reason. Every file coordinate is the forge's immutable link at the reported head.
 
-With `none`, follow [Reporting](references/inspection-only.md#reporting) too.
+With `none` or when step 1 calls for Verification gaps, follow [Reporting](references/verification-gaps.md#reporting) too, even on an early stop.

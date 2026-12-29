@@ -1838,3 +1838,7 @@ Users can ask for `execution=none` to review a change before they trust it enoug
 ## Inspection throughout a delivery
 
 `finish-it` now applies one setting to every step. Another round cannot supply a required result when only running project code would settle the check. The delivery stops once nothing else can progress and reports the missing evidence privately. It checks the review again on entry because a requirement can change without a new commit. [Issue #507](https://github.com/kamui/skills/issues/507)
+
+## Skipping harmful checks throughout a delivery
+
+An implementer could run a check the reviewer had skipped as unsafe. With `auto`, implementation and review fixes now follow the same skip rule. Before ending a delivery for missing verification, `finish-it` checks the live pull request and the private review report to distinguish required skips from work another round can do. [Issue #512](https://github.com/kamui/skills/issues/512)

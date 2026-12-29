@@ -221,8 +221,8 @@ class Round(unittest.TestCase):
         self.data["reviews"] = [self.minor_review("big/a", body="anchor [`big.py:700-702`](url)\n<!-- review-run head=a -->")]
         self.assertIn("700\tline700 = 700", self.run_cli("inventory", "demo", "repo", "17"))
         self.data["reviews"][0]["body"] = self.data["reviews"][0]["body"].replace("big.py", "../outside.txt")
-        (self.root / "outside.txt").write_text("private\n", encoding="utf-8")
-        self.assertNotIn("private", self.run_cli("inventory", "demo", "repo", "17"))
+        (self.root / "outside.txt").write_text("outside the checkout\n", encoding="utf-8")
+        self.assertNotIn("outside the checkout", self.run_cli("inventory", "demo", "repo", "17"))
         self.data["reviews"] = []
         self.assertIn('{"repository instructions":["README.md"]}', output)
         self.assertIn('{"not shown":["huge.py"]}', output)
@@ -621,13 +621,19 @@ class Round(unittest.TestCase):
         private = Path(default.splitlines()[-1].removeprefix("inventory "))
         self.assertEqual(default.replace(str(private), "DIR"),
                          explicit.replace(explicit.splitlines()[-1].removeprefix("inventory "), "DIR"))
-        self.assertIn("round.py check --before", default)
-        self.assertNotRegex(default + self.run_cli("brief", private), "Inspection only|execution=none")
+        self.assertRegex(default, r"\n# .*[Ss]kip.*\n\S+ \S*round\.py check --before <")
+        brief = self.run_cli("brief", private)
+        self.assertNotRegex(default + brief, "Inspection only|execution=none")
+        self.assertTrue(default.startswith("## Skipped checks\n"), default[:80])
+        self.assertEqual(default.count("\n## Skipped checks\n"), 0, "the rule prints once")
+        for rules in ("## Skipped checks\n", "## Reused and CI evidence\n"):
+            self.assertEqual(brief.count("\n" + rules), 1, rules)
         output, directory = self.inspect()
         self.assertRegex(output, r"\AThis round uses execution=none\..+\n\n## Inspection only\n")
         self.assertIn("\n## Reused and CI evidence\n", output)
         self.assertNotIn("round.py check", output)
         brief = self.run_cli("brief", directory)
+        self.assertNotIn("Skipped checks", output + brief)
         for rules in ("\n## Inspection only\n", "\n## Reused and CI evidence\n", "\n## Independent review\n"):
             self.assertIn(rules, brief)
         notice = brief.splitlines()[0]
@@ -653,6 +659,10 @@ class Round(unittest.TestCase):
         output, directory = self.inspect(status=1)
         self.assertIn("## Inspection only\n", output)
         self.run_cli("check", directory, sys.executable, "-c", "pass", status=2)
+
+    def test_the_skip_rule_survives_an_incomplete_inventory(self):
+        self.data["fail"] = "reviews"
+        self.assertIn("## Skipped checks\n", self.run_cli("inventory", "demo", "repo", "17", status=1))
 
     def test_none_holds_with_a_relative_temporary_directory(self):
         self.env["TMPDIR"] = "../"

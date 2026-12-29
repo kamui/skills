@@ -13,8 +13,12 @@ One addressing pass over a pull request's review feedback, skipped when there is
 _Avoid_: loop, cycle, iteration
 
 **Delivery**:
-The whole run that takes a spec source to a pull request whose latest review status has been reached through one or more rounds, or through the delivery's own first review when that review approves with nothing to address. With `execution=none`, it can also stop when only missing verification remains. It never merges.
+The whole run that takes a spec source to a pull request whose latest review status has been reached through one or more rounds, or through the delivery's own first review when that review approves with nothing to address. With either `execution=auto` or `execution=none`, it can also stop when no further work can supply the missing required evidence and nothing else can progress. It never merges.
 _Avoid_: pipeline, chain, ship
+
+**Skipped check**:
+A check an agent leaves unrun under the execution rules. A skip never counts as a pass. Only a required check without usable evidence blocks publication.
+_Avoid_: failed check, waived check
 
 **Reviewing app**:
 The GitHub App a repository declares as the identity its reviews publish under.
