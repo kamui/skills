@@ -27,7 +27,9 @@ Stop for missing verification when all of the following hold and no other work c
 - No relevant CI check at this head has finished since the review or is still running.
 - `other open items` is empty or contains only `feedback` asking for nothing, such as "thanks" or a coverage report, or already answered in the latest summary or a thread reply. Listing feedback as **Unaddressed** doesn't answer it. Treat review bots' requests as actionable.
 
-**At entry**, when the table says rounds, start the round if relevant CI is still running at this head. Otherwise, run step 5 once, uncounted, if the published review and `remaining` suggest all stop conditions hold or only user-supplied results or newly finished CI prevent stopping. To prevent `duplicate-review`, name each gap in review instructions by check and unverified behavior only. Recheck with `remaining`, excluding results the new review found insufficient.
+**At entry**, when the table says rounds, start the round if relevant CI is still running at this head. With `auto`, also start the round if any missing check lacks a matching "Skipped verification of ..." entry under **Checks** in the published review. Otherwise, run step 5 once, uncounted, if the published review and `remaining` suggest all stop conditions hold or only user-supplied results or newly finished CI prevent stopping.
+
+To prevent `duplicate-review`, put each gap in the packet's **review instructions** field. Append it to the user's instructions or replace `none` if the user gave none. Name only the check and unverified behavior. Recheck with `remaining`, excluding results the new review found insufficient.
 
 **After any round without commits**, even the first, also stop if verification remains missing, alone or alongside disputes and questions awaiting a person. With `none`, count Unfinished verification items and questions only running project code can settle. With `auto`, still require a matching skip for every gap. Apply the same feedback rule. Continue if relevant CI at this head finished since the latest review or anything else is actionable. Don't poll CI.
 

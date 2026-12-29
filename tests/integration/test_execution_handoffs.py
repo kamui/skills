@@ -86,7 +86,7 @@ class ExecutionHandoffs(unittest.TestCase):
         self.assertIn("python3 scripts/round.py remaining --reviewer <reviewer login> OWNER REPO NUMBER", stop)
         for rule in ("`Incomplete` at the live head with this delivery's `execution` setting", "With `none`, each requires running project code",
                      "match every gap to a required skip in the current private `report.md`", "confirm the inputs haven't changed",
-                     "A missing check nobody skipped is still work", "still require a matching skip for every gap", "lists only required checks", "Optional gaps allow `Approved` and never block",
+                     "A missing check nobody skipped is still work", "still require a matching skip for every gap", "in the packet's **review instructions** field", 'lacks a matching "Skipped verification of ..." entry', "lists only required checks", "Optional gaps allow `Approved` and never block",
                      "`other open items` is empty", "run step 5 once, uncounted", "even the first, also stop", "anything else is actionable", "Never retry"):
             with self.subTest(stop=rule):
                 self.assertIn(rule, stop)
@@ -131,7 +131,7 @@ class ExecutionHandoffs(unittest.TestCase):
             for rule in ("Never run a check on a reviewer's behalf after they skipped it", "A new commit alone doesn't qualify",
                          "Never bypass hooks or harness refusals", "independent review once safe checks finish, even with gaps",
                          "the fixed version passes and the comparison fails for the expected reason", "A skip never counts as a pass",
-                         "Optional gaps never block publication", "ark unpushed commits", "only the gap and a safe reason, once"):
+                         "Optional gaps never block publication", "Only a check the safety rule stopped counts as a skip", "ark unpushed commits", "only the gap and a safe reason, once"):
                 with self.subTest(name, rule=rule):
                     self.assertIn(rule, text)
         self.assertIn("restores only the named paths from the head `inventory` recorded", skips)

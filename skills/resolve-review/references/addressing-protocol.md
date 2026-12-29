@@ -128,6 +128,8 @@ Never run a check on a reviewer's behalf after they skipped it, including a skip
 
 Before `check --before`, assess both runs and their setup. The first uses the fixed tree. The second restores only the named paths from the head `inventory` recorded. If either is unsafe, skip the pair. A useful, safe check on the fixed commit can run separately with plain `check`. Claim a verified regression only if the fixed version passes and the comparison fails for the expected reason.
 
+Only a check the safety rule stopped counts as a skip. If a check couldn't run for another reason, leave it off the skip list and report any missing required evidence.
+
 A skip never counts as a pass. Matching user-supplied results can settle a gap under Reused and CI evidence. A check is required only if the user, the caller, an issue or spec, or an existing base-branch rule calls for it. Optional gaps never block publication.
 
 - As addresser, start independent review once safe checks finish, even with gaps. Give fresh, resumed and replacement reviewers the requirements, gaps and evidence.

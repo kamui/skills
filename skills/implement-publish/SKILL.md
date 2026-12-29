@@ -78,4 +78,6 @@ Attempt each external write once. After an ambiguous result, read the target bef
 
 Finish with the pull request URL, head commit, branch, specification sources, review outcome, remaining optional findings or questions, and anything that failed.
 
-With `auto`, return your skips and your reviewers' skips privately on every exit. Use the fields and redaction rules in `<review-code root>/references/skipped-checks.md`. Give each full commit SHA and mark unpushed commits. Separate required gaps, optional gaps and checks later satisfied. In the pull request, state only the gap and a safe reason, once.
+With `auto`, return your skips and your reviewers' skips privately on every exit. Only a check the safety rule stopped counts as a skip. If a check couldn't run for another reason, leave it off the skip list and report any missing required evidence.
+
+For these skips, use the fields and redaction rules in `<review-code root>/references/skipped-checks.md`. Give each full commit SHA and mark unpushed commits. Separate required gaps, optional gaps and checks later satisfied. In the pull request, state only the gap and a safe reason, once.
