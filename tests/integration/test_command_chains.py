@@ -251,6 +251,14 @@ class Chains(unittest.TestCase):
 
     # --- implement-publish: continuation, record check and approval gate ------
 
+    def test_implement_publish_requires_the_latest_record_and_full_approval(self):
+        skill = IMPLEMENT.read_text(encoding="utf-8")
+        self.assertRegex(skill, r"(?i)latest accepted record\s+as `prior_record`")
+        gate = skill.partition("\n## Gate\n")[2].partition("\n## ")[0]
+        self.assertIn("Publish only", gate)
+        for line in GATE:
+            self.assertIn(f"`{line}`", gate)
+
     def test_implement_publish_publishes_only_an_approved_record_of_its_chain(self):
         repo, base, first = self.repository()
 
@@ -261,10 +269,6 @@ class Chains(unittest.TestCase):
 
         second = commit("fixed")
         skill = IMPLEMENT.read_text(encoding="utf-8")
-        self.assertIn("Supply the latest accepted record as `prior_record`", skill)
-        for line in GATE:
-            self.assertIn(f"`{line}`", skill)
-        self.assertIn("`Needs Information`, `Changes Requested`, and `Incomplete` all withhold publication", skill)
         check = block(skill, "render_review.py --check").strip()
         composition = self.compositions(base, first)["range fixture"]
         still_open = {"id": "queue/retry-order", "classification": "still-open", "action": "question",
