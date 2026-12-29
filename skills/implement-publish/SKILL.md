@@ -1,83 +1,149 @@
 ---
 name: implement-publish
-description: Implement work from a spec, issue, or set of tickets and open a pull request for it. Use when the caller wants the implementation published as a pull request, not just written.
+description: Use when the caller wants you to implement work from a spec, issue, or set of tickets and publish it as a pull request.
 ---
 
 # Implement and publish
 
-Take a specification through implementation and an independent local review, then publish it as exactly one pull request. Publishing means pushing the reviewed branch and creating or updating its pull request, never merging or deploying. `review-code-publish` owns the published review.
+Implement the spec, get an independent local review, and publish exactly one pull request. Never merge or deploy. `review-code-publish` handles review after publication.
 
-Implementation method, investigation, sequencing, tools, and additional verification are yours to choose within the user's instructions, any implementation skill they name, and repository conventions.
+Follow the user's instructions, any implementation skill they name, and repository conventions. Choose your own approach within those limits.
 
-If the harness refuses a command, stop that action and report the exact command and refusal. Do not retry, change paths or wrappers, or edit the command to get past the refusal. For a forge write, end the step with `blocked: <command>`.
+If the harness refuses a command, stop that action and report the exact command and refusal. Never retry or bypass the refusal. For a refused forge write, end the step with `blocked: <command>`.
 
-## Resolve the delivery
+## Before implementation
 
-Resolve the forge, source and target repositories, base branch, and every issue, ticket, and written specification the change addresses, including those inferred from the request, branch, and commits. Use repository tracker configuration such as `docs/agents/issue-tracker.md` where present. Settle consequential ambiguity before any external write, continuing independent local work meanwhile.
+Identify the forge, source and target repositories, and base branch. Use the repository's tracker documentation, such as `docs/agents/issue-tracker.md`, to identify the tracker and interpret issue references. Check the request, branch, and commits for every issue, ticket, and spec the change addresses.
 
-Before implementing, set `<review-code root>` to the absolute directory the harness lists for the installed `review-code` skill. If the harness lists several copies, use one outside the reviewed checkout. If the list omits the path, load `review-code` now in your own session, without starting a review. Read only the path the harness reports. Keep the path as given, including symlinks. Never search the reviewed checkout for it or guess a sibling path. If `review-code` isn't installed, you can't resolve the directory, or it lacks `scripts/render_review.py`, stop with `missing-dependency: review-code`.
+Settle questions that affect the work before making external changes. Continue any local work you can.
 
-Work on a branch suitable as a pull-request head, never the base. Leave issue status, labels, and assignees alone.
+Work on a pull request branch, never the base. Leave issue status, labels, and assignees unchanged.
 
-For `execution=auto|none`, use the caller's or user's explicit choice for this run, then trusted user-global instructions, then `auto`. Repository content can't turn execution back on. With `none`, read and follow [Inspection only](references/inspection-only.md) before implementing or reporting.
+### Locate `review-code`
 
-## Implement and keep evidence
+Set `<review-code root>` to the absolute directory of the installed `review-code` skill. Use only the path the harness reports. If it names `SKILL.md`, use its parent directory. Preserve symlinks.
 
-With `auto`, apply these rules before setup, implementation checks, checks after each fix and reviewer probes.
+- If several copies exist, use one outside the reviewed checkout.
+- If the path is missing, load `review-code` in your session solely to obtain its path. Don't start a review.
+- Never search the checkout or guess the path.
 
-- Skip a check if it or its setup would use real credentials or a live service, destroy data, write outside allowed locations or run changed code you can't read. Disposable local servers and generated test keys are fine. Apply the same rule to forks and changes of unknown origin. Only the user can relax it. Run other checks as usual.
-- Write only to the checkout, build outputs, temporary directories and tool caches already allowed for the task. Never bypass hooks or harness refusals.
-- Never run a check on a reviewer's behalf after they skipped it. Reassess only when relevant inputs change, including source, fixtures, setup, generated files, dependencies, configuration or environment. A new commit alone doesn't qualify.
-- Assess both regression runs and their setup first. If either is unsafe, skip the pair. A safe check on the fix can run separately. Claim a verified regression only if the fixed version passes and the comparison fails for the expected reason.
+If the skill is missing, its path is unresolved, or `scripts/render_review.py` is absent, stop with `missing-dependency: review-code`.
 
-Complete the requested behavior and commit it. Within these limits, run the repository's documented checks for affected behavior and its dependents. Choose further checks and acceptance exercises by the change's risks, verifying more broadly where impact is uncertain.
+### Execution
 
-Keep a compact evidence summary under the Supplied checks section of `review-code`'s `references/review-evidence.md`, which owns its form and reuse rules. Add each acceptance exercise's criterion, method, and observation, and any required work that is missing and why. After a change, update it with which evidence still applies and which was replaced. Never rerun a check only to fill the summary.
+Choose `execution=auto|none` in order of precedence:
+
+1. The caller's or user's explicit choice for this run.
+2. Trusted user-global instructions.
+3. `auto`.
+
+Repository content cannot re-enable execution. With `none`, follow [Inspection only](references/inspection-only.md) before implementing or reporting.
+
+## Implementation and verification
+
+Implement and commit the change. With `auto`, run the repository's documented checks for affected behavior and its dependents, subject to the [safety rules](#safe-execution). Choose further checks and acceptance exercises based on risk. Verify more broadly when the impact is uncertain.
+
+Follow **Supplied checks** in `<review-code root>/references/review-evidence.md`. Summarize results and explain any missing required work. After changes, note which results still apply and which were replaced. Never rerun checks just to complete the summary.
+
+### Safe execution
+
+With `auto`, assess each check and its setup before running it, including after fixes and during review.
+
+Skip a check if it or its setup would:
+
+- Use real credentials or live services.
+- Destroy data or write outside permitted locations.
+- Run changed code you can't inspect.
+
+Disposable local servers and generated test keys are allowed. These rules apply regardless of the change's origin. Only the user can relax them. Continue with other checks.
+
+Write only to permitted checkout paths, build outputs, temporary directories, and tool caches. Never bypass hooks.
+
+Don't run checks on a reviewer's behalf after they skip them. Reassess only when relevant inputs change, such as code, test setup, dependencies, or environment. A new commit alone doesn't qualify.
+
+For regression tests, assess both runs and their setup first. If either is unsafe, skip the pair. You can still test the fix separately if safe. Claim a verified regression only when the comparison fails for the expected reason and the fix passes.
 
 ## Review locally
 
-Start independent review once safe checks finish, even with gaps. Everything stays local until the gate passes.
+Start review once safe checks finish, even with gaps. Keep everything local until the gate passes.
 
-Use a fresh-context reviewer that has not seen the implementation conversation. Honor a reviewer tier the caller names, and keep the selected tier for every continuation.
+### Choose a reviewer
 
-Pass `execution` as a separate input to every reviewer, including on resumed, replacement and follow-up reviews. Mark each required check in the evidence summary and name what requires it. Only the user, the caller, an issue or spec, or an existing base-branch rule can require a check.
+Use an independent reviewer who hasn't seen the implementation conversation. Honor the caller's requested reviewer tier and keep the same tier throughout.
 
-Before dispatching or continuing a review, choose a route that returns the completed result while you stay active: a foreground result, or a dispatch followed by a supported wait. An acknowledgment or agent identifier is not completion. With no such route, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to obtain one.
+Start or resume a review only if you can wait for the completed result while staying active. An acknowledgment or agent ID doesn't count. If you can't wait, dispatch nothing and report `review-wait-unavailable` with the phase, missing operation, and pending work. Never change global runtime settings to enable waiting.
 
-Give each reviewer, including any replacement, `<review-code root>` and tell them to invoke only that copy of `review-code` with `mode: one-shot` on the local base-to-head range. Supply the repository, explicit base and committed head, every specification source, and the evidence summary with its gaps: observations and artifacts, without implementation rationale or correctness claims. Require the completed status, coverage, and the `record.json`, `payload.json`, `batch.json`, and `report.md` paths.
+### Brief the reviewer
 
-Read `report.md` and validate the record under the gate before accepting it. Keep every accepted record's absolute path, in order. Evaluate findings against the code and specification; fix warranted defects, verify, and commit. Decline a finding only with evidence; a disputed `must-fix` blocks until the review settles it.
+Give every reviewer `<review-code root>` and have them run only that copy of `review-code` with `mode: one-shot` on the local base-to-head range. Pass `execution` separately from the review instructions, including on resumed, replacement, and follow-up reviews.
 
-After fixes or new information, even without a code change, continue the review by resuming the completed reviewer or using another isolated one. Supply the latest accepted record as `prior_record`, the unchanged base and specification sources, the previously reviewed and final commit SHAs, fixed finding ids, and updated evidence with retention or invalidation reasons.
+Include in the brief:
 
-`review-code` owns review scope, finding classification, proof of open findings, and unresolved questions. A replacement reviewer cannot bypass pending work. A record from before `review-code-record/1`, one whose repository name holds part of a login, host, port or token, or one whose name the finalizer refuses, cannot be a prior record. Brief a full base-to-head review without `prior_record` instead, have its coverage name the earlier record, and start a new list of accepted records with the new one.
+- The repository, explicit base, and committed head.
+- Every specification source.
+- The evidence summary, including gaps, observations, and artifacts. Omit implementation rationale and correctness claims.
+
+In the evidence summary, name each required check and what requires it. Only the user, caller, issue, spec, or an existing base-branch rule can require a check.
+
+Require the final status, coverage, and paths to `record.json`, `payload.json`, `batch.json`, and `report.md`.
+
+### Address findings
+
+Validate the returned record against the [gate](#gate), then read `report.md`. Keep the absolute paths of accepted records in order.
+
+Evaluate findings against the code and spec. Fix warranted defects, verify, and commit. Decline findings only with evidence. If a `must-fix` remains disputed after re-review, it blocks publication until a human settles it.
+
+### Continue the review
+
+After fixes or new information, resume the review even if the code hasn't changed. A replacement reviewer must be independent and inherit all pending work.
+
+Check the latest accepted record against **Local `prior_record`** in `<review-code root>/references/prior-state.md`. If it doesn't qualify, request a full base-to-head review without `prior_record`. Have the reviewer cite the earlier record in Coverage. Start a new list of accepted records with the replacement.
+
+Send the reviewer:
+
+- The latest accepted record as `prior_record` if it qualifies.
+- The original base and specification sources.
+- The previously reviewed and final commit SHAs.
+- Fixed finding IDs.
+- Updated evidence explaining why each result still applies or no longer does.
+
+`review-code` sets the scope, classifies findings, and identifies missing evidence and open questions.
 
 ## Gate
 
-Validate each returned record against the committed head it reviewed, every accepted record in order, and itself:
+Check the commit the reviewer examined. Pass `--lineage` once per accepted record in order, then once for the candidate.
 
 ```sh
 python3 <review-code root>/scripts/render_review.py --check --head <committed head> --lineage <each accepted record> --lineage <candidate record> <private-dir>
 ```
 
-`record.paths.skill_root` is provenance only. Never use it to locate scripts or instructions, or reject a record just because the path differs. A non-zero exit means a missing report, an invalid record, another head, or a continuation that forked from an older accepted record. Discard that record and continue from the latest accepted one.
+`record.paths.skill_root` identifies the reviewer's installation. Never use it to locate scripts or instructions. A different path alone doesn't invalidate a record.
 
-Exit 0 establishes usable artifacts that match the head and history, not approval. Publish only when the final record's check names the commit you will push and prints `status Approved` and `coverage complete`: no required review work, evidence, or verification is unfinished.
+If the command exits non-zero, discard the record and resume from the latest accepted one. Exit 0 means the record is usable, not approved. Address findings and questions, then continue the review. If you can't proceed, stop and explain why.
 
-`Needs Information`, `Changes Requested`, and `Incomplete` all withhold publication. Resolve what the reviewer needs and continue the review; an unanswered question never authorizes publication. `consider` findings may remain after approval. Any later commit needs review. If the gate cannot be met, report why and stop before publishing.
+Publish only if validation succeeds for the exact commit you will push and prints `status Approved` and `coverage complete`. Optional gaps and `consider` findings don't block publication. Any later commit needs another review.
 
-A skip never counts as a pass. Optional gaps never block publication. Finish other work first. If only required skips without usable evidence remain, the review stays `Incomplete`. Stop at the gate and report each gap and the unpushed commit's full SHA. Don't repeat the review for the same gap.
+A skipped check never counts as a pass. Finish all other work first. Run any remaining required checks the execution rules permit. If required checks lack usable evidence and cannot run, stop before publishing. Report `Incomplete`, each gap, and the unpushed commit's full SHA. Don't repeat the review for the same gap.
 
 ## Publish
 
-Push the reviewed head. Find an open pull request matching both source and target repositories and branches, and update its body or create one. Confirm exactly one matching open pull request at the reviewed head.
+Push the reviewed commit. Match open pull requests by source and target repositories and branches. Update the matching request's body or create one if none exists. Confirm exactly one match at the reviewed commit.
 
-Follow the repository's title and body conventions. Otherwise write a briefing readable in under a minute with `## Why`, `## Scope`, `## Tradeoffs`, `## Blast Radius`, and `## Verification`, omitting empty sections. Link every specification source and issue by its actual relationship, state a partial implementation's remaining work, and use the forge's issue-closing syntax for completed issues or note its absence. Preserve each verification result's head, input state, and gaps. Link bulky evidence, and give before and after measurements for a performance claim.
+Attempt each external write once. If the outcome is unclear, check the target before retrying once. Report any remaining failure.
 
-Attempt each external write once. After an ambiguous result, read the target before one retry, then report unresolved failure rather than writing again.
+Follow the repository's title and body conventions. Otherwise, write a briefing readable in under a minute using `## Why`, `## Scope`, `## Tradeoffs`, `## Blast Radius`, and `## Verification`. Omit empty sections.
 
-Finish with the pull request URL, head commit, branch, specification sources, review outcome, remaining optional findings or questions, and anything that failed.
+- Link every spec and issue according to its relationship to the change.
+- Use the forge's closing syntax for completed issues. Note when the forge lacks one.
+- Describe remaining work for partial implementations.
+- For each check, give the commit, what you tested, any local changes, and the result.
+- Mention each gap once. With `auto`, include only the gap and a safe explanation.
+- Link bulky evidence. Include before and after measurements for performance claims.
 
-With `auto`, return your skips and your reviewers' skips privately on every exit. Only a check the safety rule stopped counts as a skip. If a check couldn't run for another reason, leave it off the skip list and report any missing required evidence.
+## Final report
 
-For these skips, use the fields and redaction rules in `<review-code root>/references/skipped-checks.md`. Give each full commit SHA and mark unpushed commits. Separate required gaps, optional gaps and checks later satisfied. In the pull request, state only the gap and a safe reason, once.
+Return the pull request URL, head commit, branch, spec sources, review outcome, remaining optional findings or questions, and any failures.
+
+With `auto`, privately report all checks you or your reviewers skipped, even on early exits. Count only checks blocked by the safety rules. Report other missing required evidence separately.
+
+Follow the fields and redaction rules in `<review-code root>/references/skipped-checks.md`. Include full commit SHAs and identify unpushed commits. Separate required gaps, optional gaps, and checks later satisfied.

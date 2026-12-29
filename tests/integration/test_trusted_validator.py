@@ -139,24 +139,21 @@ class TrustedValidator(unittest.TestCase):
                 self.assertEqual(result.stdout, "", "nothing reads as approval")
                 self.assertFalse(self.log.exists(), "a substitute ran")
         self.assertEqual((self.records["publish"] / "batch.json").read_text(encoding="utf-8"), "", "no batch is left to post")
-        for path in (chains.IMPLEMENT, PUBLISHER):
-            stops = [line for line in re.split(r"(?<=\.)\s", path.read_text(encoding="utf-8"))
-                     if "`missing-dependency: review-code`" in line]
-            self.assertTrue(any("lacks `scripts/render_review.py`" in stop for stop in stops), (path.parent.name, stops))
 
     def test_both_callers_choose_the_installation_by_the_same_rule(self):
         rules = {}
         for path in (chains.IMPLEMENT, PUBLISHER):
-            found = re.findall(rf"set `{INSTALLED}`.*?`missing-dependency: review-code`\.", path.read_text(encoding="utf-8"))
+            text = " ".join(path.read_text(encoding="utf-8").split())
+            found = re.findall(rf"Set `{INSTALLED}`.*?`missing-dependency: review-code`", text)
             self.assertEqual(len(found), 1, path)
             rules[path.parent.name] = found[0]
         self.assertEqual(rules["implement-publish"], rules["review-code-publish"])
-        for name, rule in rules.items():
-            with self.subTest(skill=name):
-                # A harness can list the reviewed checkout's own copy beside the installed one.
-                self.assertIn("outside the reviewed checkout", rule)
-                # A directory reported to a review child never reaches the caller, so the caller loads the skill.
-                self.assertIn("without starting a review", rule)
+        rule = rules["implement-publish"]
+        for requirement in ("absolute directory", "parent directory", "symlinks", "outside the reviewed checkout",
+                            "load `review-code` in your session", "Don't start a review", "Never search the checkout"):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
+        self.assertRegex(rule, r"`scripts/render_review\.py`[^.]*stop with `missing-dependency: review-code`")
 
     def test_both_callers_run_the_review_from_the_installed_copy(self):
         # A review run from another listed copy follows that copy's instructions, and gating refuses its workflow version.

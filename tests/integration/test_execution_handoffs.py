@@ -21,9 +21,7 @@ import render_review
 
 SKILLS = chains.SKILL.parent
 PUBLISHER, IMPLEMENT, ADDRESSER, DELIVERY = "review-code-publish", "implement-publish", "resolve-review", "finish-it"
-SKIP_RULE = ("skip a check if it or its setup would use real credentials or a live service, destroy data, write outside allowed locations or run changed code you can't read.",
-             "disposable local servers and generated test keys are fine.", "to forks and changes of unknown origin.", "only the user can relax it.")
-PRECEDENCE = ("explicit choice for this run", "trusted user-global instructions", "then `auto`")
+PRECEDENCE = r"explicit choice for this run.*?trusted user-global instructions(, then|\. 3\.) `auto`"
 
 
 def lines(skill: str, *needles: str) -> list[str]:
@@ -44,19 +42,24 @@ def section(path: Path, heading: str) -> str:
 
 
 class ExecutionHandoffs(unittest.TestCase):
+    def execution_rule(self, skill: str) -> str:
+        text = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("execution=auto|none"), 1, skill)
+        return flat(text.partition("execution=auto|none")[2].partition("\n#")[0])
+
     def test_every_skill_resolves_the_setting_in_one_order(self):
         for skill in ("review-code", PUBLISHER, IMPLEMENT, ADDRESSER, DELIVERY):
             with self.subTest(skill):
-                found = lines(skill, "execution=auto|none")
-                self.assertEqual(len(found), 1, found)
-                places = [found[0].find(step) for step in PRECEDENCE]
-                self.assertTrue(-1 < places[0] < places[1] < places[2], found[0])
+                self.assertRegex(self.execution_rule(skill), PRECEDENCE)
 
     def test_every_dispatcher_passes_it_apart_from_the_review_instructions(self):
-        for skill in (PUBLISHER, IMPLEMENT):
+        for skill, heading in ((PUBLISHER, "## Inspect"), (IMPLEMENT, "### Brief the reviewer")):
             with self.subTest(skill):
-                passed = lines(skill, "resumed", "replacement", "follow-up", "separate")
-                self.assertEqual(len(passed), 1, passed)
+                brief = flat(section(SKILLS / skill / "SKILL.md", heading))
+                for requirement in ("separately", "review instructions", "resumed", "replacement", "follow-up"):
+                    self.assertIn(requirement, brief)
+                if skill == IMPLEMENT:
+                    self.assertIn("pass `execution` separately", brief)
         self.assertEqual(len(lines(DELIVERY, "the review instructions or none, the resolved `execution` setting,")), 1)
         for skill in (IMPLEMENT, PUBLISHER, ADDRESSER):
             with self.subTest(handoff=skill):
@@ -105,12 +108,15 @@ class ExecutionHandoffs(unittest.TestCase):
 
     def test_none_loads_the_rules_each_skill_keeps_out_of_a_default_run(self):
         for skill in (IMPLEMENT, DELIVERY):
-            self.assertEqual(len(lines(skill, "execution=auto|none", "With `none`", "(references/inspection-only.md)")), 1, skill)
+            with self.subTest(skill):
+                self.assertRegex(self.execution_rule(skill), r"with `none`[^.]*\(references/inspection-only\.md\)")
         self.assertEqual(len(lines(ADDRESSER, "With `none`", "`--execution none`", "`inventory`")), 1)
-        shared = ("Never bypass a Git hook", "Never claim an unrun check passed", "even on an early stop, say verification ran no project code",
-                  "List required checks that still lack evidence separately from optional gaps")
-        rules = {(IMPLEMENT, "inspection-only.md"): ("Missing optional checks never block publication", "`Incomplete`. Stop at the gate", "Don't push"),
-                 (ADDRESSER, "addressing-protocol.md"): ("missing optional checks without blocking publication",
+        shared = ("Never bypass a Git hook", "Never claim an unrun check passed", "verification ran no project code",
+                  "early stop", "optional gaps")
+        rules = {(IMPLEMENT, "inspection-only.md"): ("Separate missing required evidence", "pass `execution=none`",
+                                                     "to every reviewer", "(../SKILL.md#gate)"),
+                 (ADDRESSER, "addressing-protocol.md"): ("required checks that still lack evidence separately",
+                                                         "missing optional checks without blocking publication",
                                                          "which checks the user or caller requires", "every result you reuse",
                                                          "block publication if a required check", "stop before pushing, replying or resolving threads")}
         for (skill, name), own in rules.items():
@@ -118,24 +124,59 @@ class ExecutionHandoffs(unittest.TestCase):
             text = text.partition("# Inspection only\n")[2].partition("\n### ")[0]
             for rule in shared + own:
                 with self.subTest(skill, rule=rule):
-                    self.assertIn(rule, text)
+                    self.assertIn(rule.lower(), flat(text))
+
+    def test_implementation_gate_distinguishes_missing_checks_from_blocked_checks(self):
+        gate = flat(section(chains.IMPLEMENT, "## Gate"))
+        self.assertRegex(gate, r"optional gaps[^.]*(may remain|don't block|never block)")
+        self.assertIn("never counts as a pass", gate)
+        self.assertIn("exits non-zero, discard the record", gate)
+        self.assertIn("exit 0 means the record is usable, not approved", gate)
+        self.assertIn("finish all other work first", gate)
+        self.assertRegex(gate, r"run [^.]*checks the execution rules permit")
+        self.assertRegex(gate, r"required checks [^.]*lack usable evidence [^.]*cannot run[^.]*stop before publishing")
+        self.assertIn("`incomplete`", gate)
+        self.assertIn("unpushed commit's full sha", gate)
+        self.assertIn("don't repeat the review", gate)
 
     def test_auto_applies_one_skip_rule_to_every_check(self):
         """Each copy must hold the same criteria, because `resolve-review` works without the others."""
         protocol = SKILLS / ADDRESSER / "references" / "addressing-protocol.md"
         skips = section(protocol, "### Skipped checks")
-        for name, text in (("review-code", section(SKILLS / "review-code" / "SKILL.md", "## Execution rules")),
-                           (IMPLEMENT, section(SKILLS / IMPLEMENT / "SKILL.md", "## Implement and keep evidence")), (ADDRESSER, skips)):
-            for rule in SKIP_RULE:
-                with self.subTest(name, rule=rule):
-                    self.assertEqual(flat(text).count(rule), 1)
-        for name, text in ((IMPLEMENT, (SKILLS / IMPLEMENT / "SKILL.md").read_text(encoding="utf-8")), (ADDRESSER, skips)):
-            for rule in ("Never run a check on a reviewer's behalf after they skipped it", "A new commit alone doesn't qualify",
-                         "Never bypass hooks or harness refusals", "independent review once safe checks finish, even with gaps",
-                         "the fixed version passes and the comparison fails for the expected reason", "A skip never counts as a pass",
-                         "Optional gaps never block publication", "Only a check the safety rule stopped counts as a skip", "ark unpushed commits", "only the gap and a safe reason, once"):
+        rules = {}
+        for name, text in (("review-code", section(chains.SKILL / "SKILL.md", "## Execution rules")),
+                           (IMPLEMENT, section(chains.IMPLEMENT, "### Safe execution")), (ADDRESSER, skips)):
+            matches = re.findall(r"skip a check if it or its setup would.*?only the user can relax them", flat(text))
+            self.assertEqual(len(matches), 1, name)
+            rules[name] = matches[0]
+        for name in (IMPLEMENT, ADDRESSER):
+            self.assertEqual(rules[name], rules["review-code"], name)
+        for criterion in ("real credentials", "live services", "destroy data", "write outside permitted locations",
+                          "changed code you can't inspect", "disposable local servers", "generated test keys are allowed",
+                          "regardless of the change's origin"):
+            with self.subTest(criterion=criterion):
+                self.assertIn(criterion, rules["review-code"])
+
+    def test_implementation_and_review_fixes_respect_skips(self):
+        protocol = SKILLS / ADDRESSER / "references" / "addressing-protocol.md"
+        skips = section(protocol, "### Skipped checks")
+        implementation = flat(chains.IMPLEMENT.read_text(encoding="utf-8"))
+        for name, text in ((IMPLEMENT, implementation), (ADDRESSER, flat(skips))):
+            self.assertRegex(text, r"(never|don't) run [^.]*on a reviewer's behalf")
+            for rule in ("a new commit alone doesn't qualify", "never bypass hooks",
+                         "once safe checks finish, even with gaps", "comparison fails for the expected reason",
+                         "never counts as a pass", "unpushed commits"):
                 with self.subTest(name, rule=rule):
                     self.assertIn(rule, text)
+        safe = flat(section(chains.IMPLEMENT, "### Safe execution"))
+        self.assertIn("the fix passes", safe)
+        self.assertIn("test setup", safe)
+        self.assertIn("never retry or bypass the refusal", implementation)
+        self.assertIn("only checks blocked by the safety rules", flat(section(chains.IMPLEMENT, "## Final report")))
+        self.assertIn("each gap once", implementation)
+        for rule in ("Never bypass hooks or harness refusals", "the fixed version passes", "Optional gaps never block publication",
+                     "Only a check the safety rule stopped counts as a skip", "only the gap and a safe reason, once"):
+            self.assertIn(rule, skips)
         self.assertIn("restores only the named paths from the head `inventory` recorded", skips)
         self.assertIn("give the verification gap in place of a pass", section(protocol, "## Reply comments"))
         self.assertIn('write "Do not run" in `rerun`', skips)

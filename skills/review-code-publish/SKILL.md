@@ -15,11 +15,21 @@ A caller that resolved a reviewing app distinct from the pull request's author c
 A self-review always uses `COMMENT`.
 
 This workflow is one-shot: finish without pausing for reviewer preferences.
-Before reading anything the review returns, set `<review-code root>` to the absolute directory the harness lists for the installed `review-code` skill. If the harness lists several copies, use one outside the reviewed checkout. If the list omits the path, load `review-code` now in your own session, without starting a review. Read only the path the harness reports. Keep the path as given, including symlinks. Never search the reviewed checkout for it or guess a sibling path. If `review-code` isn't installed, you can't resolve the directory, or it lacks `scripts/render_review.py`, stop with `missing-dependency: review-code`.
-`record.paths.skill_root` is provenance only. Never use it to locate scripts or instructions, or reject a record just because the path differs.
 `review-bot` is optional. Its absence falls back to the authenticated user, records the reason in the report, and withholds gating; it never produces a missing-dependency stop.
 
 If the harness refuses a command, stop that action and report the exact command and refusal. Do not retry, change paths or wrappers, or edit the command to get past the refusal. For a forge write, end the step with `blocked: <command>`.
+
+### Locate `review-code`
+
+Locate the installation before reading anything the review returns. `record.paths.skill_root` is provenance only. Never use it to locate scripts or instructions, or reject a record just because the path differs.
+
+Set `<review-code root>` to the absolute directory of the installed `review-code` skill. Use only the path the harness reports. If it names `SKILL.md`, use its parent directory. Preserve symlinks.
+
+- If several copies exist, use one outside the reviewed checkout.
+- If the path is missing, load `review-code` in your session solely to obtain its path. Don't start a review.
+- Never search the checkout or guess the path.
+
+If the skill is missing, its path is unresolved, or `scripts/render_review.py` is absent, stop with `missing-dependency: review-code`.
 
 ## Inspect
 
