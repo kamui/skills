@@ -13,7 +13,7 @@ If the harness refuses a command, stop that action and report the exact command 
 
 ## Before implementation
 
-Identify the forge, source and target repositories, and base branch. Use repository settings to identify the tracker and interpret issue references. Check the request, branch, and commits for every issue, ticket, and spec the change addresses.
+Identify the forge, source and target repositories, and base branch. Use the repository's tracker documentation, such as `docs/agents/issue-tracker.md`, to identify the tracker and interpret issue references. Check the request, branch, and commits for every issue, ticket, and spec the change addresses.
 
 Settle questions that affect the work before making external changes. Continue any local work you can.
 
@@ -119,7 +119,7 @@ python3 <review-code root>/scripts/render_review.py --check --head <committed he
 
 `record.paths.skill_root` identifies the reviewer's installation. Never use it to locate scripts or instructions. A different path alone doesn't invalidate a record.
 
-Discard invalid records and resume from the latest accepted one. Address findings and questions, then continue the review. If you can't proceed, stop and explain why.
+If the command exits non-zero, discard the record and resume from the latest accepted one. Exit 0 means the record is usable, not approved. Address findings and questions, then continue the review. If you can't proceed, stop and explain why.
 
 Publish only if validation succeeds for the exact commit you will push and prints `status Approved` and `coverage complete`. Optional gaps and `consider` findings don't block publication. Any later commit needs another review.
 

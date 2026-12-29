@@ -21,7 +21,7 @@ import render_review
 
 SKILLS = chains.SKILL.parent
 PUBLISHER, IMPLEMENT, ADDRESSER, DELIVERY = "review-code-publish", "implement-publish", "resolve-review", "finish-it"
-PRECEDENCE = ("explicit choice for this run", "trusted user-global instructions", "`auto`")
+PRECEDENCE = r"explicit choice for this run.*?trusted user-global instructions(, then|\. 3\.) `auto`"
 
 
 def lines(skill: str, *needles: str) -> list[str]:
@@ -50,9 +50,7 @@ class ExecutionHandoffs(unittest.TestCase):
     def test_every_skill_resolves_the_setting_in_one_order(self):
         for skill in ("review-code", PUBLISHER, IMPLEMENT, ADDRESSER, DELIVERY):
             with self.subTest(skill):
-                rule = self.execution_rule(skill)
-                places = [rule.find(step) for step in PRECEDENCE]
-                self.assertTrue(-1 < places[0] < places[1] < places[2], rule)
+                self.assertRegex(self.execution_rule(skill), PRECEDENCE)
 
     def test_every_dispatcher_passes_it_apart_from_the_review_instructions(self):
         for skill, heading in ((PUBLISHER, "## Inspect"), (IMPLEMENT, "### Brief the reviewer")):
@@ -132,6 +130,8 @@ class ExecutionHandoffs(unittest.TestCase):
         gate = flat(section(chains.IMPLEMENT, "## Gate"))
         self.assertRegex(gate, r"optional gaps[^.]*(may remain|don't block|never block)")
         self.assertIn("never counts as a pass", gate)
+        self.assertIn("exits non-zero, discard the record", gate)
+        self.assertIn("exit 0 means the record is usable, not approved", gate)
         self.assertIn("finish all other work first", gate)
         self.assertRegex(gate, r"run [^.]*checks the execution rules permit")
         self.assertRegex(gate, r"required checks [^.]*lack usable evidence [^.]*cannot run[^.]*stop before publishing")
