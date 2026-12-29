@@ -122,7 +122,7 @@ Run commands as `check [--before PATH ...] DIR COMMAND [ARG ...]`, which records
 
 With `auto`, apply this rule before setup, implementation checks, checks after each fix and reviewer probes. Skip a check if it or its setup would use real credentials or a live service, destroy data, write outside allowed locations or run changed code you can't read. Disposable local servers and generated test keys are fine. Apply the same rule to forks and changes of unknown origin. Only the user can relax it. Run other checks as usual.
 
-The addresser can write to the checkout, build outputs, temporary directories and tool caches already allowed for the task. The independent reviewer writes only in its temporary directory. Never bypass hooks or harness refusals.
+The addresser can write to the checkout, build outputs, temporary directories and tool caches already allowed for the task. The independent reviewer keeps probes and scratch files in its temporary directory. Never bypass hooks or harness refusals.
 
 Never run a check on a reviewer's behalf after they skipped it, including a skip published on the forge. Reassess only when a relevant input changes, such as source, fixtures, setup, generated files, dependencies, configuration or environment. A new commit alone doesn't qualify.
 

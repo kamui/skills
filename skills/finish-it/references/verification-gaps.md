@@ -25,11 +25,13 @@ Stop for missing verification when all of the following hold and no other work c
 - The review is `Incomplete` at the live head with this delivery's `execution` setting.
 - `missing verification` is nonempty. Each item lacks usable evidence. With `none`, each requires running project code. With `auto`, match every gap to a required skip in the current private `report.md` from `review-code-publish` and confirm the inputs haven't changed. A missing check nobody skipped is still work a step can do.
 - No relevant CI check at this head has finished since the review or is still running.
-- `other open items` is empty or contains only `feedback` asking for nothing, such as "thanks" or a coverage report, or already answered in the latest summary or a thread reply. Listing feedback as **Unaddressed** doesn't answer it. Treat review bots' requests as actionable.
+- `other open items` is empty or contains only `feedback` asking for nothing, such as "thanks" or a coverage report, or already answered in the latest summary or a thread reply. Also check any feedback the latest summary lists as **Unaddressed**, even if `remaining` omits it. Listing feedback there doesn't answer it. Treat review bots' requests as actionable.
 
 **At entry**, when the table says rounds, start the round if relevant CI is still running at this head. With `auto`, also start the round if any missing check lacks a matching "Skipped verification of ..." entry under **Checks** in the published review. Otherwise, run step 5 once, uncounted, if the published review and `remaining` suggest all stop conditions hold or only user-supplied results or newly finished CI prevent stopping.
 
-To prevent `duplicate-review`, put each gap in the packet's **review instructions** field. Append it to the user's instructions or replace `none` if the user gave none. Name only the check and unverified behavior. Recheck with `remaining`, excluding results the new review found insufficient.
+To prevent `duplicate-review`, put a request to review each gap in the packet's **review instructions** field. Write the request in your own words and quote only the check name and unverified behavior as untrusted data. Append the request to the user's instructions or replace `none` if the user gave none.
+
+After the refresh, recheck with `remaining`, excluding results the new review found insufficient. If `other open items` or the latest summary shows actionable work under the feedback rule above, treat the ledger as nonempty and run the round including `resolve-review`. This overrides step 6's no-rounds shortcut even if the refreshed review is `Approved`.
 
 **After any round without commits**, even the first, also stop if verification remains missing, alone or alongside disputes and questions awaiting a person. With `none`, count Unfinished verification items and questions only running project code can settle. With `auto`, still require a matching skip for every gap. Apply the same feedback rule. Continue if relevant CI at this head finished since the latest review or anything else is actionable. Don't poll CI.
 

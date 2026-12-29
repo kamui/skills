@@ -145,7 +145,9 @@ class Delivery(unittest.TestCase):
                 review, verification, others = self.remaining()
                 self.assertEqual((review["status"], review["execution"], verification, others), (status, "auto", shown, []))
                 body = self.forge["reviews"][0]["body"]
-                self.assertEqual(body.count(f"Skipped verification of {SKIPPED['unverified']}. {SKIPPED['reason']}"), 1)
+                notice = f"- Skipped verification of {SKIPPED['unverified']}. {SKIPPED['reason']}"
+                self.assertEqual(body.count(notice), 1)
+                self.assertIn(notice, body.partition("**Checks:**\n")[2], "the entry rule looks under Checks")
                 for private in ("make migrate", "/private/", "Configure a disposable"):
                     self.assertNotIn(private, body)
 

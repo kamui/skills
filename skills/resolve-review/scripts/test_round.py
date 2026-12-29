@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -621,7 +622,7 @@ class Round(unittest.TestCase):
         private = Path(default.splitlines()[-1].removeprefix("inventory "))
         self.assertEqual(default.replace(str(private), "DIR"),
                          explicit.replace(explicit.splitlines()[-1].removeprefix("inventory "), "DIR"))
-        self.assertRegex(default, r"\n# .*[Ss]kip.*\n\S+ \S*round\.py check --before <")
+        self.assertRegex(default, r"\n# .*[Ss]kip.*\npython3 " + re.escape(str(SCRIPT)) + " check --before <")
         brief = self.run_cli("brief", private)
         self.assertNotRegex(default + brief, "Inspection only|execution=none")
         self.assertTrue(default.startswith("## Skipped checks\n"), default[:80])
